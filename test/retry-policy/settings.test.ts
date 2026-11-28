@@ -26,6 +26,19 @@ test('owner can edit actual provider native policy while classifier disabled, wi
   assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:{mode:'normal',maxRetries:5,initialDelayMs:500,maxDelayMs:10000,jitterRatio:0.1}})).code,409);
 });
 
+test('retry inventory never prunes retired bundle selections in the profile manifest', async t => {
+  const f = await fixture(t);
+  const target = (await f.request()).json.targets[0];
+  const manifestPath = join(f.profile, 'package.json');
+  const config = JSON.parse(await readFile(manifestPath, 'utf8'));
+  config.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-schedule-bundle');
+  const bytes = JSON.stringify(config, null, 1) + '\n';
+  await writeFile(manifestPath, bytes);
+  assert.equal((await f.request()).code, 503, 'unprovable native composition is unavailable');
+  assert.equal((await f.request('PUT', { targetId: target.id, expectedRevision: target.revision, policy: target.policy })).code, 503);
+  assert.equal(await readFile(manifestPath, 'utf8'), bytes, 'both inventory and admission must leave retired manifest bytes unchanged');
+});
+
 test('native pi profiles are independent targets and secrets/unknown siblings survive a leaf edit', async t => {
   const f=await fixture(t,{pi:true}); const before=await f.request();
   assert.equal(before.code,200); assert.equal(before.json.targets.length,3);

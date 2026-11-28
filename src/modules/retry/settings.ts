@@ -57,8 +57,11 @@ async function nativeContract(anchor: string) {
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
   const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.2');
+  const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
   if (typeof llm.resolveRetryPolicy !== 'function' || typeof llm.LlmRuntime !== 'function' ||
-      typeof include.applyEntryPatches !== 'function' || typeof boot.readBundlePatches !== 'function' ||
+      typeof include.applyEntryPatches !== 'function' || !(official.RETIRED_BUNDLES instanceof Set) ||
+      [boot.readProfileManifest, boot.resolveBundleDir, boot.assertBundlePlatform, boot.bundlePatchPaths,
+        boot.evaluatePluginCompatibility, boot.readProfileVersionExemptions].some(fn => typeof fn !== 'function') ||
       typeof boot.loadOptionalPatches !== 'function' || typeof boot.loadOverlayPatches !== 'function' ||
       boot.PROFILE_PATCH_FILENAME !== 'cordis.patch.yml') fail(503,unavailable);
   const providerModules = new Map<string, NativeProviderModule>();
@@ -70,17 +73,29 @@ async function nativeContract(anchor: string) {
   }
   const piModule = providerModules.get(pi) as {PiAiAdapter?: {prototype: object}} | undefined;
   const seek = await load('@deepseek-ai/dsh-llm-deepseek').catch(() => undefined);
-  return {llm,boot,include,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
+  return {llm,boot,include,retiredBundles:official.RETIRED_BUNDLES,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
 }
 type NativeContract = Awaited<ReturnType<typeof nativeContract>>;
 type NativeServices = Pick<Context, 'llm' | 'settings' | 'configEditor' | 'profileContext'>;
 
-function writableProfileRows({boot,include}: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
+function writableProfileRows({boot,include,retiredBundles}: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
   if (!Array.isArray(profile.overlayPaths)) fail(503,unavailable);
-  const lower = [
-    ...boot.readBundlePatches('dsh', profile),
-    ...boot.loadOptionalPatches('dsh', profile.patchPath) ?? [],
-  ];
+  // Native loadProfileDirectory/readBundlePatches can rewrite retired selections.
+  // This inventory is also called for GET; inspect only the read-only primitives.
+  const selected = boot.readProfileManifest('dsh', profile.dir).dsh?.profile?.bundles ?? [];
+  if (!Array.isArray(selected) || selected.some(name => typeof name !== 'string' || retiredBundles.has(name))) fail(503,unavailable);
+  const exemptions = selected.length ? boot.readProfileVersionExemptions(profile.dir) : {};
+  const bundles = selected.flatMap(name => {
+    const dir = boot.resolveBundleDir('dsh', name, profile.installAnchor, profile.dir);
+    const manifest = boot.readProfileManifest('dsh', dir);
+    const bundle = manifest.dsh?.bundle;
+    if (!bundle) fail(503,unavailable);
+    boot.assertBundlePlatform(bundle.platforms, process.platform);
+    const issue = boot.evaluatePluginCompatibility(manifest, exemptions);
+    if (issue && !issue.exempted) fail(503,unavailable);
+    return boot.bundlePatchPaths(dir, bundle).flatMap(path => boot.loadOverlayPatches('dsh', path));
+  });
+  const lower = [...bundles, ...boot.loadOptionalPatches('dsh', profile.patchPath) ?? []];
   const higher = [
     ...boot.loadOptionalPatches('dsh', join(profile.home, boot.PROFILE_PATCH_FILENAME)) ?? [],
     ...profile.overlayPaths.flatMap(path => boot.loadOverlayPatches('dsh', path)),
