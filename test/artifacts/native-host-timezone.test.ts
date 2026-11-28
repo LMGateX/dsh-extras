@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.2.3-alpha.2';
+const nativeVersion = '0.2.3-alpha.3';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -92,7 +92,9 @@ async function unsupportedTarget(temp: string) {
   await symlink(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
   await writeFile(join(dir, 'package.json'), JSON.stringify({ ...original, dependencies: {}, optionalDependencies: {}, peerDependencies: {}, devDependencies: {},
     dsh: { ...original.dsh, bundle: { patch: 'cordis.patch.yml' } } }));
-  await writeFile(join(dir, 'cordis.patch.yml'), '- id: session-controller\n  name: \'@deepseek-ai/dsh-api-session-controller\'\n');
+  // Alpha.3 resolves package-name rows from the first declaring bundle.
+  // Select the deliberately modified fixture explicitly instead of shadowing the stock package.
+  await writeFile(join(dir, 'cordis.patch.yml'), '- id: session-controller\n  name: ' + JSON.stringify(join(dir, 'lib/index.js')) + '\n');
   const client = await readFile(join(dirname(originalManifest), 'lib/client.js'), 'utf8');
   await writeFile(join(dir, 'lib/client.js'), client + '\n// Deliberately unsupported disposable acceptance bytes.\n');
   return dir;
@@ -135,7 +137,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, unsupp
   let host = await startHost('0', hostZone);
   const url = host.url;
   const clean = () => host.clean();
-  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact alpha.2 package');
+  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact alpha.3 package');
   assert.notEqual(new URL(url).port, '3080');
   browser = await chromium.launch({ executablePath: process.env.DSH_EXTRAS_CHROMIUM, headless: true, args: ['--no-sandbox'], env: env as Record<string, string> });
   const page = await browser.newPage({ timezoneId: browserZone }); page.setDefaultTimeout(10000);

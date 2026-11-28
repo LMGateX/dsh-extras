@@ -12,8 +12,8 @@ import {distributions} from '../../scripts/distributions.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = join(root,'artifacts');
-assert.equal(distributions.length, 7, '0.8.0 delivers combined plus six independent splits');
-assert.equal(version, '0.8.0');
+assert.equal(distributions.length, 7, '0.8.1 delivers combined plus six independent splits');
+assert.equal(version, '0.8.1');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
 for(const {name,modules} of distributions) test('packed installable distribution: '+name,{timeout:120000},async t=>{
@@ -28,12 +28,12 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const pkg=JSON.parse(await readFile(join(packageDir,'package.json'),'utf8'));
   assert.equal(pkg.version,version);assert.equal(pkg.name,name);assert.equal(pkg.private,undefined);
   const readme = await readFile(join(packageDir,'README.md'),'utf8');
-  assert.match(readme, /Native npm baseline \(Extras 0\.8\.0\)/);
-  assert.ok(readme.includes('https://github.com/LMGateX/dsh-extras/releases/download/v0.8.0/dsh-extras-0.8.0.tgz'));
-  assert.ok(readme.includes('4b399c39a6d1479cd84ca591b4d7c88e24d38a96'));
+  assert.match(readme, /Native npm baseline \(Extras 0\.8\.1\)/);
+  assert.ok(readme.includes('https://github.com/LMGateX/dsh-extras/releases/download/v0.8.1/dsh-extras-0.8.1.tgz'));
+  assert.ok(readme.includes('841f76d3c51966375ebed9b25512ebce4ac02079'));
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
-  assert.equal(pkg.engines.dsh,'0.2.3-alpha.2');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
+  assert.equal(pkg.engines.dsh,'0.2.3-alpha.3');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
   assert.equal(pkg.dsh.client.platforms,undefined);assert.equal(pkg.dsh.bundle.patch,'cordis.patch.yml');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-session-controller'), modules.includes('retry') || modules.includes('chime') || modules.includes('host-timezone'), 'selected session-controller dependency does not depend on chime transitively');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-workspace-controller'), modules.includes('model-policy') || modules.includes('compact-context'), 'native workspace discovery dependency belongs only to workspace settings distributions');
@@ -47,6 +47,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const browser=await readFile(join(packageDir,'lib/client.js'),'utf8');
   assert.ok(browser.includes(name));assert.ok(browser.includes('__ModuleLoader__'));
   const browserMap=JSON.parse(await readFile(join(packageDir,'lib/client.js.map'),'utf8'));
+  assert.ok(!browserMap.sources.some(path => /(?:^|\/)node_modules\/(?:react|react-dom)(?:\/|$)/.test(path)), 'client receives React 19 from DSH, not a second bundled copy');
   assert.equal(browserMap.sources.some(path=>path.endsWith('/client/request-recovery.ts')),modules.includes('retry'),'recovery adapter ships only with selected retry');
   assert.equal(browserMap.sources.some(path=>path.endsWith('/client/host-timezone.ts')),modules.includes('host-timezone'),'timezone page admission ships only with selected host timezone');
   for(const service of ['@deepseek-ai/dsh-client-connection','@deepseek-ai/dsh-client-modules']) assert.equal(pkg.dsh.client.inject.includes(service),modules.includes('host-timezone'),'selected timezone client service '+service);
@@ -115,13 +116,13 @@ for(const {name,modules} of distributions) test('packed installable distribution
       const id = '@deepseek-ai/' + hostPackage;
       const manifest = hostRequire.resolve(id + '/package.json');
       const native = JSON.parse(await readFile(manifest, 'utf8'));
-      assert.equal(native.version, '0.2.3-alpha.2');
+      assert.equal(native.version, '0.2.3-alpha.3');
       assert.ok(notice.includes(id + '@' + native.version));
       const raw = await readFile(resolve(manifest, '..', artifact));
       assert.ok(notice.includes(artifact + ' SHA-256:\n  ' + createHash('sha256').update(raw).digest('hex')));
       if (hostPackage === 'dsh-client-connection') {
         const methods = [...raw.toString().matchAll(/async call\(channel,endpoint,payload,signal\)\{assertTarget[^\n]+?return full\.result\}/g)];
-        assert.equal(methods.length, 1, 'the alpha.2 browser artifact has one audited default RPC callable');
+        assert.equal(methods.length, 1, 'the alpha.3 browser artifact has one audited default RPC callable');
         assert.ok(notice.includes('Emitted callable source SHA-256 (Function.prototype.toString):\n  '
           + createHash('sha256').update(methods[0][0]).digest('hex')));
       }

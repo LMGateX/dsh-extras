@@ -52,7 +52,7 @@ interface BootModule { id: string; url: string }
 interface BootBatch { entries: string[]; url: string }
 
 test('the packed combined client tolerates native Session status bundle arrival failure', { timeout: 150000 }, async t => {
-  assert.equal(nativePackage.version, '0.2.3-alpha.2');
+  assert.equal(nativePackage.version, '0.2.3-alpha.3');
   const prefix = join(tmpdir(), 'dsh-chime-native-');
   const temp = await mkdtemp(prefix);
   const profile = 'chime-arrival-acceptance';
@@ -138,7 +138,7 @@ test('the packed combined client tolerates native Session status bundle arrival 
   await failed.route(new URL(batch.url, url).href, async route => {
     const response = await route.fetch();
     const body = await response.text();
-    assert.equal(body.split(registration).length, 2, 'fault replaces exactly one known alpha.2 registration');
+    assert.equal(body.split(registration).length, 2, 'fault replaces exactly one known alpha.3 registration');
     await route.fulfill({ response, body: body.replace(registration, 'void ({id:`' + statusId + '`,') });
   });
   await failed.route(new URL(status.url, url).href, route => { failedStatusRequests += 1; return route.abort(); });

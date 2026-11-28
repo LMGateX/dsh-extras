@@ -61,7 +61,12 @@ test('native CLI installs packed combined distribution into isolated web profile
   page.on('pageerror',error=>errors.push(error.message));
   page.on('console',message=>{if(message.type()==='error')errors.push((message.location().url ? new URL(message.location().url).pathname + ': ' : '') + message.text().split('\n')[0]!.slice(0,500));});
   await page.goto(url);await page.waitForFunction(()=>Boolean((globalThis as any).__DSH_BOOT__));
-  const entry=await page.evaluate(()=>((globalThis as any).__DSH_BOOT__.entries as any[]).find(entry=>entry.id==='dsh-extras'));
+  const boot = await page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { release: { version: string }; entries: { id: string; immediately?: boolean; inject: string[]; url: string }[] });
+  assert.equal(boot.release.version, '0.2.3-alpha.3');
+  for (const id of ['ui-slots', 'ui-primitives', 'ui-dockkit']) {
+    assert.equal(boot.entries.find(entry => entry.id === '@deepseek-ai/dsh-client-' + id)?.immediately, true, id + ' is a native dynamic client plugin');
+  }
+  const entry=boot.entries.find(entry=>entry.id==='dsh-extras');
   assert.ok(entry);assert.equal(entry.inject.includes('@deepseek-ai/dsh-client-ui-settings'),true);
   const served=await page.request.get(new URL(entry.url,url).href);assert.equal(served.status(),200);
   const packedClient=await readFile(join(environment(temp).DSH_HOME!,'profiles',profile,'node_modules','dsh-extras','lib','client.js'));
