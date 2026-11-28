@@ -40,11 +40,24 @@ test('Chromium emitted client: rendered settings, rest persistence, audio, disab
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;
   try {
     browser = await chromium.launch({ headless: true, executablePath: process.env.DSH_EXTRAS_CHROMIUM, args: ['--no-sandbox','--autoplay-policy=no-user-gesture-required'] });
-    const page = await browser.newPage(); const errors: string[] = []; const consoleErrors: string[] = []; page.on('pageerror', error => errors.push(error.message)); page.on('console',message=>{if(message.type()==='error')consoleErrors.push(message.text());});
+    const page = await browser.newPage();
+    const errors: string[] = []; const consoleErrors: string[] = []; const clientDiagnostics: string[] = [];
+    const observe = (tab: typeof page) => {
+      tab.on('pageerror', error => errors.push(error.message));
+      tab.on('console', message => {
+        if (message.type() === 'error') consoleErrors.push(message.text());
+        // Network failure is intentional later; errors or warnings from the JS are not.
+        if (['error', 'warning'].includes(message.type()) && /\/(harness|plugin)\.js$/u.test(message.location().url)) {
+          clientDiagnostics.push(message.text());
+        }
+      });
+    };
+    observe(page);
     await page.goto(url);
     try { await page.waitForFunction(() => document.querySelector('[aria-pressed]') || (window as any).slotRenderErrors?.length);
       assert.deepEqual(await page.evaluate(()=>(window as any).slotRenderErrors),[],'slot render must not contaminate host status publication'); }
     catch (cause) { const state=await page.evaluate(()=>({moduleStatus:[...document.querySelectorAll('[data-module] > p[role=status]')].map(node=>node.textContent),slotRenderErrors:(window as any).slotRenderErrors,ready:(window as any).ready,loaded:(window as any).loadedId,fixture:(window as any).slotDiagnostics?.()})); throw new Error('Chime did not mount; captured diagnostics: '+JSON.stringify({errors,consoleErrors,state}),{cause}); }
+    assert.match(await page.evaluate(() => (window as any).sharedReactVersion), /^19\./u, 'the plugin and renderer use the same React 19 from the module table');
     assert.equal(await page.locator('[data-module]').count(), 4);
     assert.equal(await page.locator('[data-package="dsh-extras"]').count(), 1);
     await page.getByRole('button', { name: '🔔 正常', exact: true }).click();
@@ -68,7 +81,7 @@ test('Chromium emitted client: rendered settings, rest persistence, audio, disab
     await page.evaluate(() => { (window as any).setRunning(true); (window as any).setRunning(false); });
     assert.equal(await page.evaluate(() => (window as any).starts), 0);
     legacy = false; reloadAfter = Date.now();
-    const fresh = await browser.newPage(); fresh.on('pageerror',error=>errors.push('fresh: '+error.message)); await fresh.goto(url);
+    const fresh = await browser.newPage(); observe(fresh); await fresh.goto(url);
     await fresh.waitForFunction(() => document.querySelector('[aria-pressed]'));
     await fresh.evaluate(() => { (window as any).setRunning(true); (window as any).setRunning(false); });
     await fresh.waitForFunction(() => (window as any).starts === 1);
@@ -81,5 +94,6 @@ test('Chromium emitted client: rendered settings, rest persistence, audio, disab
     await fresh.evaluate(() => (window as any).unload()); await page.evaluate(() => (window as any).unload());
     await page.close(); await fresh.close();
     assert.deepEqual([...errors], []);
+    assert.deepEqual(clientDiagnostics, [], 'React 19 reports no client warnings or errors during the journey');
   } finally { await browser?.close(); server.close(); await once(server, 'close'); }
 });

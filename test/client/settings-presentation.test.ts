@@ -25,13 +25,15 @@ test('host timezone has a default-off switch and explicit full-page reload limit
   assert.match(html, /完整重新加载页面/);
   assert.match(html, /已打开的页面/);
   assert.match(html, /已保存的启用意图：已禁用/);
-  assert.equal((html.match(/type="checkbox"/g) ?? []).length,1);
-  assert.doesNotMatch(html, /checked=/);
+  // React 19 emits stylesheet text raw; count actual inputs, not CSS attribute selectors.
+  const checkboxes = html.match(/<input\b[^>]*\stype="checkbox"[^>]*>/gu) ?? [];
+  assert.equal(checkboxes.length,1);
+  assert.doesNotMatch(checkboxes[0]!, /\schecked=/u);
   assert.doesNotMatch(html, /提示音编辑器不可用/);
 });
 
 test('host adapter readiness explicitly reports reload-required rather than protection of the loaded page', () => {
-  const status = {getSnapshot:()=>({modules:{'host-timezone':{phase:'active',ready:true,enabled:true,capabilities:{hostTimezone:{phase:'standby' as const}},details:{hostTimezone:{requested:true,status:'needs-full-reload' as const,timeZone:'Asia/Singapore',adapterVersion:'0.2.3-alpha.2' as const}}}}}),subscribe:()=>()=>{}};
+  const status = {getSnapshot:()=>({modules:{'host-timezone':{phase:'active',ready:true,enabled:true,capabilities:{hostTimezone:{phase:'standby' as const}},details:{hostTimezone:{requested:true,status:'needs-full-reload' as const,timeZone:'Asia/Singapore',adapterVersion:'0.2.3-alpha.3' as const}}}}}),subscribe:()=>()=>{}};
   const View = createSettingsView(React,{rowId:'dsh-extras-host-timezone',packageName:'dsh-extras-host-timezone',moduleIds:['host-timezone']},undefined,status);
   const html = renderToStaticMarkup(React.createElement(View as any,{configForm:form}));
   assert.match(html,/重载状态：需要刷新页面/);
@@ -50,8 +52,8 @@ test('host module presents readonly current-page status separately from server r
     assert.ok(html.includes(language==='zh'?'当前页面状态':'Current page status'));
     assert.ok(html.includes(language==='zh'?'服务器状态':'Server status'));
     assert.ok(html.includes(language==='zh'?'页面已撤销':'Page revoked'));
-    assert.equal((html.match(/type="checkbox"/g)??[]).length,1,'page diagnostics add no selector or switch');
-    assert.doesNotMatch(html,/<select|<textarea|type="text"/);
+    assert.equal((html.match(/<input\b[^>]*\stype="checkbox"[^>]*>/gu)??[]).length,1,'page diagnostics add no selector or switch');
+    assert.doesNotMatch(html,/<(?:select|textarea)\b|<input\b[^>]*\stype="text"/u);
   }
 });
 

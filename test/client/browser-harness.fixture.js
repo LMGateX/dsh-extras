@@ -74,6 +74,7 @@ window.setRunning = running => { sessions = { ids: ['a'], byId: { a: { running, 
 window.accepted = () => snapshot.value;
 window.disableChime = () => form.mutate([{op:'set',path:['modules','chime','enabled'],value:false}],snapshot.revision);
 window.fiber = undefined;
+window.sharedReactVersion = React.version;
 window.__ModuleLoader__ = { load(entry) { window.loadedId = entry.id; window.fiber = ctx.plugin(entry.factory(name => { if (name !== 'react') throw new Error(name); return React; })); } };
 window.unload = async () => { await window.fiber?.dispose(); await ctx.fiber.dispose(); root.unmount(); };
 window.ready = true;

@@ -90,7 +90,7 @@ test('source facade selects the real readonly timezone page-status adapter in Ch
       assert.match(pageStatus,/[一-鿿]/,'actual page status follows the Chinese fallback locale');
       assert.doesNotMatch(pageStatus,/Current page:/);
     }
-    assert.equal((html.match(/type="checkbox"/g)??[]).length,1);
+    assert.equal((html.match(/<input\b[^>]*\stype="checkbox"[^>]*>/gu)??[]).length,1);
     await fiber.dispose();
   }
 });

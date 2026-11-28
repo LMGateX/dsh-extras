@@ -9,7 +9,8 @@ import { createHostTimezoneAdapter } from '../../client/host-timezone.ts';
 
 const consumer = createRequire(import.meta.url);
 const runtime = createRequire(process.env.DSH_RUNTIME_ROOT ? join(process.env.DSH_RUNTIME_ROOT, 'package.json') : consumer.resolve('@deepseek-ai/dsh/package.json'));
-const nativeConnectionSource = readFileSync(join(dirname(runtime.resolve('@deepseek-ai/dsh-client-connection/package.json')), 'lib/client.browser.js'), 'utf8');
+const nativeConnectionManifest = runtime.resolve('@deepseek-ai/dsh-client-connection/package.json');
+const nativeConnectionSource = readFileSync(join(dirname(nativeConnectionManifest), 'lib/client.browser.js'), 'utf8');
 let nativeConnectionApi: any;
 vm.runInThisContext('(window=>{' + nativeConnectionSource + '\n})')({ __ModuleLoader__: { load(spec: any) { nativeConnectionApi = spec.factory(() => { throw new Error('unexpected native dependency'); }); } } });
 function installStockConnection(): any {
@@ -21,6 +22,7 @@ function installStockConnection(): any {
 const PAGE = '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__';
 const LATCH = '__DSH_EXTRAS_HOST_TIMEZONE_GUARD_V1__';
 const ids = ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-schedule'];
+const connectionId = '@deepseek-ai/dsh-client-connection';
 function observable<T>(initial: T) {
   let value = initial; const listeners = new Set<() => void>();
   return { getSnapshot: () => value, subscribe(fn: () => void) { listeners.add(fn); return () => { listeners.delete(fn); }; },
@@ -35,13 +37,13 @@ function fixture(protectedPage = true, initialEnabled: boolean | undefined = tru
   const entries = observable({ syncing: false, failures: [] as { id: string; message: string }[] });
   const records = new Map(ids.map(id => {
     const exports = {}; Object.defineProperty(exports, '__dshExtrasHostTimezoneSource', { value: Object.freeze({ protocol: proof.protocol, epoch: proof.epoch }) });
-    return [id, { id, ownerId: id, exports, edges: new Set() }];
+    return [id, { id, ownerId: id, exports, edges: new Set(), isolation: { script: false, style: false } }];
   }));
   const calls: unknown[][] = [];
   const connection = nativeHandle ?? installStockConnection();
   const originalCall = connection.rpc.call;
   connection.generation = generation; connection.state = state;
-  const modules = { version: 'client', manifest: { release: { version: '0.2.3-alpha.2' }, modules: ids.map(id => ({ id, rev: 'same' })) }, entries: { state: entries }, loadCache: records };
+  const modules = { version: 'client', manifest: { release: { version: '0.2.3-alpha.3' }, modules: [...ids, connectionId].map(id => ({ id, rev: 'same', isolation: { script: false, style: false } })) }, entries: { state: entries }, loadCache: records };
   const services: Record<string, unknown> = { connection, modules, sessions: {} };
   let intentSubscriptions = 0;
   let enabled: boolean | undefined = initialEnabled; const intentListeners = new Set<() => void>(); const effects: (() => unknown)[] = [];
@@ -185,7 +187,8 @@ test('fresh disabled page never registers a guard, proof request or connection l
   } finally { h.close(); }
 });
 
-test('actual alpha.2 installConnection own plain method passes admission before native JSON serialization', async () => {
+test('actual alpha.3 installConnection own plain method passes admission before native JSON serialization', async () => {
+  assert.equal(JSON.parse(readFileSync(nativeConnectionManifest, 'utf8')).version, '0.2.3-alpha.3');
   const connection = installStockConnection();
   assert.equal(createHash('sha256').update(nativeConnectionSource).digest('hex'), '891f407ee38416678095cd9d9fac867b1ad60e5c7fb01f3798518e8693dc76a1');
   assert.equal(createHash('sha256').update(Function.prototype.toString.call(connection.rpc.call)).digest('hex'), 'cdc2f2cf439765f8fb5e6d100d54a4cd9cdf2d34fc174801d39800f05e244b55');
@@ -315,6 +318,7 @@ test('unsupported module ports keep sensitive native calls fenced rather than re
     services => { services.modules.entries.state = {}; },
     services => { services.modules.manifest.release.version = 'unsupported'; },
     services => { services.modules.manifest.release.version = '0.2.2-rc.4'; },
+    services => { services.modules.manifest.release.version = '0.2.3-alpha.2'; },
     services => { services.modules.loadCache.get(ids[0]).ownerId = 'foreign-owner'; },
     services => { services.modules.loadCache.get(ids[0]).exports = {}; },
   ];
@@ -328,6 +332,49 @@ test('unsupported module ports keep sensitive native calls fenced rather than re
       await h.connection.rpc.call('/api', 'schedule/history', {}); assert.equal(h.calls.length, 1);
     } finally { h.close(); }
   }
+});
+
+test('alpha.3 rejects script-isolated senders or protected sources before any wire dispatch', async () => {
+  const changes: ((services: Record<string, any>) => void)[] = [
+    ...[...ids, connectionId].map(id => (services: Record<string, any>) => {
+      services.modules.manifest.modules.find((row: any) => row.id === id).isolation = { script: true, style: true };
+    }),
+    services => { delete services.modules.manifest.modules[0].isolation; },
+    services => { services.modules.loadCache.get(ids[1]).isolation = { script: true, style: false }; },
+    services => { delete services.modules.loadCache.get(ids[1]).isolation; },
+  ];
+  for (const change of changes) {
+    const h = fixture(true, true, undefined, change);
+    try {
+      await h.ready();
+      assert.equal(h.phase(), 'unavailable');
+      await assert.rejects(() => h.connection.rpc.call('/api', 'session/prompt', {}), /host-timezone/);
+      await assert.rejects(() => h.connection.rpc.call('/api', 'schedule/create', {}), /host-timezone/);
+      assert.equal(h.calls.length, 0);
+      assert.equal(h.proofRequests.length, 0);
+      await h.connection.rpc.call('/api', 'schedule/history', {});
+      assert.equal(h.calls.length, 1);
+    } finally { h.close(); }
+  }
+});
+
+test('style isolation does not change source realms; a late script isolation change revokes the page', async () => {
+  const h = fixture(true, true, undefined, services => {
+    services.modules.manifest.modules[0].isolation = { script: false, style: true };
+    services.modules.loadCache.get(ids[0]).isolation = { script: false, style: true };
+  });
+  try {
+    await h.ready();
+    assert.equal(h.phase(), 'ready');
+    await h.connection.rpc.call('/api', 'session/prompt', {});
+    h.entries.set({ syncing: true, failures: [] });
+    h.modules.manifest.modules[0]!.isolation = { script: true, style: true };
+    h.entries.set({ syncing: false, failures: [] });
+    h.modules.manifest.modules[0]!.isolation = { script: false, style: true };
+    await assert.rejects(() => h.connection.rpc.call('/api', 'session/prompt', {}), /host-timezone/);
+    assert.equal(h.phase(), 'unavailable');
+    assert.equal(h.calls.length, 1);
+  } finally { h.close(); }
 });
 
 test('a fully immutable foreign Connection is explicitly unavailable and never claimed as a guarded native ABI', async () => {
