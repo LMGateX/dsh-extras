@@ -90,17 +90,13 @@ async function unsupportedTarget(temp: string) {
   const dir = join(temp, 'unsupported-session-client'); await mkdir(join(dir, 'lib'), { recursive: true });
   await cp(join(dirname(originalManifest), 'lib'), join(dir, 'lib'), { recursive: true });
   await symlink(join(root, 'node_modules'), join(dir, 'node_modules'), 'dir');
-  await writeFile(join(dir, 'package.json'), JSON.stringify({ ...original, dependencies: {}, optionalDependencies: {}, peerDependencies: {}, devDependencies: {},
-    dsh: { ...original.dsh, bundle: { patch: 'cordis.patch.yml' } } }));
-  // Alpha.3 resolves package-name rows from the first declaring bundle.
-  // Select the deliberately modified fixture explicitly instead of shadowing the stock package.
-  await writeFile(join(dir, 'cordis.patch.yml'), '- id: session-controller\n  name: ' + JSON.stringify(join(dir, 'lib/index.js')) + '\n');
+  await writeFile(join(dir, 'package.json'), JSON.stringify({ ...original, dependencies: {}, optionalDependencies: {}, peerDependencies: {}, devDependencies: {} }));
   const client = await readFile(join(dirname(originalManifest), 'lib/client.js'), 'utf8');
   await writeFile(join(dir, 'lib/client.js'), client + '\n// Deliberately unsupported disposable acceptance bytes.\n');
   return dir;
 }
 
-async function fixture(t: TestContext, name: string, browserZone: string, unsupported = false) {
+async function fixture(t: TestContext, name: string, browserZone: string, mode: 'stock' | 'unsupported-bytes' | 'isolated-schedule' = 'stock') {
   await mkdir(sandbox, { recursive: true });
   const temp = await mkdtemp(join(sandbox, 'htz-'));
   const profile = 'timezone-acceptance';
@@ -113,12 +109,21 @@ async function fixture(t: TestContext, name: string, browserZone: string, unsupp
     else { assert.equal(dirname(temp), sandbox); assert.ok(temp.split('/').at(-1)!.startsWith('htz-')); await rm(temp, { recursive: true, force: true }); }
   } });
   await native(temp, env, ['--profile', profile, '--from-default-profile', 'web', '--dump-config']);
-  await native(temp, env, ['plugin', '--profile', profile, 'add', join(artifacts, name + '-' + version + '.tgz'), await writeProbe(temp), ...(unsupported ? [await unsupportedTarget(temp)] : []), '--ignore-scripts', '--no-optional', '--config.auto-install-peers=false']);
+  await native(temp, env, ['plugin', '--profile', profile, 'add', join(artifacts, name + '-' + version + '.tgz'), await writeProbe(temp), '--ignore-scripts', '--no-optional', '--config.auto-install-peers=false']);
   const profileDir = join(env.DSH_HOME!, 'profiles', profile);
   const installed = JSON.parse(await readFile(join(profileDir, 'node_modules', name, 'package.json'), 'utf8'));
   assert.equal(installed.version, version);
+  const launcher = join(temp, 'acceptance-overlay.yml');
+  if (mode === 'isolated-schedule') {
+    await writeFile(launcher, '- id: ui-schedule\n  __unstable_enable_client_isolation: script\n');
+  } else if (mode === 'unsupported-bytes') {
+    const dir = await unsupportedTarget(temp);
+    // Alpha.3 picks the declaring bundle for bare package rows, and `name`
+    // asserts an existing row rather than renaming it. Replace by explicit path.
+    await writeFile(launcher, '- id: session-controller\n  disabled: true\n- insert:\n    - id: fixture-session-controller\n      name: ' + JSON.stringify(join(dir, 'lib/index.js')) + '\n');
+  }
   const startHost = async (port: string, timeZone: string) => {
-    const child = spawn(process.execPath, [cli, '--profile', profile, '--host', '127.0.0.1', '--port', port, '--no-open'], { cwd: temp, env: { ...env, TZ: timeZone }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+    const child = spawn(process.execPath, [cli, '--profile', profile, ...(mode === 'stock' ? [] : ['--patch', launcher]), '--host', '127.0.0.1', '--port', port, '--no-open'], { cwd: temp, env: { ...env, TZ: timeZone }, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     const exited = once(child, 'close'); let log = '';
     const clean = () => log.replace(/(https?:\/\/[^\s?#]+)[^\s]*/g, '$1/[redacted]');
     stop = async () => { if (child.exitCode === null && child.signalCode === null) {
@@ -344,7 +349,12 @@ for (const [name, browserZone] of [['dsh-extras', 'America/New_York'], ['dsh-ext
   });
 
 test('unsupported native client bytes report unavailable without claiming browser protection', { timeout: 240000 }, async t => {
-  const f = await fixture(t, 'dsh-extras-host-timezone', 'America/New_York', true);
+  const f = await fixture(t, 'dsh-extras-host-timezone', 'America/New_York', 'unsupported-bytes');
+  const id = '@deepseek-ai/dsh-api-session-controller';
+  const target = await f.page.evaluate(id => (globalThis as any).__DSH_BOOT__.entries.find((row: any) => row.id === id), id);
+  const response = await f.page.request.get(new URL(target.url, f.page.url()).href);
+  assert.equal(response.status(), 200);
+  assert.ok((await response.text()).includes('Deliberately unsupported disposable acceptance bytes'), 'native Loader actually selected the copied artifact');
   await f.configure();
   await f.page.locator('[data-module="host-timezone"] input[type=checkbox]').first().click();
   await expect.poll(async () => (await f.status()).modules['host-timezone'].details?.hostTimezone?.status).toBe('unavailable');
@@ -354,6 +364,24 @@ test('unsupported native client bytes report unavailable without claiming browse
   await f.reload();
   const entry = await f.page.evaluate(() => (globalThis as any).__DSH_BOOT__.entries.find((row: any) => row.id === '@deepseek-ai/dsh-api-session-controller'));
   assert.doesNotMatch(entry.url, /extras\/host-timezone/, 'unsupported original bytes remain visibly unprotected rather than falsely transformed');
+  await promptWire(f, 'America/New_York');
+});
+
+test('native script isolation of a protected client target reports unavailable', { timeout: 240000 }, async t => {
+  const f = await fixture(t, 'dsh-extras-host-timezone', 'America/New_York', 'isolated-schedule');
+  const id = '@deepseek-ai/dsh-client-ui-schedule';
+  const boot = () => f.page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { entries: { id: string; isolation?: string; url: string }[]; batches: { entries: string[] }[] });
+  const initial = await boot();
+  assert.equal(initial.entries.find(row => row.id === id)?.isolation, 'script');
+  assert.ok(!initial.batches.some(row => row.entries.includes(id)), 'the real Web graph loads this target outside all main-realm batches');
+  await f.configure();
+  await f.page.locator('[data-module="host-timezone"] input[type=checkbox]').first().click();
+  await expect.poll(async () => (await f.status()).modules['host-timezone'].details?.hostTimezone?.status).toBe('unavailable');
+  const state = (await f.status()).modules['host-timezone'];
+  assert.equal(state.capabilities.hostTimezone.phase, 'unavailable');
+  assert.match(state.details.hostTimezone.reason, /isolat/i);
+  await f.reload();
+  assert.ok(!(await boot()).entries.some(row => row.url.includes('/extras/host-timezone/')), 'unverified isolation never claims a protected graph');
   await promptWire(f, 'America/New_York');
 });
 
