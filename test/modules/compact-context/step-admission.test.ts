@@ -20,7 +20,7 @@ for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.3 $
     ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
     // The stock PTC root exposes only run_code through ctx.tools; bindings are separate.
     const root = new PtcToolRegistry(one.agent.ctx, { name: 'run_code' });
-    one.agent.ctx.tools.setRoot(root);
+    root.mountRoot();
     assert.deepEqual(ctx.tools.getAll(one.agent).map((d: {name: string}) => d.name), ['run_code']);
   }
   const capture = () => ToolStep.capture(ctx.tools, one.agent);
@@ -29,6 +29,11 @@ for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.3 $
   const first = capture();
   assert.match(await guidance(one.agent, first), /Context management/);
   assert.equal(await guidance(two.agent, first), '', 'a declaration cannot be borrowed by another Agent');
+  const unscoped = await ctx.systemPrompt.assemble({ agent: one.agent, toolStep: first });
+  assert.equal(unscoped.sections.find((s: {name: string}) => s.name === 'tool-compact-context:guidance')?.text ?? '', '',
+    'the Agent field does not supply a missing native declaration scope');
+  const lookalike = { agent: one.agent, declarations: first.declarations, declares: () => true } as unknown as ToolStep;
+  assert.equal(await guidance(one.agent, lookalike), '', 'a structural lookalike cannot prove native declaration identity');
   const allow = one.agent.ctx.tools.restrict({ deny: ['compact_context'] });
   const second = capture();
   assert.equal(await guidance(one.agent, first), '', 'a previously declared tool was withdrawn');
@@ -39,4 +44,88 @@ for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.3 $
   assert.match(await guidance(two.agent), /Context management/);
   await feature.dispose();
   assert.equal(await guidance(one.agent, first), '');
+});
+
+test('Extras guidance does not choose the stock PTC SDK snapshot', async t => {
+  const runtime = await createRuntime({ product: false, retry: false });
+  t.after(() => runtime.dispose());
+  const ctx = runtime.ctx;
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
+  await ctx.plugin(compactContext, { guidance: true }).await();
+  const { agent } = await runtime.createAgent({ sessionId: 'ptc-native-snapshot-owner' });
+  const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
+  const root = new PtcToolRegistry(agent.ctx, { name: 'run_code' });
+  agent.ctx.tools.setRoot(root); // Native SDK is rendered explicitly below.
+  const toolStep = ToolStep.capture(ctx.tools, agent);
+  const pinned = Object.getOwnPropertyDescriptor(root, 'stepBindings')!.value as WeakMap<ToolStep, ReadonlyMap<string, unknown>>;
+  const guidance = async () => (await ctx.systemPrompt.assemble({ agent, scope: agent, toolStep }))
+    .sections.find((s: {name: string}) => s.name === 'tool-compact-context:guidance')?.text ?? '';
+  assert.equal(await guidance(), '', 'a step-backed PTC guide needs a native snapshot');
+  assert.equal(pinned.has(toolStep), false, 'Extras must not populate the native snapshot');
+  const preview = await ctx.systemPrompt.assemble({ agent, scope: agent });
+  assert.match(preview.sections.find((row: {name: string}) => row.name === 'tool-compact-context:guidance')?.text ?? '', /Context management/,
+    'preview without a step uses live bindings without pinning');
+  const withdraw = agent.ctx.tools.restrict({ deny: ['compact_context'] });
+  assert.doesNotMatch(root.renderSdk(toolStep), /\bcompact_context\b/, 'the native first read decides the SDK');
+  const captured = pinned.get(toolStep);
+  assert.ok(captured);
+  withdraw();
+  assert.equal(await guidance(), '', 'a later live binding does not enter the existing native snapshot');
+  assert.equal(pinned.get(toolStep), captured, 'Extras leaves the native snapshot unchanged');
+});
+
+test('late PTC guidance follows the native SDK and only fills its own placeholder', async t => {
+  const runtime = await createRuntime({ product: false, retry: false });
+  t.after(() => runtime.dispose());
+  const ctx = runtime.ctx;
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
+  await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
+  const { agent } = await runtime.createAgent({ sessionId: 'ptc-owned-prompt-section' });
+  // Keep the pressure reading deterministic; only its admission is under test.
+  ctx.sessionProjections.cachedSnapshot = (session: {seq: number}) => ({
+    asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
+  });
+  const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
+  const root = new PtcToolRegistry(agent.ctx, { name: 'run_code' });
+  root.mountRoot();
+  const capture = () => ToolStep.capture(ctx.tools, agent);
+  const assembly = (toolStep: ToolStep) => ctx.systemPrompt.assemble({ agent, scope: agent, toolStep });
+  const get = (prompt: {sections: {name: string; text: string}[]}, name: string) => prompt.sections.find(row => row.name === name)?.text ?? '';
+  const guide = 'tool-compact-context:guidance';
+  const pressure = (prompt: {contexts: {name: string; text: string}[]}) =>
+    prompt.contexts.find(row => row.name === 'tool-compact-context:pressure')?.text ?? '';
+  const step = capture();
+  const pinned = Object.getOwnPropertyDescriptor(root, 'stepBindings')!.value as WeakMap<ToolStep, unknown>;
+  let release: (() => void) | undefined;
+  const stop = agent.ctx.systemPrompt.section({
+    name: 'test:intervene-before-native-sdk', order: 1000, text: () => {
+      assert.equal(pinned.has(step), false, 'the earlier Extras section did not pin');
+      release = agent.ctx.tools.restrict({ deny: ['compact_context'] });
+      return '';
+    },
+  });
+  const withdrawn = await assembly(step);
+  stop();
+  release?.();
+  assert.equal(get(withdrawn, guide), '', 'no stale early guidance when SDK capture excludes the binding');
+  assert.equal(pressure(withdrawn), '', 'the pressure hint follows the same native capture');
+  assert.doesNotMatch(get(withdrawn, 'tools:sdk'), /\bcompact_context\b/);
+  assert.equal(get(await assembly(step), guide), '', 'the pinned native refusal survives later restoration');
+
+  const supported = await assembly(capture());
+  assert.match(get(supported, guide), /Context management/);
+  assert.match(pressure(supported), /Estimated context use: ~90%/);
+  assert.match(get(supported, 'tools:sdk'), /\bcompact_context\b/);
+  assert.ok(supported.sections.findIndex((row: {name: string}) => row.name === guide)
+    < supported.sections.findIndex((row: {name: string}) => row.name === 'tools:sdk'), 'canonical guidance ordering is preserved');
+
+  const foreign = agent.ctx.systemPrompt.section({ name: guide, order: 850, interpolate: false, text: '' });
+  assert.equal(get(await assembly(capture()), guide), '', 'a same-name foreign section is not filled');
+  foreign();
+  const complete = agent.ctx.systemPrompt.section({ name: 'test:complete', order: 0, complete: true, text: 'Complete owner.' });
+  const exclusive = await assembly(capture());
+  complete();
+  assert.deepEqual(exclusive.sections.map((row: {name: string}) => row.name), ['test:complete']);
 });

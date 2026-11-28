@@ -507,7 +507,7 @@ function statusTool(ctx: Context): ToolDefinition {
 function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, observeVolatile = true): (next: ResolvedConfig) => void {
   const config = resolveConfig(rawConfig);
   validateConfig(config);
-  const admits = toolAdmission(ctx);
+  const admission = toolAdmission(ctx);
 
   let layout: Array<() => void> = [];
   let restorePtc: (() => void) | undefined;
@@ -529,12 +529,12 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
     if (compact) register(ctx.tools.register(compact));
     if (compact && next.guidance) {
       const policyText = next.guidanceText.trim() === '' ? GUIDANCE : next.guidanceText;
-      register(ctx.systemPrompt.section({
+      register(admission.guidance({
         name: 'tool-compact-context:guidance',
         order: SECTION_ORDER,
         interpolate: false,
-        text: (context) => (admits(context, compact) ? policyText : ''),
-      }));
+        text: policyText,
+      }, compact));
     }
     if (next.pressureContext && compact) {
       register(ctx.systemPrompt.context({
@@ -544,7 +544,7 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
         text: (context) => {
           const agent = context.agent;
           if (agent === undefined || agent === null) return '';
-          if (!admits(context, compact)) return '';
+          if (!admission.allows(context, compact)) return '';
           return pressureText(readPressure(contextForAgent(ctx, agent), agent.session, { measure: false, cached: true }), {
             notifyAtRatio: next.notifyAtRatio,
             pressureStep: next.pressureStep,
