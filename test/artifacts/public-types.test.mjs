@@ -11,7 +11,8 @@ const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).v
 let hasGoalPort = true;
 try { await access(join(root, 'src/modules/goal-wait/driver')); } catch(error) { if (error.code !== 'ENOENT') throw error; hasGoalPort = false; }
 for (const {name, modules} of distributions) test('packed public declaration entries: ' + name, () => {
-  const archive = join(root, 'artifacts', name + '-' + version + '.tgz');
+  const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
+  const archive = join(artifactDir, name + '-' + version + '.tgz');
   const manifest = JSON.parse(execFileSync('tar', ['-xOf', archive, 'package/package.json'], {encoding:'utf8'}));
   const files = execFileSync('tar', ['-tzf', archive], {encoding:'utf8'}).split('\n');
   for (const [entry, filename] of [['.', 'index'], ['./client', 'client'], ['./migration', 'migration']]) {
@@ -34,8 +35,11 @@ for (const {name, modules} of distributions) test('packed public declaration ent
   for (const file of ['provenance.json', 'UPSTREAM-LICENSE.txt']) {
     assert.equal(files.includes('package/lib/driver/' + file), modules.includes('goalWait') && hasGoalPort, 'selected goal driver asset ' + file);
   }
-  for (const dependency of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-goal-round-driver']) {
-    const selected = modules.includes('goalWait') || dependency === '@deepseek-ai/dsh' && (modules.includes('retry') || modules.includes('host-timezone'));
+  for (const [dependency, selected] of [
+    ['@deepseek-ai/dsh', modules.some(id => ['compact-context','goalWait','retry','host-timezone'].includes(id))],
+    ['@deepseek-ai/dsh-goal-round-driver', modules.includes('goalWait')],
+    ['@deepseek-ai/dsh-tool-registry-ptc', modules.includes('compact-context')],
+  ]) {
     assert.equal(Boolean(manifest.peerDependencies[dependency]), selected, 'selected dynamic host peer ' + dependency);
     if (selected) assert.equal(manifest.peerDependenciesMeta[dependency].optional, true);
   }

@@ -11,7 +11,7 @@ import {pathToFileURL} from 'node:url';
 import {distributions} from '../../scripts/distributions.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
-const artifactDir = join(root,'artifacts');
+const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
 assert.equal(distributions.length, 7, '0.8.1 delivers combined plus six independent splits');
 assert.equal(version, '0.8.1');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
@@ -63,8 +63,9 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.ok(!listing.some(file=>file.startsWith('package/node_modules/@deepseek-ai/dsh/')));
   // Host imports resolve against one anchored runtime in the isolated consumer, as DSH does.
   const imports=[...server.matchAll(/from ["'](@deepseek-ai\/[^"']+)["']/g)].map(match=>match[1]);
+  const packages=imports.map(spec=>spec.split('/').slice(0,2).join('/'));
   await mkdir(join(temp,'node_modules','@deepseek-ai'),{recursive:true});
-  for(const spec of new Set([...imports, ...Object.keys(pkg.peerDependencies)])) {
+  for(const spec of new Set([...packages, ...Object.keys(pkg.peerDependencies)])) {
     const dir=join(temp,'node_modules',spec);
     assert.ok(dir.startsWith(join(temp,'node_modules','@deepseek-ai') + '/'));
     await rm(dir,{recursive:true,force:true});
@@ -77,6 +78,9 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.equal(entry.name,name);assert.equal(typeof entry.apply,'function');
   assert.deepEqual(Object.keys(entry).sort(),['Config','apply','inject','name']);
   const consumerRequire=createRequire(join(temp,'package.json'));
+  for (const spec of new Set(imports)) {
+    assert.equal(await realpath(consumerRequire.resolve(spec)), await realpath(hostRequire.resolve(spec)), 'same native entrypoint for '+spec);
+  }
   assert.throws(()=>consumerRequire.resolve(name+'/client-types'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
   assert.throws(()=>consumerRequire.resolve(name+'/locale'),{code:'ERR_PACKAGE_PATH_NOT_EXPORTED'});
   execFileSync(process.execPath,['--input-type=module','-e',`
