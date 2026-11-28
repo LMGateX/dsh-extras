@@ -156,6 +156,11 @@ for(const {name,modules} of distributions) test('packed installable distribution
     assert.equal(Object.hasOwn(migration.LEGACY_PACKAGES,id),false);
   }
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-client-modules']),modules.includes('host-timezone'),'artifact service peer only follows selected host adapter');
+  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc']),modules.includes('compact-context'),'read-only PTC root proof is an optional peer of compact-context only');
+  if (modules.includes('compact-context')) {
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.2.3-alpha.3');
+    assert.equal(pkg.peerDependenciesMeta['@deepseek-ai/dsh-tool-registry-ptc']?.optional, true);
+  }
   if (modules.includes('model-policy')) {
     const input = {profileId:'packed-fixture',profile:{dir:temp,patchPath:join(temp,'profile.patch.yml'),home:temp,installAnchor:join(temp,'package.json')},revision:'one',manifest:{},patchText:'[]',manifestText:'{}',rows:[],sources:[],target:{rowId:name,moduleIds:['model-policy']},explicit:{},peers:{},problems:[],legacyMode:false};
     assert.deepEqual(migration.planMigration(input).decisions.map(({phase,enabled,config}) => ({phase,enabled,config})), [{phase:'fresh',enabled:false,config:{enabled:false}}]);
