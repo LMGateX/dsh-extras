@@ -153,14 +153,25 @@ test('the exact provider subpath rejects a foreign module that borrowed the nati
   assert.equal((await f.request('PUT',{targetId:JSON.stringify(['impostor','openai']),expectedRevision:0,policy:normalPolicy})).code,404);
 });
 
+async function foreignStockPiAdapter() {
+  const {PiAiAdapter}: typeof import('@deepseek-ai/dsh-llm-pi-ai')=await loadHost('dsh-llm-pi-ai');
+  const unexpectedAuth = (): never => { throw new Error('offline fixture must not access credentials'); };
+  return new PiAiAdapter({
+    profiles:()=>new Map(), resolveApiKey:unexpectedAuth,
+    auth:{
+      credentials:{read:unexpectedAuth,list:unexpectedAuth,modify:unexpectedAuth,delete:unexpectedAuth},
+      authContext:{env:unexpectedAuth,fileExists:unexpectedAuth},
+    },
+  });
+}
+
 test('a dormant pi directory address cannot authorize changes for a foreign active adapter', async t => {
   const f=await fixture(t);
   const editor=f.ctx.get('configEditor')!;
   await editor.insert({id:'dormant-pi',name:'@deepseek-ai/dsh-llm-pi-ai',config:{}});
   const llm=f.ctx.get('llm')!;
-  const {PiAiAdapter}: typeof import('@deepseek-ai/dsh-llm-pi-ai')=await loadHost('dsh-llm-pi-ai');
   // A public stock class and the stock default budget do not make this its dictionary's adapter.
-  llm.registerAdapter(['openai'],new PiAiAdapter({profiles:()=>new Map(),resolveApiKey:async()=>undefined}));
+  llm.registerAdapter(['openai'],await foreignStockPiAdapter());
   assert.equal(llm.listConfigurableProviders().find(route=>route.provider==='openai')?.settingsNs,'dormant-pi');
   const dict=editor.entries().find(entry=>entry.options.id==='dormant-pi')!;
   // The genuine dictionary's activation now collides with the foreign route; native keeps the old adapter and directory.
@@ -177,8 +188,7 @@ test('a native pi adapter with a rejected route-set update does not persist an i
   const f=await fixture(t,{piRows:[{id:'initial-openai',config:{provider:'openai'}}]});
   const llm=f.ctx.get('llm')!;
   const editor=f.ctx.get('configEditor')!;
-  const {PiAiAdapter}: typeof import('@deepseek-ai/dsh-llm-pi-ai')=await loadHost('dsh-llm-pi-ai');
-  llm.registerAdapter(['anthropic'],new PiAiAdapter({profiles:()=>new Map(),resolveApiKey:async()=>undefined}));
+  llm.registerAdapter(['anthropic'],await foreignStockPiAdapter());
   const dict=editor.entries().find(entry=>entry.options.id==='native-pi')!;
   await editor.edit(dict,()=>({providers:{anthropic:{}}}));
   const file=join(f.profile,'cordis.patch.yml');
