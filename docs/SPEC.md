@@ -22,6 +22,8 @@ For the unreleased rc.4 compatibility check, apply the [exact rc.4 check contrac
 
 For Extras 0.8.0 apply the [exact alpha.2 compatibility and publication contract](DSH_ALPHA2_080.md). The user authorizes local upstream source checkout, push and GitHub release, not production installation. Historical compatibility evidence remains version-specific.
 
+For Extras 0.8.0, apply the [exact alpha.2 contract](DSH_ALPHA2_080.md). For Extras 0.8.1, apply the [exact alpha.3 compatibility and release contract](DSH_ALPHA3_081.md). The latter authorizes push and GitHub Release only, never a local production installation.
+
 ## Required deliverables
 
 1. One combined installable distribution, dsh-extras, one plugin card and unified settings grouped into four independently enabled modules.

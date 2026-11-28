@@ -1,0 +1,15 @@
+# Extras 0.8.1 — exact DSH 0.2.3-alpha.3 release contract
+
+Recorded 2026-11-28 (Asia/Singapore) before adaptation. The user authorizes source retrieval, compatibility adaptation, push and GitHub Release, not local production installation or mutation. All host/browser execution uses disposable test state and temporary ports; do not target the live GUI. This is a compatibility release, not new feature policy.
+
+## Evidence and compatibility scope
+
+- [Official DSH release](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3), source commit [841f76d](https://github.com/deepseek-ai/deepseek-harness/commit/841f76d3c51966375ebed9b25512ebce4ac02079). The [published CLI manifest](https://registry.npmjs.org/@deepseek-ai/dsh/0.2.3-alpha.3) retains Node `^24.22.3 || >=26.13.1` and moves the native Cordis/Loader/Schemastery graph to alpha.2. Validate the exact npm graph separately from source.
+- The [published Goal driver](https://registry.npmjs.org/@deepseek-ai/dsh-goal-round-driver/0.2.3-alpha.3) archive has SHA256 `c412a09407eac8bc3d4cc855707f9ec878f4b5c56574cd76f70b05da04e606e1`; its emitted entry is still `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Preserve independent version, identity, byte, and lifecycle checks. Digests do not prove lifecycle behavior.
+- Upstream [React 19](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/react-19-client-runtime/guide.zh.md), client module/slot changes, [root tool registries](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md), and [invalid tool arguments](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/invalid-tool-arguments-code/guide.zh.md) require rechecking consumed seams rather than a version substitution. Preserve optional client service arrival, the host-timezone fail-closed wire boundary, canonical tools, native retry execution and permanent content refusal. Adapt fixtures to the native tool registry and assert visible behavior, not removed implementation APIs.
+
+## Release gates
+
+- **A3-S/D:** official tag and published npm graph proven separately; focused and full source tests and type checking; independent review of standards and spec. Preserve applicable prior safety and feature gates. Record necessary contract corrections with their evidence.
+- **A3-P:** build and test seven synchronized final Extras 0.8.1 archives against exact DSH 0.2.3-alpha.3. Exercise clean consumers and real isolated native/browser journeys for migration, policy, split ownership, and host-timezone; document actual results and limitations. Do not recertify prior DSH versions.
+- **A3-R/SAFE:** push scoped main history and an annotated v0.8.1 tag; release seven archives and SHA256SUMS on GitHub, then redownload and verify. No GitHub Actions, Extras npm publish, production install, restart, live-profile writes or live GUI tests. Preserve v0.8.0 for alpha.2.

@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.8.1, apply A3-S/D/P/R/SAFE in the [exact alpha.3 contract](DSH_ALPHA3_081.md), retaining all applicable performance, ownership, migration, and safety gates. Historical evidence is not alpha.3 evidence.
+
 For Extras 0.8.0 execute A2-S/D/P/R/SAFE from the [exact alpha.2 contract](DSH_ALPHA2_080.md), retaining all applicable prior native, browser, migration and ownership gates. No production installation is authorized.
 
 For 0.7.0 execute HTZ-01 through HTZ-06 in the [privacy scope](TIMEZONE_POLICY.md#5-收窄后的验收) plus the [implementation/release contract](HOST_TIMEZONE_070.md), retaining every applicable native/packed/browser/ownership gate. Seven synchronized archives and independently verified actual wire fields are required. The latest explicit local-install exception applies only after isolated and remote verification; documentation/characterization alone is not completion.
