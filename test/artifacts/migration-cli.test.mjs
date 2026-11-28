@@ -167,6 +167,12 @@ function cliJSON(temp,bin,operation,name,extra=[]) {
 test('packed overlay inputs follow launcher order and fence every recovery invocation',{timeout:180000},async t=>{
   const name='dsh-extras-retry'; const {temp,bin}=await consumer(t,name);
   await migrationProfile(temp,name);
+  // Launcher composition must prove the peer package exists; an uninstalled
+  // same-name row does not own any module under alpha.3's package routing.
+  const peerDir=join(temp,'node_modules','dsh-extras');
+  await mkdir(peerDir,{recursive:true});
+  const peerManifest=execFileSync('tar',['-xOf',join(artifacts,'dsh-extras-'+version+'.tgz'),'package/package.json']);
+  await writeFile(join(peerDir,'package.json'),peerManifest);
   const insert=join(temp,'insert.patch.yml'), disable=join(temp,'disable.patch.yml');
   const insertText=JSON.stringify([{insert:[{id:'launcher-peer',name:'dsh-extras'}]}]);
   await writeFile(insert,insertText);
