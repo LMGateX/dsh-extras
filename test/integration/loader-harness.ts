@@ -55,6 +55,14 @@ export async function loaderFixture(t: TestContext, distribution: Distribution, 
   const loader = new MemoryLoader(ctx, { baseUrl: ctx.baseUrl });
   loader.builtins.group = Group;
   const patchPath = join(profile, 'cordis.patch.yml');
+  // MemoryLoader supplies the test implementation, but migration still proves
+  // the physical package identity independently from the profile, as in production.
+  const targetPackage = join(profile, 'node_modules', distribution.name);
+  await mkdir(targetPackage, { recursive: true });
+  await writeFile(join(targetPackage, 'package.json'), JSON.stringify({
+    name: distribution.name, version: '0.8.1', type: 'module', main: 'index.js', engines: { dsh: '0.2.3-alpha.3' },
+  }));
+  await writeFile(join(targetPackage, 'index.js'), 'export function apply() { throw Error("fixture must use the MemoryLoader implementation"); }\n');
   await writeFile(join(profile, 'package.json'), JSON.stringify({ name: 'isolated-root-profile', private: true, dependencies: {}, dsh: { profile: { bundles: [] } } }));
   const save = async (rows: unknown[]) => writeFile(patchPath, JSON.stringify([{ insert: rows }], null, 2));
   await save([{ id: distribution.name, name: distribution.name, config: initial }, ...extraRows]);
