@@ -12,7 +12,7 @@
  const connectionState=createSnapshotStore({status:'connected'});
  ctx.reflect.provide('connection',{state:connectionState});
  ctx.reflect.provide('remote',{$on:()=>()=>{}});
-  // This fixture renders unchanged native factories, but has no full boot graph.
+  // Slot style-ledger input remains a fixture face, not a full Web composition.
   ctx.reflect.provide('modules',{subscribeModules:()=>()=>{},activeRecords:()=>[]});
  await ctx.plugin(req('@deepseek-ai/dsh-client-ui-renderer')).await();
  await ctx.plugin(req('@deepseek-ai/dsh-client-locale')).await();
@@ -70,6 +70,6 @@
  // Config is supplied as a native accepted namespace snapshot, never a recovery CP.
  for(const form of forms.values()){form.set?.(form.getSnapshot());}
  const stop=ctx.uiRenderer.mount(document.getElementById('root'));
- window.__nativeAcceptance={ctx,show,async refresh(){const state=await(await fetch('/acceptance-state')).json();currentBinding.eventSource.replace(state.events.map(event=>({type:'event',event})),false);applyState(state);show();return state;},async dispose(){stop();await ctx.fiber.dispose();}};
+ window.__nativeAcceptance={ctx,show,async refresh(){const state=await(await fetch('/acceptance-state')).json();currentBinding.eventSource.replace(state.events.map(event=>({type:'event',event})),false);applyState(state);show();return state;},async dispose(){stop();try{await ctx.fiber.dispose();}finally{await window.__acceptanceDisposeModules();}}};
  document.documentElement.dataset.nativeAcceptance='ready';
 })().catch(error=>{document.documentElement.dataset.nativeAcceptance='failed';console.error(error);window.__nativeAcceptanceError=String(error.stack??error);});
