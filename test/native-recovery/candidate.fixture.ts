@@ -64,7 +64,7 @@ export async function candidateFixture(t:any,distribution:string){
  ctx.reflect.provide('webServer',{register(route:any){assert.ok(!routes.has(route.path));routes.set(route.path,route);return()=>routes.delete(route.path);}});
  const credentials=new Map();ctx.reflect.provide('credentials',{async modifyRecord(key:string,edit:any){const next=await edit(credentials.get(key));if(next!==undefined)credentials.set(key,next);return credentials.get(key);}});
  await ctx.plugin(await load('dsh-client-connection'),{}).await();
- for(const name of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-executor-native','dsh-agent','dsh-llm-retry']){
+ for(const name of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-registry-native','dsh-agent','dsh-llm-retry']){
   const plugin=await load(name);await ctx.plugin(plugin.default??plugin).await();
  }
  const loop=await load('dsh-agent-loop');await ctx.plugin(loop.default??loop,{agents:[]}).await();

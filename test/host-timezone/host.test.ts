@@ -21,7 +21,7 @@ async function fixture(t: any, enabled = true, options: { missingAnchor?: boolea
   }
   const targetUrl = 'plugins/??' + ids.map(id => id + '/client.js').join(',') + '&rev=native-v1';
   const foreignUrl = 'plugins/??unrelated/client.js&rev=foreign-v1';
-  const graph = { rev: 'graph-v1', release: { version: '0.2.3-alpha.2' }, entries: [
+  const graph = { rev: 'graph-v1', release: { version: '0.2.3-alpha.3' }, entries: [
     ...ids.map(id => ({ id, url: targetUrl, rev: 'native-v1' })),
     { id: 'unrelated', url: foreignUrl, rev: 'foreign-v1' },
   ], batches: [ { phase: 'application', url: targetUrl, rev: 'native-v1', entries: [...ids] },
@@ -99,6 +99,36 @@ test('enabled plugin clones only target boot URLs and serves transformed bytes u
   assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.status, 'needs-full-reload');
   assert.equal(f.fetches.length, 1);
 });
+
+test('unrelated script isolation and target stylesheet isolation retain native boot fields', async t => {
+  const f = await fixture(t, true, { configure: ({ graph }) => {
+    graph.entries[0].isolation = 'style';
+    graph.entries[2].isolation = 'scriptandstyle';
+    graph.batches.pop(); // Native excludes script-isolated modules from same-realm batch execution.
+  } });
+  const table = f.table();
+  const boot = table.find(row => row.name === '__DSH_BOOT__').value;
+  assert.ok(table.some(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__'));
+  assert.equal(boot.entries[0].isolation, 'style');
+  assert.deepEqual(boot.entries[2], f.graph.entries[2]);
+  assert.equal((await f.request(boot.entries[0].url)).status, 200);
+});
+
+for (const id of [...ids, 'dsh-extras', 'dsh-extras-host-timezone', '@deepseek-ai/dsh-client-connection']) {
+  test(`host adapter refuses script-isolated proof participant ${id}`, async t => {
+    const f = await fixture(t, true, { configure: ({ graph }) => {
+      const row = graph.entries.find((entry: any) => entry.id === id);
+      if (row) {
+        row.isolation = 'script';
+        for (const batch of graph.batches) batch.entries = batch.entries.filter((name: string) => name !== id);
+      } else graph.entries.push({ id, isolation: 'script', url: `plugins/??${id}/client.js&rev=new`, rev: 'new' });
+    } });
+    assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.reason, 'unsupported-native-script-isolation');
+    assert.equal(f.routes.has('/extras/host-timezone'), false);
+    assert.equal(f.table().find(row => row.name === '__DSH_BOOT__').value, f.graph);
+    assert.ok(!f.table().some(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__'));
+  });
+}
 
 test('peer-projected boot keeps the native peer defaults and only retargets owned resource URLs', async t => {
   const f = await fixture(t, true, { configure: ({ graph }) => {
@@ -203,7 +233,7 @@ test('unknown package source bytes never mount the adapter even with the expecte
   await mkdir(join(root,'lib'));
   const path=join(root,'lib/client.js');
   const f=await fixture(t,true,{configure:async({paths,sources}:any)=>{
-    await writeFile(join(root,'package.json'),JSON.stringify({name:ids[0],version:'0.2.3-alpha.2'}));
+    await writeFile(join(root,'package.json'),JSON.stringify({name:ids[0],version:'0.2.3-alpha.3'}));
     await writeFile(path,sources.get(ids[0])+'\n// unknown build\n');
     paths.set(ids[0],path);
   }});
@@ -311,7 +341,7 @@ test('target rebuild and remove/readd rotate source nonces even with the same na
   f.graph.rev = 'graph-config-update';
   Object.assign(f.graph.entries[0]!, { config: { preference: 'changed' } });
   f.graphChanged();
-  assert.equal(page().epoch, first.epoch, 'alpha.2 config-only graph publication does not rotate a target source');
+  assert.equal(page().epoch, first.epoch, 'alpha.3 config-only graph publication does not rotate a target source');
   assert.equal((await f.request(first.proofUrl)).status, 204);
   f.rebuilt(ids[0]!);
   assert.notEqual((await f.request(first.proofUrl)).status,204,'same-revision target rebuild must revoke the prior source nonce');
@@ -401,7 +431,7 @@ test('proof revalidates target bytes and versions on disk instead of trusting ca
   const path=join(root,'lib/client.js');
   const manifest=join(root,'package.json');
   const f=await fixture(t,true,{configure:async({paths,sources}:any)=>{
-    await writeFile(manifest,JSON.stringify({name:ids[0],version:'0.2.3-alpha.2'}));
+    await writeFile(manifest,JSON.stringify({name:ids[0],version:'0.2.3-alpha.3'}));
     await writeFile(path,sources.get(ids[0]));
     paths.set(ids[0],path);
   }});
@@ -430,7 +460,7 @@ for(const phase of ['mount','proof'] as const)test('connection package pin rejec
   for(const name of packages){
     const directory=join(root,'node_modules/@deepseek-ai',name);
     await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:name==='dsh-client-connection'&&phase==='mount'?'0.2.2-rc.99':'0.2.3-alpha.2'}));
+    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:name==='dsh-client-connection'&&phase==='mount'?'0.2.2-rc.99':'0.2.3-alpha.3'}));
   }
   const connectionLib=join(root,'node_modules/@deepseek-ai/dsh-client-connection/lib');
   await mkdir(connectionLib);
@@ -477,7 +507,7 @@ for(const phase of ['mount','proof'] as const)for(const corruption of ['missing'
   for(const name of ['dsh','dsh-client-modules','dsh-host-webserver','dsh-client-connection']){
     const directory=join(root,'node_modules/@deepseek-ai',name);
     await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:'0.2.3-alpha.2'}));
+    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:'0.2.3-alpha.3'}));
   }
   const lib=join(root,'node_modules/@deepseek-ai/dsh-client-connection/lib');
   await mkdir(lib);

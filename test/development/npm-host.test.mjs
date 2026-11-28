@@ -70,7 +70,7 @@ test('actual clean npm graph accepts read-only reruns and borrowed whole graphs 
     }
     const before = await snapshot(paths);
     const direct = accepted(invoke(root));
-    assert.equal(direct.nativeVersion, '0.2.3-alpha.2'); assert.equal(direct.cordisVersion, '4.2.0-alpha.1'); assert.equal(direct.driverSha256, driverHash);
+    assert.equal(direct.nativeVersion, '0.2.3-alpha.3'); assert.equal(direct.cordisVersion, '4.2.0-alpha.2'); assert.equal(direct.driverSha256, driverHash);
     assert.equal(direct.owner, owner); assert.equal(direct.anchor, join(modules, '@deepseek-ai/dsh/package.json'));
     assert.deepEqual(accepted(invoke(root)), direct);
     await borrow(cwd);

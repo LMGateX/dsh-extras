@@ -24,7 +24,7 @@ after(async () => {
 });
 
 async function fixture(t: TestContext, config: Record<string, unknown> = {}, loader = false) {
-  assert.equal(runtimeVersion, '0.2.3-alpha.2');
+  assert.equal(runtimeVersion, '0.2.3-alpha.3');
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -123,12 +123,12 @@ test('native run_code transport dispatches nested tools under the configured PTC
   const resolved: any[] = [];
   ptc.resolve = (request: any) => { const spec = resolve(request); resolved.push({ request, spec }); return spec; };
   await f.ctx.plugin((await loadHost('dsh-working-directory')).default, { defaultDirectory: process.env.HOME }).await();
-  const { PtcExecutor } = await loadHost('dsh-tool-executor-ptc');
-  const executor = new PtcExecutor(f.ctx);
+  const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
   const handle = await f.runtime.createAgent({ sessionId: 'ptc-transport' });
+  new PtcToolRegistry(handle.agent.ctx, { name: 'run_code' }).mountRoot();
   let nestedCalls = 0;
   f.ctx.tools.register({ name: 'ptc_probe', description: 'Synthetic offline evidence.', parameters: { type: 'object', properties: {} }, output: { schema: { type: 'object', properties: { evidence: { type: 'string' } }, required: ['evidence'] }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: JSON.stringify(value) }] }, execute: async () => { nestedCalls++; return { evidence: 'native-nested-call' }; } });
-  const result = await executor.execute({ agent: handle.agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: 'synthetic-ptc-call', name: 'run_code', arguments: JSON.stringify({ code: 'inspect(await tools.ptc_probe({}));', description: 'Synthetic native PTC dispatch evidence' }) }] });
+  const result = await f.ctx.tools.execute({ agent: handle.agent, signal: new AbortController().signal, calls: [{ type: 'tool-call', id: 'synthetic-ptc-call', name: 'run_code', arguments: JSON.stringify({ code: 'inspect(await tools.ptc_probe({}));', description: 'Synthetic native PTC dispatch evidence' }) }] });
   assert.equal(nestedCalls, 1, JSON.stringify(result));
   assert.equal(resolved.length, 1);
   assert.equal(resolved[0].request.stateOwner, handle.agent);

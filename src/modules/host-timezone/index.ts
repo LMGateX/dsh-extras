@@ -12,9 +12,11 @@ export interface Config { enabled: boolean }
 export const Config: Schemastery<any, any, any> = z.object({ enabled: z.boolean().default(false).volatile() });
 export const name = 'extras-host-timezone';
 export const inject = ['clientModules', 'webServer', 'profileContext'];
-const VERSION = '0.2.3-alpha.2';
+const VERSION = '0.2.3-alpha.3';
 const PREFIX = '/extras/host-timezone';
 const TARGETS = new Set<string>(HOST_TIMEZONE_TARGET_IDS);
+// None of the protected page's proof participants may run in another Realm.
+const SAME_REALM_REQUIRED = new Set([...HOST_TIMEZONE_TARGET_IDS, '@deepseek-ai/dsh-client-connection', 'dsh-extras', 'dsh-extras-host-timezone']);
 
 type Capability = { phase: 'disabled' | 'standby' | 'unavailable'; reason?: string };
 type FailureStage = 'source-generation-expired' | 'host-and-artifact-verification' | 'native-source-advertisement' | 'native-resource-fetch' | 'native-resource-response' | 'native-resource-body' | 'native-response-fingerprint' | 'target-patch-anchors';
@@ -56,20 +58,27 @@ function hostZone(): string {
 function graphOf(value: Graph): Graph {
   if (!value || value.release?.version !== VERSION || typeof value.rev !== 'string' || !Array.isArray(value.entries) || !Array.isArray(value.batches)) throw new Error('unsupported-native-graph');
   const ids = new Set<string>();
+  const isolated = new Set<string>();
   for (const entry of value.entries) {
     if (!entry || typeof entry.id !== 'string' || typeof entry.url !== 'string' || typeof entry.rev !== 'string' || ids.has(entry.id)) throw new Error('unsupported-native-graph');
     ids.add(entry.id);
+    const mode = entry.isolation;
+    if (mode !== undefined && mode !== 'style' && mode !== 'script' && mode !== 'scriptandstyle') throw new Error('unsupported-native-graph');
+    if (mode === 'script' || mode === 'scriptandstyle') {
+      if (entry.immediately === true || SAME_REALM_REQUIRED.has(entry.id)) throw new Error('unsupported-native-host-timezone-realm');
+      isolated.add(entry.id);
+    }
   }
   if (!ids.has(HOST_TIMEZONE_TARGET_IDS[0])) throw new Error('session-client-artifact-unavailable');
   const covered = new Set<string>();
   for (const batch of value.batches) {
     if (!batch || (batch.phase !== 'bootstrap' && batch.phase !== 'application') || typeof batch.url !== 'string' || typeof batch.rev !== 'string' || !Array.isArray(batch.entries) || !batch.entries.length) throw new Error('unsupported-native-graph');
     for (const id of batch.entries) {
-      if (!ids.has(id) || covered.has(id)) throw new Error('unsupported-native-graph');
+      if (!ids.has(id) || isolated.has(id) || covered.has(id)) throw new Error('unsupported-native-graph');
       covered.add(id);
     }
   }
-  if (covered.size !== ids.size) throw new Error('unsupported-native-graph');
+  if (covered.size + isolated.size !== ids.size) throw new Error('unsupported-native-graph');
   return value;
 }
 /** Only native, advertised JS combos are delegated; never a user-supplied proxy URL. */
@@ -305,7 +314,10 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
       ctx.effect(() => () => { if (mounted === mount) close?.(); else release(); });
       mount.active = true; mounted = mount;
       ready(mount.source);
-    } catch { if (live && ticket === revision) unavailable(state, 'unsupported-native-artifact-host-zone-or-route-owner'); }
+    } catch (error) {
+      if (live && ticket === revision) unavailable(state, error instanceof Error && error.message === 'unsupported-native-host-timezone-realm'
+        ? 'unsupported-native-script-isolation' : 'unsupported-native-artifact-host-zone-or-route-owner');
+    }
   };
   c.on('loader/volatile-update', refresh);
   await refresh();

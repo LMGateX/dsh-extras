@@ -65,7 +65,7 @@ function makeHarness({
           if (tools.get(definition.name) === definition) tools.delete(definition.name);
         };
       },
-      executable(toolName) {
+      get(toolName) {
         return hidden ? undefined : tools.get(toolName);
       },
       hide() {
@@ -770,9 +770,9 @@ test('checks executable visibility on every assembly and fails closed on lookup 
   const harness = makeHarness();
   const agent = {};
   assert.match(harness.sections[0].text({ agent }), /Context management/);
-  harness.ctx.tools.executable = () => undefined;
+  harness.ctx.tools.get = () => undefined;
   assert.equal(harness.sections[0].text({ agent }), '');
-  harness.ctx.tools.executable = () => { throw new Error('unknown admission'); };
+  harness.ctx.tools.get = () => { throw new Error('unknown admission'); };
   assert.equal(harness.sections[0].text({ agent }), '');
 });
 

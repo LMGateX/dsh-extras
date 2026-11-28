@@ -157,9 +157,32 @@
         "compiledByteIdenticalToRecordedRc4": true
       },
       "sourceBasis": "Compared the official rc.4 and alpha.2 tagged source trees and independently verified the exact published npm archive. Compiled digest, shipped source/prompt hashes and observer94/mount357/unload363 coordinates are unchanged; npm byte equality does not authenticate a Git revision."
+    },
+    {
+      "package": "@deepseek-ai/dsh-goal-round-driver",
+      "version": "0.2.3-alpha.3",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 DeepSeek",
+      "repository": "https://github.com/deepseek-ai/deepseek-harness",
+      "repositoryDirectory": "packages/goal/goal-round-driver",
+      "repositoryCommit": "841f76d3c51966375ebed9b25512ebce4ac02079",
+      "artifact": "lib/index.js",
+      "sha256": "8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c",
+      "companion": null,
+      "sourceArtifact": "src/index.ts",
+      "sourceSha256": "fd7a5e4c436f951ca5d236df83a7b0dd662c2ebbffffe49a30714fe55ce4bfe7",
+      "behavior": "The Goal driver and prompt retain their alpha.2 code and exact lifecycle frames. Audited Cordis and Loader package versions are 4.2.0-alpha.2 and 1.2.0-alpha.2 respectively; no tagged source changes in either vendor package beyond the version.",
+      "publishedArtifact": {
+        "observedDate": "2026-11-28",
+        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh-goal-round-driver/-/dsh-goal-round-driver-0.2.3-alpha.3.tgz",
+        "integrity": "sha512-Bvcb0NV9Xyo3ZF+JzV3rZOC9YhaJFp4entmjnmwBOXciARUKcbebtZwQxYNpVWwlGdJZ2n/skxbNepfKEyT6MA==",
+        "archiveSha256": "c412a09407eac8bc3d4cc855707f9ec878f4b5c56574cd76f70b05da04e606e1",
+        "compiledByteIdenticalToRecordedAlpha2": true
+      },
+      "sourceBasis": "Compared the official alpha.2 and alpha.3 tagged source trees and independently verified the exact published npm archive. Compiled digest, source/prompt hashes and observer94/mount357/unload363 coordinates are unchanged; npm byte equality does not authenticate a Git revision."
     }
   ],
-  "selection": "The current port admits exact 0.2.3-alpha.2 plus the unchanged audited compiled digest only. Earlier source/npm observations are historical, not alternate accepted runtime versions. Unknown or changed bytes are refused before driver mounting.",
+  "selection": "The current port admits exact 0.2.3-alpha.3 plus the unchanged audited compiled digest only. Earlier source/npm observations are historical, not alternate accepted runtime versions. Unknown or changed bytes are refused before driver mounting.",
   "derivedFiles": [
     "native-driver.ts",
     "prompt.ts"
@@ -181,7 +204,7 @@
     "sourcePackage": "dsh-goal-wait-gate",
     "sourceVersion": "0.4.23",
     "sourceCommit": "cbd86273660893336afaee31794b5fd76487db78",
-    "supportedHost": "0.2.3-alpha.2",
+    "supportedHost": "0.2.3-alpha.3",
     "adaptations": [
       "Ordinary Config/apply/runtimeStatus interface; stock ownership is managed separately without unconditional bundle suppression.",
       "Only mount/teardown disarm calls carry a consumed-once lifecycle mark for the temporary exact-ref transition authority observer.",

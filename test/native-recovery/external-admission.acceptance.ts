@@ -33,7 +33,7 @@ test('actual external host/runtime pre-step composition with native terminal rec
  for(const name of ['cordis','dsh-agent','dsh-agent-loop','dsh-llm','dsh-session','dsh-subagent','dsh-storage-domain'])assert.ok((await realpath(externalRequire.resolve('@deepseek-ai/'+name))).startsWith('/tmp/'));
  const {Context}=await load('cordis');const ctx=new Context();t.after(()=>ctx.fiber.dispose());
  const mount=async(n:string,config:any={})=>{const m=await load(n);await ctx.plugin(m.default??m,config).await();};
- for(const n of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-executor-native','dsh-agent','dsh-llm-retry'])await mount(n);
+ for(const n of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-registry-native','dsh-agent','dsh-llm-retry'])await mount(n);
  await mount('dsh-agent-loop',{agents:[]});
  await mount('dsh-session-persistence-jsonl',{root:join(root,'sessions')});
  await mount('dsh-session-query-sqlite',{path:':memory:',openAt:'never'});

@@ -22,7 +22,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-token-meter';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
-import type { AssembleContext } from '@deepseek-ai/dsh-system-prompt';
+import { toolAdmission } from './tool-admission.ts';
 import { Config, resolveConfig, validateConfig } from './config.ts';
 import type { ResolvedConfig } from './config.ts';
 import { COMPACT_TOOL, GUIDANCE, STATUS_TOOL, compactDescription, statusDescription } from './guidance.ts';
@@ -507,15 +507,7 @@ function statusTool(ctx: Context): ToolDefinition {
 function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, observeVolatile = true): (next: ResolvedConfig) => void {
   const config = resolveConfig(rawConfig);
   validateConfig(config);
-  /** Admission belongs to this assembly's scope and step, never just the agent. */
-  const compactVisible = (context: AssembleContext): boolean => {
-    try {
-      return ctx.tools.executable(COMPACT_TOOL, context.scope ?? context.agent, context.toolSet) !== undefined;
-    } catch {
-      // Unknown visibility must not advertise an executable capability.
-      return false;
-    }
-  };
+  const admits = toolAdmission(ctx);
 
   let layout: Array<() => void> = [];
   let restorePtc: (() => void) | undefined;
@@ -533,16 +525,18 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
   const build = (next: ResolvedConfig): void => {
     teardown();
     restorePtc = installPtcTimeoutOverride(ctx, next);
-    if (next.compactTool && next.guidance) {
+    const compact = next.compactTool ? compactTool(ctx, next) : undefined;
+    if (compact) register(ctx.tools.register(compact));
+    if (compact && next.guidance) {
       const policyText = next.guidanceText.trim() === '' ? GUIDANCE : next.guidanceText;
       register(ctx.systemPrompt.section({
         name: 'tool-compact-context:guidance',
         order: SECTION_ORDER,
         interpolate: false,
-        text: (context) => (compactVisible(context) ? policyText : ''),
+        text: (context) => (admits(context, compact) ? policyText : ''),
       }));
     }
-    if (next.pressureContext && next.compactTool) {
+    if (next.pressureContext && compact) {
       register(ctx.systemPrompt.context({
         name: 'tool-compact-context:pressure',
         order: CONTEXT_ORDER,
@@ -550,7 +544,7 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
         text: (context) => {
           const agent = context.agent;
           if (agent === undefined || agent === null) return '';
-          if (next.compactTool && !compactVisible(context)) return '';
+          if (!admits(context, compact)) return '';
           return pressureText(readPressure(contextForAgent(ctx, agent), agent.session, { measure: false, cached: true }), {
             notifyAtRatio: next.notifyAtRatio,
             pressureStep: next.pressureStep,
@@ -558,7 +552,6 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
         },
       }));
     }
-    if (next.compactTool) register(ctx.tools.register(compactTool(ctx, next)));
     if (next.statusTool) register(ctx.tools.register(statusTool(ctx)));
   };
 

@@ -27,7 +27,7 @@ const PROTECTED = new Set([
   'AUTHENTICATION_ERROR', 'PERMISSION_DENIED', 'INSUFFICIENT_QUOTA',
   'QUOTA_EXCEEDED', 'INVALID_REQUEST_ERROR', 'CONTEXT_LENGTH_EXCEEDED',
   'BILLING_HARD_LIMIT_REACHED',
-  // Native DeepSeek content refusal remains deterministic in alpha.2. Never
+  // Native DeepSeek content refusal remains deterministic in alpha.3. Never
   // convert it into transient transport; provider retry execution stays native.
   'CONTENT_REFUSED',
   // Audited rc.2 native configuration/auth/model/registration failures. Do not
@@ -43,7 +43,7 @@ const PROTECTED = new Set([
 ]);
 
 /** Codes the built-in retry policy already understands; keep them unchanged. */
-const RETRY_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE']);
+const RETRY_CODES = new Set(['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS']);
 
 /** Client errors are permanent except timeout and rate-limit statuses. */
 const RETRYABLE_STATUS = new Set([408, 429]);

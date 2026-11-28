@@ -19,7 +19,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.2.3-alpha.2';
+const HOST_VERSION = '0.2.3-alpha.3';
 const providers = ['@deepseek-ai/dsh-llm-deepseek-api-key','@deepseek-ai/dsh-llm-deepseek-account','@deepseek-ai/dsh-llm-pi-ai'];
 const recovery = {phase:'per-session',reason:'native-recovery-checked-per-failed-session'} as const;
 const plain = (v: any): v is Record<string, any> => !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
@@ -53,7 +53,7 @@ async function nativeContract(anchor: string) {
 }
 /** Root-level hook keeps provider settings editable when the classifier is disabled. */
 export function mountRetrySettings(ctx: Context, distribution: string): void {
-  // Connection.admit delegates to the registered alpha.2 authentication service.
+  // Connection.admit delegates to the registered alpha.3 authentication service.
   ctx.inject(['webServer','connection','connection.authentication','settings','configEditor','profileContext'], routeCtx => {
     const services = routeCtx as any;
     let live = true;

@@ -8,7 +8,7 @@ const anchor=process.env.DSH_RECOVERY_CANDIDATE_ANCHOR;assert.ok(anchor?.startsW
 const require=createRequire(anchor);const load=async name=>import(pathToFileURL(require.resolve('@deepseek-ai/'+name)).href);
 const {Context}=await load('cordis');const ctx=new Context();
 try{
- for(const name of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-executor-native','dsh-agent','dsh-llm-retry']){const m=await load(name);await ctx.plugin(m.default??m).await();}
+ for(const name of ['dsh-llm','dsh-session','dsh-session-projection','dsh-system-prompt','dsh-tools','dsh-tool-registry-native','dsh-agent','dsh-llm-retry']){const m=await load(name);await ctx.plugin(m.default??m).await();}
  const loop=await load('dsh-agent-loop');await ctx.plugin(loop.default??loop,{agents:[]}).await();
  const input=JSON.parse(await readFile(process.argv[2],'utf8'));const llm=await load('dsh-llm');let requests=0;
  class Offline extends llm.LlmAdapter{async resolveModel(provider,id){return{provider,id,name:id};}async *stream(){requests++;throw Error('restart must never infer request reconstruction');}}

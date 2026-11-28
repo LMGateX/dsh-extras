@@ -163,12 +163,19 @@ test('plain thrown ordinary Error remains UNKNOWN without retry', { timeout: 100
   });
 });
 
-test('alpha.2 native content refusal keeps its permanent code and one dispatch under normal retry', { timeout: 10000 }, async () => {
+test('alpha.3 native content refusal keeps its permanent code and one dispatch under normal retry', { timeout: 10000 }, async () => {
   await faultCase(new llm.LlmError('DeepSeek refused to answer under its content safety review: stream_timeout', 'CONTENT_REFUSED'), {
     config: { errorCodes: ['CONTENT_REFUSED', 'stream_timeout'] },
     expectRetry: false,
     expectedCode: 'CONTENT_REFUSED',
   });
+});
+
+test('alpha.3 invalid tool arguments keep native retry policy and failure identity', async () => {
+  const code = 'INVALID_TOOL_ARGUMENTS';
+  const failure = { code, message: 'Error Code stream_timeout: deliberately misleading detail' };
+  await faultCase(failure, { config: { errorCodes: [code, 'stream_timeout'] }, expectedCode: code });
+  await faultCase(failure, { retry: false, config: { errorCodes: [code] }, expectedCode: code, expectRetry: false });
 });
 
 for (const code of ['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE']) {

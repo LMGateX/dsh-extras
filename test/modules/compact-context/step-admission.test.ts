@@ -1,35 +1,42 @@
-/** Public rc.1 tool admission and prompt assembly; offline adapter, no private runtime state. */
+/** Exact alpha.3 step declarations and prompt assembly with offline adapters. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 import * as compactContext from '../../../src/modules/compact-context/index.ts';
 import { createRuntime } from '../retry/runtime.ts';
 import { loadHost } from '../../integration/loader-harness.ts';
 
-test('prompt guidance follows exact step admission, disposal and scope instead of per-agent registry caching', async t => {
+for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.3 ${mode} step and live scope`, async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
-  await ctx.plugin(compactContext, { guidance: true }).await();
+  const feature = ctx.plugin(compactContext, { guidance: true });
+  await feature.await();
   const one = await runtime.createAgent({ sessionId: 'step-one' });
   const two = await runtime.createAgent({ sessionId: 'step-two', route: 'step-two-route' });
-  let admitted = true;
-  const definition = ctx.tools.get('compact_context', one.agent);
-  one.agent.ctx.tools.register(definition, { when: () => admitted });
-  const resolve = () => ctx.tools.resolve({ agent: one.agent, modelSelection: one.agent.model.current(), signal: new AbortController().signal });
-  const guidance = async (agent: any, toolSet?: any) => (await ctx.systemPrompt.assemble({ agent, scope: agent, toolSet })).sections.find((s: any) => s.name === 'tool-compact-context:guidance')?.text ?? '';
-  const first = await resolve();
-  assert.ok(ctx.tools.executable('compact_context', one.agent, first));
+  if (mode === 'ptc') {
+    const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
+    ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+    // The stock PTC root exposes only run_code through ctx.tools; bindings are separate.
+    const root = new PtcToolRegistry(one.agent.ctx, { name: 'run_code' });
+    one.agent.ctx.tools.setRoot(root);
+    assert.deepEqual(ctx.tools.getAll(one.agent).map((d: {name: string}) => d.name), ['run_code']);
+  }
+  const capture = () => ToolStep.capture(ctx.tools, one.agent);
+  const guidance = async (agent: any, toolStep?: ToolStep) => (await ctx.systemPrompt.assemble({ agent, scope: agent, toolStep }))
+    .sections.find((s: {name: string}) => s.name === 'tool-compact-context:guidance')?.text ?? '';
+  const first = capture();
   assert.match(await guidance(one.agent, first), /Context management/);
-  admitted = false; // No tools/change: only the next step's condition differs.
-  const second = await resolve();
-  assert.equal(ctx.tools.executable('compact_context', one.agent, second), undefined);
+  assert.equal(await guidance(two.agent, first), '', 'a declaration cannot be borrowed by another Agent');
+  const allow = one.agent.ctx.tools.restrict({ deny: ['compact_context'] });
+  const second = capture();
+  assert.equal(await guidance(one.agent, first), '', 'a previously declared tool was withdrawn');
   assert.equal(await guidance(one.agent, second), '');
-  assert.equal(await guidance(two.agent, first), '', 'an admission cannot be borrowed by another agent');
-  assert.equal(await guidance(one.agent), '', 'conditional registrations need an admitted step');
-  assert.match(await guidance(one.agent, first), /Context management/, 'an admitted earlier step retains its selection');
-  first.dispose();
-  assert.equal(await guidance(one.agent, first), '', 'closed admissions cannot advertise the tool');
-  second.dispose();
-  assert.match(await guidance(two.agent), /Context management/, 'unconditional tools remain usable outside a step');
+  allow();
+  assert.equal(await guidance(one.agent, second), '', 'tools added after capture are not advertised for that step');
+  assert.match(await guidance(one.agent, capture()), /Context management/);
+  assert.match(await guidance(two.agent), /Context management/);
+  await feature.dispose();
+  assert.equal(await guidance(one.agent, first), '');
 });
