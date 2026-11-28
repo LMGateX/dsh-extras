@@ -5,7 +5,7 @@ import { join, dirname, basename } from 'node:path';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
 import { createRuntime, runTurn, runtimeVersion } from '../modules/retry/runtime.ts';
-import { loadHost, loaderFixture } from './loader-harness.ts';
+import { loadHost, loaderFixture, until } from './loader-harness.ts';
 
 // Every direct invocation is isolated too, not only the release runner's environment.
 let disposable: string;
@@ -112,7 +112,7 @@ test('native configuration changes replace PTC defaults and explicit zero remove
   assert.equal(ptc.resolve(f.request()).timeoutMs, 120000);
   await update({ ptcTimeoutMs: 0, ptcModelTimeouts: { 'slow/model': 420000 } });
   const handle = await f.runtime.createAgent({ sessionId: 'ptc-live-map', agentOptions: { provider: 'slow', model: 'model' } });
-  assert.equal(ptc.resolve(f.request({ stateOwner: handle.agent })).timeoutMs, 420000);
+  await until(() => ptc.resolve(f.request({ stateOwner: handle.agent })).timeoutMs, timeout => timeout === 420000, 'active model-specific PTC deadline');
   assert.equal(ptc.resolve(f.request()).timeoutMs, 120000);
 });
 

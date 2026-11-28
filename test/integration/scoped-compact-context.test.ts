@@ -60,7 +60,8 @@ test('canonical context tools route to exact retained native preset engines in n
   assert.equal((await read(none.agent)).policyKnown, false);
   const missing = await ctx.tools.get('compact_context', none.agent).execute({}, exec(none.agent));
   assert.equal(missing.ok, false); assert.match(missing.reason, /no compaction backend/); assert.equal(wrongCalls, 0);
-  const tools = ctx.tools.schemas(one.agent).filter((tool: any) => tool.name === 'compact_context'); assert.equal(tools.length, 1);
+  const assembled = await ctx.systemPrompt.assemble({ scope: one.agent, agent: one.agent });
+  assert.equal(assembled.tools.filter(tool => tool.name === 'compact_context').length, 1);
   await runTurn(one, 'Older context '.repeat(2000)); await runTurn(one, 'More history '.repeat(2000));
   await runTurn(two, 'Separate context '.repeat(2000)); await runTurn(two, 'Other history '.repeat(2000));
   const beforeTwo = [...two.agent.session.surface.nodes];

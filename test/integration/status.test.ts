@@ -31,7 +31,8 @@ test('status route uses actual native owner cookies, Host and Origin admission a
 test('a configured peer capability fails closed and is reported as a conflict, not an ordinary disable', { timeout: 10000 }, async t => {
   const d: Distribution = { name: 'dsh-extras-compact-context', moduleIds: ['compact-context'], modulePlugins: { 'compact-context': context } };
   const f = await loaderFixture(t, d, { modules: { 'compact-context': { enabled: true } }, migration: { auto: false } }, undefined,
-    [{ id: 'other-owner', name: 'dsh-extras', config: { modules: { 'compact-context': { enabled: true } } } }]);
+    [{ id: 'other-owner', name: 'dsh-extras', config: { modules: { 'compact-context': { enabled: true } } } }],
+    undefined, { 'dsh-extras': { name: 'configured-peer-fixture', apply() {} } });
   const state = await f.ready();
   assert.equal(state.modules['compact-context'].ready, false);
   assert.equal(state.report.modules['compact-context'].phase, 'conflict');
