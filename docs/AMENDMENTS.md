@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-11-28 — Adapt exact alpha.3 consumed native seams
+
+The [tag’s tool registry migration](https://github.com/deepseek-ai/deepseek-harness/blob/dsh-v0.2.3-alpha.3/docs/upgrade-guide/v0.2.3-alpha.2/tool-registry-roots/guide.zh.md) removes conditional registration and executable listings. Compact-context will register its existing tool definitions with an agent registry and native per-tool guidance; assert native, PTC and per-agent visibility, teardown and opt-outs. Native agent model-switch compaction now dispatches in pre-step; verify the native request and policy, not its old call phase.
+
+The tag also resolves bundle row packages from the bundle-declared dependency path, and its Web module graph can carry JS isolation entries outside batches. Validate migration identity against the actual Loader resolution without allowing foreign or ambiguous owners; preserve graph projection and refuse protection for isolation shapes whose Main Realm behavior cannot be proved. Requalify stock Web slots/arrival and real request payloads. These changes do not grant new authority or add a second compaction/retry executor.
+
 ## 2026-11-26 — Fence launcher evidence and keep Chime optional in alpha.2
 
 Independent reviews of `9839b1e` found that offline migration could omit runtime overlay provenance, a launcher file could alias the writable profile patch, and an awaited client manifest edge could block unrelated features when the advertised status bundle failed. [Alpha.2 ProfileContext](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/boot/app-boot/src/profile-context.ts) exposes the launcher paths only in the running invocation; [the client module loader](https://github.com/deepseek-ai/deepseek-harness/blob/4b399c39a6d1479cd84ca591b4d7c88e24d38a96/packages/client/modules/src/client/system.ts) awaits advertised manifest dependencies before loading the client.
