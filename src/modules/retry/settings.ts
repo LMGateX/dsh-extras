@@ -34,7 +34,7 @@ const recovery = {phase:'per-session',reason:'native-recovery-checked-per-failed
 type Fields = Record<string, unknown>;
 type Entry = ReturnType<Context['configEditor']['entries']>[number];
 type NativeTarget = RetrySettingsTarget & {entry: Entry; path: readonly string[]};
-type NativeProviderModule = {Config: unknown; apply: unknown};
+type NativeProviderModule = {Config: unknown; apply: Function};
 const plain = (v: unknown): v is Fields => !!v && typeof v === 'object' && !Array.isArray(v) && Object.getPrototypeOf(v) === Object.prototype;
 const staticObject = (v: unknown): v is Fields => plain(v) && !Object.hasOwn(v, '__jsExpr');
 const unavailable = 'native-retry-settings-unavailable';
@@ -42,21 +42,23 @@ function fail(status: number, code: string): never { throw Object.assign(new Err
 function draft(p: ResolvedRetryPolicy): RetryPolicyDraft {
   return {mode:p.mode,...p.mode === 'normal' ? {maxRetries:p.maxRetries} : {},initialDelayMs:p.initialDelayMs,maxDelayMs:p.maxDelayMs,jitterRatio:p.jitterRatio};
 }
-async function verifyPackage(manifestPath: string, name: string): Promise<void> {
+async function verifyPackage(manifestPath: string, name: string, version = HOST_VERSION): Promise<void> {
   const manifest = JSON.parse(await readFile(manifestPath,'utf8'));
-  if (manifest?.name !== name || manifest.version !== HOST_VERSION) fail(503,unavailable);
+  if (manifest?.name !== name || manifest.version !== version) fail(503,unavailable);
 }
 async function nativeContract(anchor: string) {
   const manifestPath = createRequire(anchor).resolve('@deepseek-ai/dsh/package.json');
   await verifyPackage(manifestPath,'@deepseek-ai/dsh');
   const requireHost = createRequire(manifestPath);
-  const load = async (name: string, subpath = '') => {
-    await verifyPackage(requireHost.resolve(name+'/package.json'),name);
+  const load = async (name: string, subpath = '', version = HOST_VERSION) => {
+    await verifyPackage(requireHost.resolve(name+'/package.json'),name,version);
     return import(pathToFileURL(requireHost.resolve(name+subpath)).href);
   };
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
+  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.2');
   if (typeof llm.resolveRetryPolicy !== 'function' || typeof llm.LlmRuntime !== 'function' ||
+      typeof include.applyEntryPatches !== 'function' || typeof boot.readBundlePatches !== 'function' ||
       typeof boot.loadOptionalPatches !== 'function' || typeof boot.loadOverlayPatches !== 'function' ||
       boot.PROFILE_PATCH_FILENAME !== 'cordis.patch.yml') fail(503,unavailable);
   const providerModules = new Map<string, NativeProviderModule>();
@@ -68,28 +70,38 @@ async function nativeContract(anchor: string) {
   }
   const piModule = providerModules.get(pi) as {PiAiAdapter?: {prototype: object}} | undefined;
   const seek = await load('@deepseek-ai/dsh-llm-deepseek').catch(() => undefined);
-  return {llm,boot,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
+  return {llm,boot,include,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
 }
 type NativeContract = Awaited<ReturnType<typeof nativeContract>>;
 type NativeServices = Pick<Context, 'llm' | 'settings' | 'configEditor' | 'profileContext'>;
 
-function overlayRows(boot: NativeContract['boot'], profile: Context['profileContext']): Set<string> {
+function writableProfileRows({boot,include}: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
   if (!Array.isArray(profile.overlayPaths)) fail(503,unavailable);
+  const lower = [
+    ...boot.readBundlePatches('dsh', profile),
+    ...boot.loadOptionalPatches('dsh', profile.patchPath) ?? [],
+  ];
   const higher = [
     ...boot.loadOptionalPatches('dsh', join(profile.home, boot.PROFILE_PATCH_FILENAME)) ?? [],
     ...profile.overlayPaths.flatMap(path => boot.loadOverlayPatches('dsh', path)),
   ];
-  const ids = new Set<string>();
-  const visit = (rows: readonly unknown[]): void => {
-    for (const row of rows) {
-      if (!plain(row)) fail(503,unavailable);
-      if (typeof row.id === 'string') ids.add(row.id);
-      if (Array.isArray(row.insert)) visit(row.insert);
-      if (Array.isArray(row.config)) visit(row.config);
+  // Use the same ordered composition as native ConfigEditor. Skipped name guards and
+  // group insert anchors own no existing configuration, even when their ids match.
+  const {index} = include.applyEntryPatches([], structuredClone([...lower,...higher]));
+  return entry => {
+    const row = entry.options.id;
+    const owner = index.entry(row);
+    if (owner.type === 'file' || owner.index >= lower.length) return false;
+    for (const key of ['config', 'disabled', 'group']) {
+      const field = index.key(row, key);
+      if (field.type !== 'file' && field.index >= lower.length) return false;
     }
+    for (let ancestor = entry.parent.ctx.fiber.entry; ancestor; ancestor = ancestor.parent.ctx.fiber.entry) {
+      const disabled = index.key(ancestor.options.id, 'disabled');
+      if (disabled.type !== 'file' && disabled.index >= lower.length) return false;
+    }
+    return true;
   };
-  visit(higher);
-  return ids;
 }
 
 function addressPath(address: LlmConfigurableProvider, entry: Entry): readonly string[] | undefined {
@@ -122,6 +134,29 @@ function retryProfile(config: unknown, path: readonly string[]): Fields | undefi
   return config;
 }
 
+/** Verify the stock alpha.3 pi composition, not merely its publicly constructible adapter class. */
+function ownsPiRoute(adapter: object, apply: Function, provider: string, adapters: Map<unknown, unknown>): boolean {
+  const options: unknown = Object.getOwnPropertyDescriptor(adapter, 'config')?.value;
+  if (!plain(options)) return false;
+  const source = Function.prototype.toString.call(apply);
+  // The stock constructor closes over the apply-local route snapshot and request context.
+  // These exact nested functions are not supplied by the exported class constructor itself.
+  const closures = ['profiles', 'prepareHeaders', 'resolveAttachments', 'resolveImageAccess'] as const;
+  for (const name of closures) {
+    const callback = Object.getOwnPropertyDescriptor(options, name)?.value;
+    if (typeof callback !== 'function' || !source.includes(Function.prototype.toString.call(callback))) return false;
+  }
+  const profiles: unknown = (options.profiles as () => unknown)();
+  if (!(profiles instanceof Map) || !profiles.has(provider)) return false;
+  // Pi applies its whole configured route set in one native registration. A caught collision can leave
+  // its old routes serving while the volatile profile snapshot already contains the rejected route.
+  for (const route of profiles.keys()) {
+    const registration = adapters.get(route);
+    if (!plain(registration) || registration.adapter !== adapter) return false;
+  }
+  return true;
+}
+
 function inventory(services: NativeServices, contract: NativeContract): NativeTarget[] {
   const {llm,settings,configEditor,profileContext} = services;
   if (configEditor.documentPath !== profileContext.patchPath) fail(503,unavailable);
@@ -129,9 +164,12 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
   // The exact alpha.3 runtime's own registration map is read-only evidence on this boundary.
   const adapters: unknown = Object.getOwnPropertyDescriptor(llm, 'adapters')?.value;
   if (Object.getPrototypeOf(llm) !== contract.llm.LlmRuntime.prototype || !(adapters instanceof Map)) fail(503,unavailable);
-  const higher = overlayRows(contract.boot, profileContext);
+  const writable = writableProfileRows(contract, profileContext);
   const descriptors = settings.describe({redactSecrets:true});
   const entries = configEditor.entries();
+  const piModule = contract.providerModules.get(pi);
+  const piOwner = entries.filter(entry => entry.options.name === pi && entry.moduleNamespace === piModule &&
+    entry.fiber?.runtime?.callback === piModule?.apply);
   const targets: NativeTarget[] = [];
   for (const address of llm.listConfigurableProviders()) {
     const {provider,settingsNs:namespace} = address;
@@ -145,11 +183,13 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
     const path = addressPath(address, entry);
     if (path === undefined || retryProfile(entry.options.config, path) === undefined) continue;
     const adapter = adapters.get(provider)?.adapter;
-    const prototype = name === pi || name === piRow ? contract.piAdapter : contract.deepseekAdapter;
+    const isPi = name === pi || name === piRow;
+    const prototype = isPi ? contract.piAdapter : contract.deepseekAdapter;
     if (!adapter || !prototype || Object.getPrototypeOf(adapter) !== prototype) continue;
-    let cursor: Entry | undefined = entry;
-    while (cursor !== undefined && !higher.has(cursor.options.id)) cursor = cursor.parent.ctx.fiber.entry;
-    if (cursor !== undefined) continue;
+    const adapterOwner = isPi ? piOwner.length === 1 ? piOwner[0] : undefined : entry;
+    if (!adapterOwner?.fiber?.getEffects().some(effect => effect.label === 'llm.registerAdapter()')) continue;
+    if (isPi && (!piModule || !ownsPiRoute(adapter, piModule.apply, provider, adapters))) continue;
+    if (!writable(entry)) continue;
     const configured = retryProfile(row.value, path);
     if (configured === undefined) continue;
     const active = llm.providerRetryPolicy(provider);
@@ -229,7 +269,10 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
           // Edit only the known retry leaves; keep credentials, retryableCodes, unknown fields and siblings.
           return updatePolicy(current,fresh.path,draft(next));
         });
-        json(200,snapshot());
+        const saved = snapshot();
+        const active = saved.targets.find(candidate => candidate.id === targetId);
+        if (!active || !isDeepStrictEqual(active.policy, draft(next))) fail(409,'retry-settings-conflict');
+        json(200,saved);
       } catch(error:any) {
         const conflict=error?.code==='SETTINGS_CONFLICT';
         json(conflict?409:error?.status??503,{error:conflict?'retry-settings-conflict':error?.status?error.code:'native-retry-settings-unavailable',recovery});

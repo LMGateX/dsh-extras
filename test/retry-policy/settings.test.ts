@@ -132,6 +132,18 @@ test('a higher-priority row discovered during the locked write invalidates the o
   assert.equal(await readFile(homePatch,'utf8'),overlay);
 });
 
+test('an ignored higher patch with the wrong module name does not block a writable native row', async t => {
+  const f=await fixture(t,{piRows:[{id:'openai-route',config:{provider:'openai'}}]});
+  await writeFile(join(f.home,'cordis.patch.yml'),JSON.stringify([{id:'openai-route',name:'some-other-module',config:{retryPolicy:{mode:'normal',maxRetries:2}}}]));
+  const before=await f.request();
+  assert.equal(before.code,200);
+  const target=before.json.targets.find((item:any)=>item.provider==='openai');
+  assert.equal(target.namespace,'openai-route');
+  assert.equal(target.policy.maxRetries,5);
+  assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy})).code,200);
+  assert.equal(retryBudget(f.ctx.get('llm')!,'openai'),3);
+});
+
 test('the exact provider subpath rejects a foreign module that borrowed the native Config and apply', async t => {
   const f=await fixture(t,{foreignPiRow:true,piRows:[{id:'impostor',config:{provider:'openai'}}]});
   assert.ok(f.ctx.get('llm')!.listProviders().some(item=>item.id==='openai'));
@@ -146,9 +158,9 @@ test('a dormant pi directory address cannot authorize changes for a foreign acti
   const editor=f.ctx.get('configEditor')!;
   await editor.insert({id:'dormant-pi',name:'@deepseek-ai/dsh-llm-pi-ai',config:{}});
   const llm=f.ctx.get('llm')!;
-  const {LlmAdapter}: typeof import('@deepseek-ai/dsh-llm')=await loadHost('dsh-llm');
-  class Offline extends LlmAdapter { stream(): never { throw new Error('fixture must not dispatch'); } }
-  llm.registerAdapter(['openai'],new Offline());
+  const {PiAiAdapter}: typeof import('@deepseek-ai/dsh-llm-pi-ai')=await loadHost('dsh-llm-pi-ai');
+  // A public stock class and the stock default budget do not make this its dictionary's adapter.
+  llm.registerAdapter(['openai'],new PiAiAdapter({profiles:()=>new Map(),resolveApiKey:async()=>undefined}));
   assert.equal(llm.listConfigurableProviders().find(route=>route.provider==='openai')?.settingsNs,'dormant-pi');
   const dict=editor.entries().find(entry=>entry.options.id==='dormant-pi')!;
   // The genuine dictionary's activation now collides with the foreign route; native keeps the old adapter and directory.
@@ -159,6 +171,24 @@ test('a dormant pi directory address cannot authorize changes for a foreign acti
   assert.deepEqual(before.json.targets.map((target:any)=>target.provider),['deepseek-official']);
   assert.equal((await f.request('PUT',{targetId:JSON.stringify(['dormant-pi','openai']),expectedRevision:0,policy:normalPolicy})).code,404);
   assert.deepEqual(dict.options.config,{providers:{openai:{}}});
+});
+
+test('a native pi adapter with a rejected route-set update does not persist an ineffective sibling policy', async t => {
+  const f=await fixture(t,{piRows:[{id:'initial-openai',config:{provider:'openai'}}]});
+  const llm=f.ctx.get('llm')!;
+  const editor=f.ctx.get('configEditor')!;
+  const {PiAiAdapter}: typeof import('@deepseek-ai/dsh-llm-pi-ai')=await loadHost('dsh-llm-pi-ai');
+  llm.registerAdapter(['anthropic'],new PiAiAdapter({profiles:()=>new Map(),resolveApiKey:async()=>undefined}));
+  const dict=editor.entries().find(entry=>entry.options.id==='native-pi')!;
+  await editor.edit(dict,()=>({providers:{anthropic:{}}}));
+  const file=join(f.profile,'cordis.patch.yml');
+  const raw=await readFile(file,'utf8');
+  const before=await f.request();
+  assert.equal(before.code,200);
+  assert.deepEqual(before.json.targets.map((target:any)=>target.provider),['deepseek-official']);
+  assert.equal((await f.request('PUT',{targetId:JSON.stringify(['initial-openai','openai']),expectedRevision:0,policy:normalPolicy})).code,404);
+  assert.equal(retryBudget(llm,'openai'),5);
+  assert.equal(await readFile(file,'utf8'),raw);
 });
 
 test('retry leaves sourced from a dynamic native provider row are not overwritten', async t => {
