@@ -4,14 +4,18 @@ import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
+import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import { inspectMigration, type NativeDiscoveryFacade } from '../../src/migration/discovery.ts';
+import { rollbackMigration, runMigration } from '../../src/migration/engine.ts';
+import { profilePaths } from '../../src/migration/storage.ts';
 import type { Distribution, LoaderEntry, NativeMigrationHost, Values } from '../../src/migration/types.ts';
 
 const target: Distribution = { rowId: 'dsh-extras', packageName: 'dsh-extras', moduleIds: ['compact-context', 'retry', 'chime', 'goalWait'] };
 const targetRow = { id: target.rowId, name: 'dsh-extras', config: { modules: {} } };
 // A deliberately small JSON-only native facade. Real native YAML coverage is separate below.
 const facade: NativeDiscoveryFacade = {
+  async createRuntimeResolution(options) { return (await nativeBoot()).createRuntimeResolution(options); },
   resolveBundleDir(_bin, name, anchor, profile) {
     for (const base of [dirname(anchor), profile]) {
       const dir = join(base, 'node_modules', name);
@@ -61,11 +65,11 @@ async function fixture(t: TestContext) {
   const host: NativeMigrationHost = { profileContext: { dir, patchPath, installAnchor, home: dshHome, overlayPaths: [] }, nativeMigration: facade, loader: { entries: () => [] } };
   const save = async () => writeFile(join(dir, 'package.json'), JSON.stringify(manifest, null, 2) + '\n');
   const patch = async (patches: unknown[]) => writeFile(patchPath, JSON.stringify(patches, null, 2) + '\n');
-  const pkg = async (name: string, version: string, patches: unknown[] = [], options: { identity?: string; installed?: boolean; selected?: boolean; installation?: boolean } = {}) => {
-    const base = options.installation ? dirname(installAnchor) : dir;
+  const pkg = async (name: string, version: string, patches: unknown[] = [], options: { identity?: string; installed?: boolean; selected?: boolean; installation?: boolean; base?: string; declares?: Values } = {}) => {
+    const base = options.base ?? (options.installation ? dirname(installAnchor) : dir);
     const path = join(base, 'node_modules', name);
     await mkdir(path, { recursive: true });
-    await writeFile(join(path, 'package.json'), JSON.stringify({ name: options.identity ?? name, version, type: 'module', exports: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } } }));
+    await writeFile(join(path, 'package.json'), JSON.stringify({ name: options.identity ?? name, version, type: 'module', exports: './index.js', dsh: { bundle: { patch: './cordis.patch.yml' } }, ...options.declares }));
     await writeFile(join(path, 'index.js'), 'throw new Error("discovery must never import legacy plugins");');
     await writeFile(join(path, 'cordis.patch.yml'), JSON.stringify(patches));
     if (options.installed !== false) (manifest.dependencies as Values)[name] = version;
@@ -74,6 +78,7 @@ async function fixture(t: TestContext) {
     return path;
   };
   await save();
+  await pkg('dsh-extras', '0.8.1');
   await patch([{ insert: [targetRow] }]);
   return { root, home, dshHome, dir, host, manifest, save, patch, pkg };
 }
@@ -229,12 +234,13 @@ test('all four verified packages are found and installation-native version resol
     ['dsh-session-chime', '0.6.0', 'chime'], ['dsh-goal-wait-gate', '0.3.0', 'goalWait'],
   ] as const;
   for (const [name, version] of items) await f.pkg(name, version, [{ insert: [{ id: name, name, config: {} }] }], { selected: true });
-  await f.pkg('dsh-stream-retry', '0.1.8-unsupported', [], { installation: true, installed: false });
+  await f.pkg('dsh-stream-retry', '0.1.8-unsupported', [{insert:[{id:'retry-base',name:'dsh-stream-retry'}]}], { installation: true, installed: false });
   const result = await inspectMigration(f.host, target);
   assert.deepEqual(result.sources.map(source => source.moduleId).sort(), items.map(item => item[2]).sort());
   const retry = result.sources.find(source => source.moduleId === 'retry')!;
-  assert.equal(retry.version, '0.1.8-unsupported');
-  assert.match(retry.problem ?? '', /unsupported legacy version/);
+  assert.equal(retry.rowId, 'retry-base', 'selected bundle patch came from the installation');
+  assert.equal(retry.version, '0.1.9', 'row loaded the separate profile-local copy');
+  assert.match(retry.problem ?? '', /selected legacy bundle and row resolve to different package identities/);
   assert.equal(result.sources[0].problem, undefined);
 });
 
@@ -259,6 +265,192 @@ test('verified npm aliases retain actual bundle/module identities and startup su
   assert.equal(chime.packageName, 'dsh-session-chime'); assert.equal(chime.moduleName, 'renamed-chime'); assert.equal(chime.bundleName, 'renamed-chime');
   const gate = result.sources.find(source => source.moduleId === 'goalWait')!;
   assert.match(gate.problem ?? '', /custom startup entrypoint/);
+});
+
+const nativeBoot = () => import(pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-app-boot')).href);
+
+test('first declared bundle insertion fixes the version and immutable inputs of every bare row', async t => {
+  const f = await fixture(t);
+  f.host.nativeMigration = await nativeBoot();
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy, '0.1.8-profile-shadow');
+  const preset = (id: string) => [{ insert: [{ id, name: 'cordis:preset-fixture', config: { plugins: [{ name: legacy }] } }] }];
+  // Peer-only declarations are not bindings; the winning insertion need not itself be a profile row.
+  const peerOnly = await f.pkg('peer-only', '1.0.0', preset('peer-only'), { selected: true, declares: { peerDependencies: { [legacy]: '*' } } });
+  await f.pkg(legacy, '0.1.7-peer-only', [], { base: peerOnly, installed: false });
+  const first = await f.pkg('first-bundle', '1.0.0', preset('first'), { selected: true, declares: { optionalDependencies: { [legacy]: '0.1.9' } } });
+  const later = await f.pkg('later-bundle', '1.0.0', preset('later'), { selected: true, declares: { dependencies: { [legacy]: '0.1.8' } } });
+  const firstCopy = await f.pkg(legacy, '0.1.9', [], { base: first, installed: false });
+  const laterCopy = await f.pkg(legacy, '0.1.8', [], { base: later, installed: false });
+  await f.patch([{ insert: [targetRow, { id: 'manually-added-retry', name: legacy, config: { providers: [] } }] }]);
+  const current = await inspectMigration(f.host, target);
+  const source = current.sources.find(value => value.moduleId === 'retry')!;
+  assert.equal(source.version, '0.1.9');
+  assert.equal(source.bundleSelected, false, 'the declaring bundle is not the legacy package to deselect');
+  assert.equal(source.problem, undefined);
+  assert.ok(current.inputFiles?.some(file => file.path === join(firstCopy, 'package.json') && file.hash));
+  const bundles = (f.manifest.dsh as any).profile.bundles as string[];
+  [bundles[1], bundles[2]] = [bundles[2]!, bundles[1]!];
+  await f.save();
+  const reordered = await inspectMigration(f.host, target);
+  assert.equal(reordered.sources.find(value => value.moduleId === 'retry')?.version, '0.1.8');
+  assert.notEqual(reordered.revision, current.revision);
+  assert.ok(reordered.inputFiles?.some(file => file.path === join(laterCopy, 'package.json') && file.hash));
+});
+
+test('an unbound profile row follows the native installation table, not a bundle probe', async t => {
+  const f = await fixture(t);
+  f.host.nativeMigration = await nativeBoot();
+  const carrier = await f.pkg('installed-carrier', '1.0.0', [], {installation: true, installed:false, declares:{dependencies:{'legacy-alias':'*'}}});
+  await writeFile(f.host.profileContext.installAnchor, JSON.stringify({name:'fixture-dsh',dependencies:{'installed-carrier':'*'}}));
+  const effective = await f.pkg('legacy-alias', '0.1.9', [], {base:carrier, installed:false, identity:'dsh-stream-retry'});
+  await f.patch([{ insert: [targetRow, { id: 'carried-retry', name: 'legacy-alias' }] }]);
+  const current = await inspectMigration(f.host, target);
+  assert.equal(current.sources.find(source => source.rowId === 'carried-retry')?.version, '0.1.9');
+  assert.ok(current.inputFiles?.some(file => file.path === join(effective, 'package.json') && file.hash));
+});
+
+test('journal and selective rollback identify the exact bound legacy copy, not a byte-identical profile shadow', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy, '0.1.9');
+  const bundled = await f.pkg('manual-carrier', '1.0.0', [{insert:[{id:'carrier-preset',name:'cordis:preset-fixture',config:{plugins:[{name:legacy}]}}]}], {selected:true,declares:{dependencies:{[legacy]:'0.1.9'}}});
+  const effective = await f.pkg(legacy, '0.1.9', [], {base:bundled,installed:false});
+  await f.patch([{insert:[targetRow,{id:'manual-retry',name:legacy,config:{providers:[]}}]}]);
+  const retryTarget = {...target,moduleIds:['retry'] as const};
+  const committed = await runMigration(f.host,retryTarget);
+  const paths = await profilePaths(f.host,target.rowId);
+  const journal = JSON.parse(await readFile(paths.journal,'utf8'));
+  assert.equal(journal.rollbackEvidence.retry.packageDir,effective);
+  const options = {operationId:committed.operationId,modules:['retry'] as const};
+  assert.equal((await rollbackMigration(f.host,retryTarget,options)).modules.retry?.phase,'restart-required');
+  const order = (f.manifest.dsh as any).profile.bundles as string[];
+  order.length = 0;
+  await f.save();
+  const refused = await rollbackMigration(f.host,retryTarget,options);
+  assert.equal(refused.modules.retry?.phase,'conflict');
+  assert.match(refused.modules.retry?.reason ?? '', /source resolution changed/);
+  order.push('manual-carrier');
+  await f.save();
+  assert.equal((await rollbackMigration(f.host,retryTarget,options)).modules.retry?.phase,'rolled-back');
+});
+
+test('migration refuses to deselect a legacy bundle that supplies the current target package route', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const legacy = 'dsh-stream-retry';
+  const bundle = await f.pkg(legacy,'0.1.9',[{insert:[{id:'legacy',name:legacy},{id:'legacy-preset',name:'cordis:preset-fixture',config:{plugins:[{name:target.packageName}]}}]}],{selected:true,declares:{dependencies:{[target.packageName!]:'*'}}});
+  await f.pkg(target.packageName!,'0.8.1',[],{base:bundle,installed:false});
+  const before = await readFile(join(f.dir,'package.json'),'utf8');
+  const result = await runMigration(f.host,{...target,moduleIds:['retry']});
+  assert.equal(result.modules.retry?.phase,'conflict');
+  const input = await inspectMigration(f.host,target);
+  assert.match(input.sources.find(source => source.moduleId === 'retry')?.problem ?? '', /deselecting.*package resolution/);
+  assert.equal(await readFile(join(f.dir,'package.json'),'utf8'),before);
+});
+
+test('rollback cannot disable a target row now resolved to a byte-identical package copy', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy,'0.1.9',[{insert:[{id:'stream-retry',name:legacy}]}],{selected:true});
+  const carrier = await f.pkg('target-carrier','1.0.0',[{insert:[{id:'carrier-config',name:'cordis:preset-fixture',config:{plugins:[{name:target.packageName}]}}]}],{selected:true,declares:{dependencies:{[target.packageName!]:'*'}}});
+  await f.pkg(target.packageName!,'0.8.1',[],{base:carrier,installed:false});
+  const retryTarget = {...target,moduleIds:['retry'] as const};
+  const result = await runMigration(f.host,retryTarget);
+  const paths = await profilePaths(f.host,target.rowId);
+  const manifest = JSON.parse(await readFile(paths.manifest,'utf8'));
+  assert.deepEqual(manifest.dsh.profile.bundles,['target-carrier']);
+  manifest.dsh.profile.bundles = [];
+  await writeFile(paths.manifest,JSON.stringify(manifest));
+  const snapshot = () => Promise.all([paths.patch,paths.manifest,paths.journal].map(path => readFile(path,'utf8')));
+  const before = await snapshot();
+  await assert.rejects(rollbackMigration(f.host,retryTarget,{operationId:result.operationId,modules:['retry']}), /target package resolution changed/);
+  assert.deepEqual(await snapshot(),before);
+});
+
+test('resumed rollback rejects reselecting a source shadowed by a surviving declaring bundle', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy,'0.1.9',[{insert:[{id:'stream-retry',name:legacy}]}],{selected:true});
+  const retryTarget = {...target,moduleIds:['retry'] as const};
+  const result = await runMigration(f.host,retryTarget);
+  const options = {operationId:result.operationId,modules:['retry'] as const};
+  const paths = await profilePaths(f.host,target.rowId);
+  assert.equal((await rollbackMigration(f.host,retryTarget,options)).modules.retry?.phase,'restart-required');
+  const owned = await readFile(paths.patch,'utf8');
+  const interrupted = {...f.host,loader:{entries: () => {
+    if (JSON.parse(readFileSync(paths.journal,'utf8')).recoveryWrites && readFileSync(paths.patch,'utf8') !== owned) throw new Error('interrupted before manifest write');
+    return [];
+  }}};
+  await assert.rejects(rollbackMigration(interrupted,retryTarget,options),/interrupted before manifest write/);
+  const blocker = await f.pkg('shadow-carrier','1.0.0',[{insert:[{id:'carrier-config',name:'cordis:preset-fixture',config:{plugins:[{name:legacy}]}}]}],{declares:{dependencies:{[legacy]:'*'}}});
+  await f.pkg(legacy,'0.1.9',[],{base:blocker,installed:false});
+  ((f.manifest.dsh as any).profile.bundles as string[]).splice(0,1,'shadow-carrier');
+  await f.save();
+  const refused = await rollbackMigration(f.host,retryTarget,options);
+  assert.match(refused.modules.retry?.reason ?? '',/reselecting.*legacy row package resolution/);
+  assert.equal(refused.modules.retry?.phase,'conflict');
+  assert.match(await readFile(paths.patch,'utf8'), /dsh-extras-migration:/, 'owned disabled marker restored before leaving the interrupted operation');
+  assert.deepEqual(JSON.parse(await readFile(paths.manifest,'utf8')).dsh.profile.bundles,['shadow-carrier']);
+});
+
+test('manual rows with unsupported native DSH requirements are not migrated', async t => {
+  const f = await fixture(t);
+  f.host.nativeMigration = await nativeBoot();
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy,'0.1.9',[],{declares:{engines:{dsh:'>=99.0.0'}}});
+  await f.patch([{insert:[targetRow,{id:'manual-retry',name:legacy}]}]);
+  const input = await inspectMigration(f.host,target);
+  assert.match(input.sources.find(source => source.moduleId === 'retry')?.problem ?? '', /not admitted by this DSH runtime/);
+  assert.equal(input.moduleProblems?.['compact-context'],undefined);
+});
+
+test('running native packageOf must agree with the disk package route before handover', async t => {
+  const f = await fixture(t);
+  const native = await nativeBoot();
+  f.host.nativeMigration = native;
+  const legacy = 'dsh-stream-retry';
+  const preset = (id: string) => [{insert:[{id,name:'cordis:preset-fixture',config:{plugins:[{name:legacy}]}}]}];
+  const first = await f.pkg('first-carrier','1.0.0',preset('first-carrier'),{selected:true,declares:{dependencies:{[legacy]:'*'}}});
+  const next = await f.pkg('next-carrier','1.0.0',preset('next-carrier'),{selected:true,declares:{dependencies:{[legacy]:'*'}}});
+  const activeDir = await f.pkg(legacy,'0.1.9',[],{base:first,installed:false});
+  await f.pkg(legacy,'0.1.9',[],{base:next,installed:false});
+  await f.patch([{insert:[targetRow,{id:'manual-retry',name:legacy}]}]);
+  const resolution = await native.createRuntimeResolution({installAnchor:f.host.profileContext.installAnchor,home:f.dshHome,profile:native.loadProfileDirectory('test',f.dir,f.host.profileContext.installAnchor)});
+  const {Context} = await import('@deepseek-ai/cordis');
+  const ctx = new Context();
+  const running = ctx.plugin(native.PluginPackages,{resolution});
+  t.after(() => running.ctx.fiber.dispose());
+  await running.await();
+  f.host.get = name => name === 'pluginPackages' ? ctx.get('pluginPackages') : undefined;
+  const active = await inspectMigration(f.host,target);
+  assert.equal(active.sources.find(source => source.moduleId === 'retry')?.resolvedPackageDir,activeDir);
+  assert.equal(active.sources.find(source => source.moduleId === 'retry')?.problem,undefined);
+  ((f.manifest.dsh as any).profile.bundles as string[]).reverse();
+  await f.save();
+  const stale = await inspectMigration(f.host,target);
+  assert.match(stale.sources.find(source => source.moduleId === 'retry')?.problem ?? '', /resolution cannot be verified/);
+});
+
+test('bound peer identity wins over the profile alias and foreign bound targets are refused', async t => {
+  const f = await fixture(t);
+  f.host.nativeMigration = await nativeBoot();
+  const alias = 'local-alias';
+  await f.pkg(alias, '1.0.0');
+  const owner = await f.pkg('alias-owner', '1.0.0', [{ insert: [{ id: 'owner', name: 'cordis:preset-fixture', config: { plugins: [{ name: alias }, { name: target.packageName }] } }] }], { selected: true, declares: {dependencies: {[alias]:'*',[target.packageName!]:'*'}} });
+  await f.pkg(alias, '0.8.1', [], { base: owner, installed: false, identity: 'dsh-extras-retry' });
+  await f.pkg(target.packageName!, '1.0.0', [], { base: owner, installed: false, identity: 'foreign-owner' });
+  await f.patch([{ insert: [targetRow, { id: 'manually-added-alias', name: alias }] }]);
+  const current = await inspectMigration(f.host, target);
+  assert.deepEqual(current.peers.retry, ['manually-added-alias']);
+  assert.match(current.moduleProblems?.retry?.join(';') ?? '', /target row package identity/);
 });
 
 test('malformed input fails without filesystem writes', async t => {

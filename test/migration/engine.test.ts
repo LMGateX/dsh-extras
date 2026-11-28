@@ -147,6 +147,8 @@ test('additive journal admission retries a cleared peer conflict without replaci
   const input=await inspectMigration(host,upgraded);const config=input.rows.find(row=>row.id===target.rowId)!.config as any;
   entries.push({id:target.rowId,options:{id:target.rowId,name:target.rowId},fiber:{state:2,effectiveConfig:{...config,modules:{...config.modules,'model-policy':{enabled:false}}}}});
   const patch=await readFile(host.profileContext.patchPath,'utf8');
+  const peer=join(host.profileContext.dir,'node_modules','dsh-extras-model-policy');await mkdir(peer,{recursive:true});
+  await writeFile(join(peer,'package.json'),JSON.stringify({name:'dsh-extras-model-policy',version:'0.8.1'}));
   const docs=parse(patch);docs.push({insert:[{id:'model-peer',name:'dsh-extras-model-policy',config:{modules:{'model-policy':{enabled:true}}}}]});
   await writeFile(host.profileContext.patchPath,JSON.stringify(docs));
   const conflicted=await runMigration(host,upgraded);
@@ -195,6 +197,8 @@ test('host-timezone additive admission retries a cleared peer conflict without r
   const input=await inspectMigration(host,upgraded);const config=input.rows.find(row=>row.id===baseline.rowId)!.config as any;
   entries.push({id:baseline.rowId,options:{id:baseline.rowId,name:baseline.rowId},fiber:{state:2,effectiveConfig:{...config,modules:{...config.modules,'host-timezone':{enabled:false}}}}});
   const patch=await readFile(host.profileContext.patchPath,'utf8');
+  const peer=join(host.profileContext.dir,'node_modules','dsh-extras-host-timezone');await mkdir(peer,{recursive:true});
+  await writeFile(join(peer,'package.json'),JSON.stringify({name:'dsh-extras-host-timezone',version:'0.8.1'}));
   const docs=parse(patch);docs.push({insert:[{id:'model-peer',name:'dsh-extras-host-timezone',config:{modules:{'host-timezone':{enabled:true}}}}]});
   await writeFile(host.profileContext.patchPath,JSON.stringify(docs));
   const conflicted=await runMigration(host,upgraded);

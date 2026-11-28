@@ -1,13 +1,13 @@
 import { randomUUID } from 'node:crypto';
 import type { Context } from '@deepseek-ai/cordis';
-import { dirname, isAbsolute, join } from 'node:path';
+import { isAbsolute, join } from 'node:path';
 import { realpath } from 'node:fs/promises';
 import { createRequire } from 'node:module';
-import { fileURLToPath, pathToFileURL } from 'node:url';
+import { pathToFileURL } from 'node:url';
 import type { NativeDiscoveryFacade } from './discovery.ts';
 import { isDeepStrictEqual } from 'node:util';
 import { isMap, isSeq, parseDocument } from 'yaml';
-import { inspectMigration } from './discovery.ts';
+import { inspectMigration, inspectRestoredBundles } from './discovery.ts';
 import { resolveCompactionReasoning } from '../modules/compact-context/reasoning-policy.ts';
 import { containsExpression, isRecord, planMigration, validateKnownConfig, LEGACY_PACKAGES, LEGACY_VERSIONS } from './planner.ts';
 import { digest, MigrationOverlayError, profilePaths, readOptional, withProfileLock, writePrivate } from './storage.ts';
@@ -17,7 +17,7 @@ import type { LegacyAdoptionReceipt } from '../types.ts';
 interface Step { kind: 'target' | 'disable' | 'bundles'; before: string; after: string; done: boolean }
 interface JournalEnvironment { identity: string; files: { path: string; hash: string | null }[]; paths: string[]; launcherOverlays?: readonly LauncherOverlayInput[] }
 interface RollbackEvidence { packageDir?: string; files?: { path: string; hash: string }[]; patchPaths?: string[]; problem?: string }
-interface Journal { nativeDriverVerifiedOrigin?: string; rollbackEvidence?: Partial<Record<ModuleId, RollbackEvidence>>; environment?: JournalEnvironment; ownershipVersion?: 1; owners?: Partial<Record<ModuleId, string[]>>; schemaVersion: 1; operationId: string; profileId: string; targetRowId: string; runtimeObserved?: boolean; browserFenceFinalized?: boolean; browserReloadAfter?: number; origin: string; phase: 'prepared' | 'saved'; plan: MigrationPlan; steps: Step[]; backup: string; previous: Partial<Record<ModuleId, unknown>>; rollback?: Partial<Record<ModuleId, { origin: string; done: boolean; conflict?: string }>>; recoveryWrites?: { patchBefore: string; patchAfter: string; manifestBefore: string; manifestAfter: string; restoreModules?: ModuleId[]; selectedModules: ModuleId[] } }
+interface Journal { targetPackageDir?: string; nativeDriverVerifiedOrigin?: string; rollbackEvidence?: Partial<Record<ModuleId, RollbackEvidence>>; environment?: JournalEnvironment; ownershipVersion?: 1; owners?: Partial<Record<ModuleId, string[]>>; schemaVersion: 1; operationId: string; profileId: string; targetRowId: string; runtimeObserved?: boolean; browserFenceFinalized?: boolean; browserReloadAfter?: number; origin: string; phase: 'prepared' | 'saved'; plan: MigrationPlan; steps: Step[]; backup: string; previous: Partial<Record<ModuleId, unknown>>; rollback?: Partial<Record<ModuleId, { origin: string; done: boolean; conflict?: string }>>; recoveryWrites?: { patchBefore: string; patchAfter: string; manifestBefore: string; manifestAfter: string; restoreModules?: ModuleId[]; selectedModules: ModuleId[] } }
 
 export class RecoverySelectionError extends Error {}
 /** Stable across HMR but different after a genuine process restart, without process-global state. */
@@ -94,6 +94,11 @@ function journalEnvironment(input: Discovery): JournalEnvironment {
   const writable = new Set([join(input.profile.dir, 'package.json'), input.profile.patchPath]);
   return { identity: input.environmentIdentity, files: input.inputFiles.filter(file => !writable.has(file.path)), paths: input.inputFiles.map(file => file.path), launcherOverlays: input.launcherOverlays };
 }
+function assertTargetReplay(journal: Journal, current: Discovery): void {
+  if (!journal.targetPackageDir || current.targetPackageDir !== journal.targetPackageDir) {
+    throw new Error('target package resolution changed or was not recorded; recovery refused');
+  }
+}
 function assertLauncherReplay(journal: Journal, current: Discovery): void {
   const recorded = journal.environment?.launcherOverlays;
   if (!Array.isArray(recorded) || !current.launcherOverlays) {
@@ -109,6 +114,7 @@ async function validateJournalInputs(host: NativeMigrationHost, target: Distribu
   const evidence = journal.environment;
   if (!evidence || !current.environmentIdentity || !current.inputFiles) throw new Error('journal has no immutable input evidence; unsafe retry refused');
   assertLauncherReplay(journal, current);
+  assertTargetReplay(journal, current);
   if (current.profileId !== journal.profileId || current.environmentIdentity !== evidence.identity) throw new Error('migration environment identity changed');
   const knownPaths = new Set(evidence.paths);
   if (current.inputFiles.some(file => !knownPaths.has(file.path))) throw new Error('migration input resolution changed');
@@ -136,7 +142,14 @@ async function validateJournalInputs(host: NativeMigrationHost, target: Distribu
     if (current.moduleProblems?.[decision.moduleId]?.length || current.peers[decision.moduleId]?.length) throw new Error('current module ownership changed');
     const sources = current.sources.filter(source => source.moduleId === decision.moduleId);
     if (sources.some(source => source.problem) || sources.length !== (decision.source ? 1 : 0)) throw new Error('current legacy ownership changed');
-    if (decision.source && (sources[0]!.packageName !== decision.source.packageName || sources[0]!.version !== decision.source.version || (sources[0]!.moduleName ?? sources[0]!.packageName) !== (decision.source.moduleName ?? decision.source.packageName))) throw new Error('current legacy identity or version changed');
+    if (decision.source) {
+      const source = decision.source, found = sources[0]!;
+      const bundleName = source.bundleName ?? source.packageName;
+      const dormant = source.bundleSelected && !profileBundleNames(current.manifest).includes(bundleName) && found.disabled && !found.active && found.moduleName === bundleName;
+      if (found.packageName !== source.packageName || found.version !== source.version ||
+          !dormant && (found.moduleName ?? found.packageName) !== (source.moduleName ?? source.packageName) ||
+          found.resolvedPackageDir !== (source.resolvedPackageDir ?? journal.rollbackEvidence?.[decision.moduleId]?.packageDir)) throw new Error('current legacy identity, resolution or version changed');
+    }
     if (decision.config) { validateKnownConfig(decision.moduleId, decision.config); target.validateModule?.(decision.moduleId, decision.config); }
   }
   return current;
@@ -224,7 +237,7 @@ export function reportJournal(host: NativeMigrationHost, journal: Journal, curre
       modules[id] = { phase: journal.rollback[id]!.done ? 'rolled-back' : 'restart-required', enabled: false, ready: false, reason: journal.rollback[id]!.done ? 'selectively restored legacy settings' : 'restart host, then repeat rollback to restore old ownership' }; continue;
     }
     const enabled = current?.explicit[id]?.enabled === undefined ? decision.enabled : current.explicit[id]!.enabled === true;
-    if (current?.peers[id]?.length || current?.moduleProblems?.[id]?.length || current?.sources.some(source => source.moduleId === id && !!source.problem) || current?.problems.length) { modules[id] = { phase: 'conflict', ready: false, enabled, reason: 'current profile ownership changed; inspect before retry' }; continue; }
+    if (current && journal.targetPackageDir && current.targetPackageDir !== journal.targetPackageDir || current?.peers[id]?.length || current?.moduleProblems?.[id]?.length || current?.sources.some(source => source.moduleId === id && !!source.problem) || current?.problems.length) { modules[id] = { phase: 'conflict', ready: false, enabled, reason: 'current profile ownership changed; inspect before retry' }; continue; }
     if (!decision.source && current?.sources.some(source => source.moduleId === id && !source.disabled)) { modules[id] = { phase: 'conflict', ready: false, enabled, reason: 'new legacy ownership was added after migration' }; continue; }
     if (decision.phase === 'conflict') { modules[id] = { phase: 'conflict', ready: false, enabled: false, reason: decision.reason }; continue; }
     if (journal.phase !== 'saved') { modules[id] = { phase: 'prepared', ready: false, enabled, reason: 'migration interrupted; retry validates durable steps' }; continue; }
@@ -271,6 +284,7 @@ export async function runMigration(host: NativeMigrationHost, target: Distributi
     if (journal && journal.profileId !== input.profileId) throw new Error('journal belongs to another profile');
     if (journal?.phase === 'saved') {
       if (options.retry) assertLauncherReplay(journal, input);
+      if (journal.targetPackageDir && input.targetPackageDir !== journal.targetPackageDir) return reportJournal(host, journal, input);
       // Completed older releases retain their exact import/recovery provenance. New
       // capabilities have no legacy owner: append only a safely validated fresh gate,
       // never replace the old operation, backup, input evidence or target identity.
@@ -304,7 +318,7 @@ export async function runMigration(host: NativeMigrationHost, target: Distributi
       const operationId = randomUUID();
       const rendered = renderSteps(input, plan, operationId);
       const backup = join(paths.root, operationId + '.backup.json');
-      journal = { schemaVersion: 1, operationId, profileId: input.profileId, targetRowId: target.rowId, runtimeObserved: [...host.loader.entries()].some(entry => entry.options.id === target.rowId && !!entry.fiber), browserReloadAfter: plan.decisions.some(d => d.moduleId === 'chime' && d.source && d.phase === 'prepared') ? Date.now() : undefined, origin: processOrigin(), phase: 'prepared', environment: journalEnvironment(input), rollbackEvidence: await captureRollbackEvidence(host, plan), ownershipVersion: 1, owners: {}, plan: { ...plan, target: { ...target, validateModule: undefined } }, steps: rendered.steps, previous: rendered.previous, backup };
+      journal = { schemaVersion: 1, operationId, profileId: input.profileId, targetRowId: target.rowId, targetPackageDir: input.targetPackageDir, runtimeObserved: [...host.loader.entries()].some(entry => entry.options.id === target.rowId && !!entry.fiber), browserReloadAfter: plan.decisions.some(d => d.moduleId === 'chime' && d.source && d.phase === 'prepared') ? Date.now() : undefined, origin: processOrigin(), phase: 'prepared', environment: journalEnvironment(input), rollbackEvidence: await captureRollbackEvidence(plan), ownershipVersion: 1, owners: {}, plan: { ...plan, target: { ...target, validateModule: undefined } }, steps: rendered.steps, previous: rendered.previous, backup };
       await options.checkpoint?.('before-backup');
       await writePrivate(backup, JSON.stringify({ schemaVersion: 1, profileId: input.profileId, manifest: input.manifestText, patch: input.patchText }) + '\n');
       await options.checkpoint?.('after-backup');
@@ -351,32 +365,19 @@ const PEER_MODULES: Record<string, readonly ModuleId[]> = {
 async function rollbackNative(host: NativeMigrationHost): Promise<NativeDiscoveryFacade> {
   return host.nativeMigration ?? await import(pathToFileURL(createRequire(host.profileContext.installAnchor).resolve('@deepseek-ai/dsh-app-boot')).href) as NativeDiscoveryFacade;
 }
-async function sourcePackage(host: NativeMigrationHost, decision: Decision, native: NativeDiscoveryFacade) {
+async function sourcePackage(decision: Decision, dir: string) {
   const source = decision.source!;
-  const specifier = source.bundleName ?? source.moduleName ?? source.packageName;
-  let dir: string;
-  if (specifier.startsWith('file:') || isAbsolute(specifier)) {
-    dir = dirname(specifier.startsWith('file:') ? fileURLToPath(specifier) : specifier);
-    while (await readOptional(join(dir, 'package.json')) === null) {
-      if (dirname(dir) === dir) throw new Error('source package unavailable');
-      dir = dirname(dir);
-    }
-  } else {
-    const name = specifier.startsWith('@') ? specifier.split('/').slice(0, 2).join('/') : specifier.split('/')[0]!;
-    dir = native.resolveBundleDir('dsh-extras rollback', name, host.profileContext.installAnchor, host.profileContext.dir);
-  }
-  dir = await realpath(dir);
+  if (!isAbsolute(dir) || await realpath(dir) !== dir) throw new Error('source package resolution changed');
   const path = join(dir, 'package.json');
   const manifest = JSON.parse(await readOptional(path) ?? 'null') as Values | null;
   if (!manifest || manifest.name !== source.packageName || manifest.version !== source.version) throw new Error('source package identity or version changed');
   return { dir, path, manifest };
 }
-async function captureRollbackEvidence(host: NativeMigrationHost, plan: MigrationPlan): Promise<Partial<Record<ModuleId, RollbackEvidence>>> {
+async function captureRollbackEvidence(plan: MigrationPlan): Promise<Partial<Record<ModuleId, RollbackEvidence>>> {
   const result: Partial<Record<ModuleId, RollbackEvidence>> = {};
-  const native = await rollbackNative(host);
   for (const decision of plan.decisions) if (decision.source && decision.phase !== 'conflict') {
     try {
-      const info = await sourcePackage(host, decision, native);
+      const info = await sourcePackage(decision, decision.source.resolvedPackageDir ?? '');
       const bundle = isRecord(info.manifest.dsh) && isRecord(info.manifest.dsh.bundle) ? info.manifest.dsh.bundle : undefined;
       const declared = typeof bundle?.patch === 'string' ? [bundle.patch] : bundle?.patch ?? [];
       if (!Array.isArray(declared) || declared.some(value => typeof value !== 'string')) throw new Error('source bundle paths unavailable');
@@ -410,8 +411,24 @@ async function peerJournalConflict(host: NativeMigrationHost, target: Distributi
   }
   return undefined;
 }
+function profileBundleNames(manifest: Values): string[] {
+  const dsh = isRecord(manifest.dsh) ? manifest.dsh : {}, profile = isRecord(dsh.profile) ? dsh.profile : {};
+  return Array.isArray(profile.bundles) ? [...profile.bundles] : [];
+}
+/** Insert at the original position relative to surviving original bundles; do not reorder later user choices. */
+function reselectBundle(journal: Journal, names: string[], bundle: string): string[] {
+  if (names.includes(bundle)) return names;
+  const operation = journal.steps.find(step => step.kind === 'bundles');
+  const original = operation ? profileBundleNames(JSON.parse(operation.before)) : [];
+  const index = original.indexOf(bundle);
+  if (index < 0) throw new Error('original bundle order was not recorded');
+  const successor = original.slice(index + 1).find(name => names.includes(name));
+  const at = successor === undefined ? names.length : names.indexOf(successor);
+  return [...names.slice(0, at), bundle, ...names.slice(at)];
+}
+
 /** Inspect a fresh module ownership boundary; unrelated package/profile edits are allowed. */
-async function rollbackConflict(host: NativeMigrationHost, target: Distribution, journal: Journal, decision: Decision, current: Discovery): Promise<string | undefined> {
+async function rollbackConflict(host: NativeMigrationHost, target: Distribution, journal: Journal, decision: Decision, current: Discovery, restoredBundles?: readonly string[]): Promise<string | undefined> {
   const id = decision.moduleId, source = decision.source;
   if (current.problems.length) return 'profile discovery is ambiguous; legacy restoration refused';
   if (current.moduleProblems?.[id]?.length) return current.moduleProblems[id]!.join('; ');
@@ -438,21 +455,30 @@ async function rollbackConflict(host: NativeMigrationHost, target: Distribution,
   if (candidates[0]!.packageName !== source.packageName || candidates[0]!.version !== source.version) return 'legacy package identity or version changed';
   const evidence = journal.rollbackEvidence?.[id];
   if (!evidence?.packageDir || !evidence.files || !evidence.patchPaths) return evidence?.problem ?? 'journal lacks per-module source provenance; restoration refused';
+  if (candidates[0]!.resolvedPackageDir !== evidence.packageDir || source.resolvedPackageDir && source.resolvedPackageDir !== evidence.packageDir) return 'legacy source resolution changed';
   try {
-    const native = await rollbackNative(host), info = await sourcePackage(host, decision, native);
-    if (info.dir !== evidence.packageDir) return 'legacy source resolution changed';
+    const native = await rollbackNative(host);
+    await sourcePackage(decision, evidence.packageDir);
     for (const file of evidence.files) {
       const text = await readOptional(file.path);
       if (text === null || digest(text) !== file.hash) return 'legacy source package or bundle configuration changed';
     }
-    const profile = native.loadOverlayPatches('dsh-extras rollback', current.profile.patchPath);
     const homePath = join(current.profile.home, 'cordis.patch.yml');
     const home = await readOptional(homePath) === null ? [] : native.loadOverlayPatches('dsh-extras rollback', homePath);
     const higher = [...home, ...current.launcherPatches ?? []];
     let base: unknown[] = current.rows;
-    if (source.bundleSelected) {
-      const patches = evidence.patchPaths.flatMap(path => native.loadOverlayPatches('dsh-extras rollback', path));
-      base = native.composeEntries([patches, profile]);
+    if (source.bundleSelected || restoredBundles) {
+      const order = restoredBundles ?? reselectBundle(journal, profileBundleNames(current.manifest), source.bundleName ?? source.packageName);
+      const proposed = await inspectRestoredBundles(host, target, order);
+      if (proposed.targetPackageDir !== journal.targetPackageDir) return 'reselecting the legacy bundle would change target package resolution';
+      const routes = proposed.rowPackages ?? {};
+      if (Object.entries(current.rowPackages ?? {}).some(([row, dir]) => Object.hasOwn(routes, row) && routes[row] !== dir)) {
+        return 'reselecting the legacy bundle would change a surviving row package resolution';
+      }
+      if (proposed.problems.length || proposed.moduleProblems?.[id]?.length || proposed.peers[id]?.length) return 'restored bundle composition would change module ownership';
+      const restored = proposed.sources.filter(value => value.moduleId === id);
+      if (restored.length !== 1 || restored[0]!.problem || restored[0]!.resolvedPackageDir !== evidence.packageDir || restored[0]!.rowId !== source.rowId || restored[0]!.bundleSelected !== source.bundleSelected) return 'reselecting the legacy bundle would change legacy row package resolution';
+      base = proposed.rows;
     }
     const matches = sourceRows(base).filter(value => value.row.id === source.rowId && value.row.name === (source.moduleName ?? source.packageName));
     if (source.rowId && matches.length !== 1) return 'legacy source row identity or instance count changed';
@@ -488,6 +514,7 @@ function restoreIntent(journal: Journal): ModuleId[] {
 async function rebaseRecovery(host: NativeMigrationHost, target: Distribution, journal: Journal, ids: ModuleId[]): Promise<void> {
   const current = await inspectMigration(host, target), old = journal.recoveryWrites!;
   assertLauncherReplay(journal, current);
+  assertTargetReplay(journal, current);
   if (ids.some(id => !old.selectedModules.includes(id))) throw new Error('unrecognized recovery restore intent');
   const doc = document(current.patchText), manifest = structuredClone(current.manifest);
   const { index, config } = targetConfig(doc, target, {});
@@ -510,13 +537,17 @@ async function rebaseRecovery(host: NativeMigrationHost, target: Distribution, j
     }
   }
   const dsh = isRecord(manifest.dsh) ? manifest.dsh : {}, profile = isRecord(dsh.profile) ? dsh.profile : {};
-  let bundles = Array.isArray(profile.bundles) ? [...profile.bundles] : [];
+  let bundles = profileBundleNames(manifest);
+  const proposed = ids.reduce((names, id) => {
+    const source = journal.plan.decisions.find(value => value.moduleId === id)?.source;
+    return source?.bundleSelected ? reselectBundle(journal, names, source.bundleName ?? source.packageName) : names;
+  }, bundles);
   for (const id of ids) {
     const decision = journal.plan.decisions.find(value => value.moduleId === id);
     if (!decision?.config || !journal.rollback?.[id]) throw new Error('unrecognized recovery restore intent');
     if (!isDeepStrictEqual(modules[id], { ...decision.config, enabled: false })) throw new Error('newer module edit prevents recovery replay');
     const state = journal.rollback[id]!;
-    const conflict = hasLiveOwners(journal, id) ? 'current target runtime owner has not stopped; restoration refused' : await rollbackConflict(host, target, journal, decision, current);
+    const conflict = hasLiveOwners(journal, id) ? 'current target runtime owner has not stopped; restoration refused' : await rollbackConflict(host, target, journal, decision, current, proposed);
     const matching = markerIndex(doc, journal, decision), source = decision.source;
     if (conflict) {
       state.done = false; state.conflict = conflict;
@@ -535,7 +566,7 @@ async function rebaseRecovery(host: NativeMigrationHost, target: Distribution, j
       if (matching >= 0) doc.deleteIn([matching]);
       else if (current.patchText !== old.patchAfter) throw new Error('legacy override changed during recovery; restoration refused');
     }
-    if (source?.bundleSelected && !bundles.includes(source.bundleName ?? source.packageName)) bundles.push(source.bundleName ?? source.packageName);
+    if (source?.bundleSelected) bundles = reselectBundle(journal, bundles, source.bundleName ?? source.packageName);
     state.done = true;
   }
   profile.bundles = bundles; dsh.profile = profile; manifest.dsh = dsh;
@@ -551,11 +582,12 @@ async function finishRecovery(host: NativeMigrationHost, target: Distribution, j
   for (const [path, before, after] of [[paths.patch, writes.patchBefore, writes.patchAfter], [paths.manifest, writes.manifestBefore, writes.manifestAfter]]) {
     const fresh = await inspectMigration(host, target);
     assertLauncherReplay(journal, fresh);
+    assertTargetReplay(journal, fresh);
     if (ids.length) {
       let changed = false;
       for (const id of ids) if (journal.rollback?.[id]?.done) {
         const decision = journal.plan.decisions.find(value => value.moduleId === id)!;
-        if (hasLiveOwners(journal, id) || await rollbackConflict(host, target, journal, decision, fresh)) changed = true;
+        if (hasLiveOwners(journal, id) || await rollbackConflict(host, target, journal, decision, fresh, profileBundleNames(JSON.parse(writes.manifestAfter)))) changed = true;
       }
       if (changed) {
         if (attempt >= 2) throw new Error('ownership changed repeatedly during recovery; restore refused');
@@ -585,6 +617,7 @@ export async function rollbackMigration(host: NativeMigrationHost, target: Distr
     if (journal.phase !== 'saved') throw new Error('finish or explicitly repair interrupted migration before selective rollback');
     if (journal.ownershipVersion !== 1) throw new Error('journal has no complete target owner registry; recovery refused');
     assertLauncherReplay(journal, input);
+    assertTargetReplay(journal, input);
     if (journal.recoveryWrites) {
       const recorded = journal.recoveryWrites.selectedModules;
       if (!Array.isArray(recorded) || !isDeepStrictEqual(new Set(recorded), new Set(selectedModules))) {
@@ -634,10 +667,10 @@ export async function rollbackMigration(host: NativeMigrationHost, target: Distr
     const manifest = JSON.parse(manifestBefore) as Values;
     const dsh = isRecord(manifest.dsh) ? manifest.dsh : {};
     const profile = isRecord(dsh.profile) ? dsh.profile : {};
-    const bundles = Array.isArray(profile.bundles) ? profile.bundles : [];
+    let bundles = profileBundleNames(manifest);
     for (const id of restoreModules) {
       const source = journal.plan.decisions.find(d => d.moduleId === id)?.source;
-      if (source?.bundleSelected && !bundles.includes(source.bundleName ?? source.packageName)) bundles.push(source.bundleName ?? source.packageName);
+      if (source?.bundleSelected) bundles = reselectBundle(journal, bundles, source.bundleName ?? source.packageName);
     }
     profile.bundles = bundles; dsh.profile = profile; manifest.dsh = dsh;
     const manifestAfter = restoreModules.length ? JSON.stringify(manifest, null, 2) + '\n' : manifestBefore;

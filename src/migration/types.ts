@@ -1,4 +1,5 @@
 import type { Context } from '@deepseek-ai/cordis';
+import type { NativeDiscoveryFacade } from './discovery.ts';
 /** Public migration seam. Native lifecycle is observed, never entered recursively. */
 export { MODULE_IDS, LEGACY_MODULE_IDS } from '../types.ts';
 import type { ModuleId, LegacyModuleId, LegacyAdoptionReceipt } from '../types.ts';
@@ -14,7 +15,7 @@ export interface LauncherOverlayInput { path: string; hash: string }
 export interface LoaderEntry { id: string; options: { id: string; name: string; config?: unknown; disabled?: unknown; group?: unknown }; disabled?: boolean; fiber?: { state?: number; inertia?: Promise<unknown>; effectiveConfig?: unknown; ctx?: Context }; moduleNamespace?: { apply?: unknown }; parent?: unknown }
 export interface NativeMigrationHost {
   profileContext: ProfileFacts;
-  nativeMigration?: { resolveBundleDir(binName: string, packageName: string, installAnchor: string, profileDir: string): string; loadOverlayPatches(binName: string, file: string): unknown[]; composeEntries(layers: unknown[][], warn?: (message: string) => void): Values[] };
+  nativeMigration?: NativeDiscoveryFacade;
   loader: { entries(): Iterable<LoaderEntry> };
   get?(name: string): unknown;
   on?(event: string, listener: () => void): () => void;
@@ -32,8 +33,15 @@ export interface NativeMigrationHost {
   continuationContext?: Context;
 }
 export interface NativeDriverDelta { rowId: string; moduleName: string; restored: Values }
-export interface Source { nativeDriverDelta?: NativeDriverDelta; moduleId: LegacyModuleId; packageName: string; moduleName?: string; bundleName?: string; version?: string; rowId?: string; raw: Values; effective: Values; disabled: boolean; active: boolean; bundleSelected: boolean; problem?: string }
+export interface Source {
+  /** Canonical package supplying the row, distinct from the selected bundle lookup. */
+  resolvedPackageDir?: string;
+  nativeDriverDelta?: NativeDriverDelta; moduleId: LegacyModuleId; packageName: string; moduleName?: string; bundleName?: string; version?: string; rowId?: string; raw: Values; effective: Values; disabled: boolean; active: boolean; bundleSelected: boolean; problem?: string }
 export interface Discovery {
+  /** Canonical package that supplies the verified writable target row. */
+  targetPackageDir?: string;
+  /** Detached package routes of composed rows, used to fence prospective recovery. */
+  rowPackages?: Record<string, string | null>;
   goalOwner?: { verified: boolean; stockActive: boolean; reason?: string };
   profileId: string; profile: ProfileFacts; revision: string; manifest: Values; patchText: string; manifestText: string;
   moduleProblems?: Partial<Record<ModuleId, string[]>>;

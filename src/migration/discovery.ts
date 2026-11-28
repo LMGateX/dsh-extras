@@ -1,8 +1,9 @@
 import { createHash } from 'node:crypto';
-import { readFile, realpath } from 'node:fs/promises';
-import { createRequire } from 'node:module';
-import { dirname, isAbsolute, join, resolve } from 'node:path';
+import { readFile, realpath, stat } from 'node:fs/promises';
+import { createRequire, isBuiltin } from 'node:module';
+import { basename, dirname, isAbsolute, join, parse, resolve, sep } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
+import type { Profile, ProfileRuntimeResolution } from '@deepseek-ai/dsh-app-boot';
 import type { Discovery, Distribution, LauncherOverlayInput, ModuleId, LegacyModuleId, NativeMigrationHost, Source, Values } from './types.ts';
 import { LEGACY_VERSIONS } from './planner.ts';
 import { moduleDefaultEnabled } from '../types.ts';
@@ -14,6 +15,13 @@ export interface NativeDiscoveryFacade {
   resolveBundleDir(binName: string, packageName: string, installAnchor: string, profileDir: string): string;
   loadOverlayPatches(binName: string, file: string): unknown[];
   composeEntries(layers: unknown[][], warn?: (message: string) => void): Values[];
+  /** Optional on the injected source-test facade; mandatory in the real alpha.3 helper. */
+  assertBundlePlatform?(platforms: unknown, platform: NodeJS.Platform): void;
+  evaluatePluginCompatibility?(manifest: Values, exemptions: Record<string, string[]>): {exempted?: boolean} | undefined;
+  readProfileVersionExemptions?(profileDir: string): Record<string, string[]>;
+  PROFILE_COMPATIBILITY_FILENAME?: string;
+  createRuntimeResolution(options: { installAnchor: string; home: string; profile: Profile }): Promise<ProfileRuntimeResolution>;
+  bundlePatchPaths?(dir: string, bundle: {patch: string | string[]}): string[];
 }
 
 const LEGACY: Record<LegacyModuleId, string> = {
@@ -32,6 +40,15 @@ const DISTRIBUTIONS: Record<string, readonly ModuleId[]> = {
   'dsh-extras-chime': ['chime'], 'dsh-extras-goal-wait': ['goalWait'],
 };
 const record = (value: unknown): value is Values => !!value && typeof value === 'object' && !Array.isArray(value);
+const GROUP_PACKAGE = '@deepseek-ai/cordis-plugin-group';
+const isGroup = (row: Values) => row.group === true || row.name === 'cordis:group' || row.name === GROUP_PACKAGE;
+
+function barePackageName(name: string): string | undefined {
+  if (!name || /^[./\\#]/u.test(name) || name.includes(':') || isBuiltin(name)) return undefined;
+  const parts = name.split('/');
+  const bare = name.startsWith('@') ? parts.slice(0, 2).join('/') : parts[0]!;
+  return /^(?:@[a-z0-9_~-][a-z0-9._~-]*\/)?[a-z0-9_~-][a-z0-9._~-]*$/iu.test(bare) ? bare : undefined;
+}
 function expression(value: unknown, seen = new Set<unknown>()): boolean {
   if (!value || typeof value !== 'object' || seen.has(value)) return false;
   seen.add(value);
@@ -48,7 +65,7 @@ function flatten(rows: unknown[], disabled = false, dynamic = false, ancestors: 
     const blocked = disabled || value.disabled === true;
     const uncertain = dynamic || expression(value.disabled);
     const row = { value, disabled: blocked, dynamic: uncertain, ancestors };
-    if (value.group === true || value.name === 'cordis:group') {
+    if (isGroup(value)) {
       if (!Array.isArray(value.config)) return [row];
       return [row, ...flatten(value.config, blocked, uncertain, [...ancestors, String(value.id ?? '')])];
     }
@@ -77,6 +94,15 @@ function errorCode(error: unknown): string | undefined { return (error as NodeJS
 
 /** Inspect only the active profile. All configuration remains inert, detached raw data. */
 export async function inspectMigration(host: NativeMigrationHost, target: Distribution): Promise<Discovery> {
+  return discover(host, target);
+}
+
+/** Prove the hypothetical reselected bundle set without changing disk or consulting stale live routes. */
+export async function inspectRestoredBundles(host: NativeMigrationHost, target: Distribution, bundles: readonly string[]): Promise<Discovery> {
+  return discover(host, target, bundles);
+}
+
+async function discover(host: NativeMigrationHost, target: Distribution, restoredBundles?: readonly string[]): Promise<Discovery> {
   const input = host.profileContext;
   const overlayPaths = launcherOverlayPaths(input);
   const profile = { ...input, overlayPaths, dir: await realpath(input.dir), patchPath: resolve(input.patchPath),
@@ -84,6 +110,9 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
   const homePath = join(profile.home, 'cordis.patch.yml');
   const readOnlyPatches = new Set([homePath, ...overlayPaths]);
   const profileId = createHash('sha256').update(profile.dir).digest('hex');
+  const underneath = (file: string, dir: string) => file === dir || file.startsWith(dir + sep);
+  const profilesPath = join(profile.home, 'profiles');
+  const profilesDir = await realpath(profilesPath).catch(error => { if (errorCode(error) === 'ENOENT') return profilesPath; throw error; });
   const texts = new Map<string, string | null>();
   const problems: string[] = [];
   const moduleProblems: Partial<Record<ModuleId, string[]>> = {};
@@ -105,7 +134,7 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
   const manifestText = await text(manifestPath);
   const manifest = await json(manifestPath);
   const patchText = await text(profile.patchPath, true);
-  let facade = (host as NativeMigrationHost & { nativeMigration?: NativeDiscoveryFacade }).nativeMigration;
+  let facade = host.nativeMigration;
   if (!facade) {
     const helperPath = createRequire(profile.installAnchor).resolve('@deepseek-ai/dsh-app-boot');
     const native = await import(pathToFileURL(helperPath).href) as NativeDiscoveryFacade;
@@ -115,21 +144,33 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
     const helperManifest = createRequire(profile.installAnchor).resolve('@deepseek-ai/dsh-app-boot/package.json');
     await text(helperManifest);
   }
-  for (const key of ['resolveBundleDir', 'loadOverlayPatches', 'composeEntries'] as const) {
+  for (const key of ['resolveBundleDir', 'loadOverlayPatches', 'composeEntries', 'createRuntimeResolution'] as const) {
     if (typeof facade[key] !== 'function') throw new Error('read-only native migration helper unavailable: ' + key);
   }
   const native = facade;
+  if (!host.nativeMigration && (typeof native.bundlePatchPaths !== 'function' || typeof native.assertBundlePlatform !== 'function' || typeof native.evaluatePluginCompatibility !== 'function' || typeof native.readProfileVersionExemptions !== 'function' || typeof native.PROFILE_COMPATIBILITY_FILENAME !== 'string')) {
+    throw new Error('read-only alpha.3 profile package identity helper unavailable');
+  }
   const layer = async (path: string, optional = false): Promise<unknown[]> => {
     await text(path, optional);
-    return texts.get(path) === null ? [] : native.loadOverlayPatches('dsh-extras migration', path);
+    if (texts.get(path) === null) return [];
+    const patches = native.loadOverlayPatches('dsh-extras migration', path);
+    if (await readFile(path, 'utf8') !== texts.get(path)) throw new Error('patch changed during discovery');
+    return patches;
   };
   const dsh = record(manifest.dsh) ? manifest.dsh : {};
   const settings = record(dsh.profile) ? dsh.profile : {};
-  const selected = settings.bundles ?? [];
+  const selected = restoredBundles ?? settings.bundles ?? [];
   if (!Array.isArray(selected) || selected.some(name => typeof name !== 'string')) throw new Error('dsh.profile.bundles must be a string array');
   const bundles = selected as string[];
-  const packageCache = new Map<string, { dir: string; manifest: Values } | undefined>();
-  const metadata = async (name: string): Promise<{ dir: string; manifest: Values } | undefined> => {
+  type Package = { dir: string; manifest: Values };
+  const packageCache = new Map<string, Package | undefined>();
+  const readPackage = async (dir: string): Promise<Package> => {
+    const canonical = await realpath(dir);
+    if (underneath(canonical, profilesDir) && !underneath(canonical, profile.dir)) throw new Error('package resolves inside a different profile');
+    return { dir: canonical, manifest: await json(join(canonical, 'package.json')) };
+  };
+  const bundleMetadata = async (name: string): Promise<Package | undefined> => {
     if (packageCache.has(name)) return packageCache.get(name);
     try {
       let dir: string;
@@ -141,42 +182,147 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
           catch (error) { if (errorCode(error) !== 'ENOENT' || dirname(dir) === dir) throw error; dir = dirname(dir); }
         }
       } else {
-        const packageName = name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : name.split('/')[0]!;
-        dir = native.resolveBundleDir('dsh-extras migration', packageName, profile.installAnchor, profile.dir);
+        if (barePackageName(name) !== name) throw new Error('invalid bundle package name');
+        dir = native.resolveBundleDir('dsh-extras migration', name, profile.installAnchor, profile.dir);
       }
-      const result = { dir: await realpath(dir), manifest: await json(join(dir, 'package.json')) };
+      const result = await readPackage(dir);
       packageCache.set(name, result);
       return result;
     } catch { packageCache.set(name, undefined); return undefined; }
   };
   const bundleLayers: unknown[][] = [];
   const namedLayers = new Map<string, unknown[]>();
+  const loaded: Profile = { name: basename(profile.dir), dir: profile.dir, patchPath: profile.patchPath, layers: [], patches: [], skippedBundles: [] };
+  if (native.PROFILE_COMPATIBILITY_FILENAME) await text(join(profile.dir, native.PROFILE_COMPATIBILITY_FILENAME), true);
+  const exemptions = native.readProfileVersionExemptions?.(profile.dir) ?? {};
   for (const name of bundles) {
-    const info = await metadata(name);
+    const info = await bundleMetadata(name);
     if (!info) {
       const id = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === name);
       if (id) addProblem([id], 'cannot inspect selected legacy bundle: ' + name);
       else problems.push('cannot inspect selected bundle: ' + name);
+      loaded.skippedBundles.push({packageName: name, reason: 'bundle identity unavailable'});
       continue;
     }
     try {
       const packageDsh = record(info.manifest.dsh) ? info.manifest.dsh : {};
       const bundle = record(packageDsh.bundle) ? packageDsh.bundle : {};
+      native.assertBundlePlatform?.(bundle.platforms, process.platform);
+      const issue = native.evaluatePluginCompatibility?.(info.manifest, exemptions);
+      if (issue && !issue.exempted) throw new Error('bundle is not admitted by this host version');
       const paths = typeof bundle.patch === 'string' ? [bundle.patch] : bundle.patch;
       if (!Array.isArray(paths) || paths.some(path => typeof path !== 'string')) throw new Error('invalid dsh.bundle.patch');
+      const patchPaths = native.bundlePatchPaths?.(info.dir, {patch: paths as string[]}) ?? (paths as string[]).map(path => join(info.dir, path));
       const patches: unknown[] = [];
-      for (const path of paths as string[]) {
-        const file = join(info.dir, path);
+      for (const file of patchPaths) {
         patches.push(...await layer(file));
         readOnlyPatches.add(file);
       }
       bundleLayers.push(patches); namedLayers.set(name, patches);
+      loaded.layers.push({ packageName: name, packageDir: info.dir, patchPaths, patches: patches as Profile['patches'] });
     } catch {
       const id = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === info.manifest.name);
       if (id) addProblem([id], 'cannot inspect legacy bundle patches: ' + name);
       else problems.push('cannot inspect selected bundle patches: ' + name);
+      loaded.skippedBundles.push({packageName: name, reason: 'bundle patches not admitted'});
     }
   }
+  // The native table computes first-inserting declaring bundles and dependency fallback
+  // without loading plugins, installing interception hooks or normalizing the profile on disk.
+  await text(profile.installAnchor);
+  const resolution = await native.createRuntimeResolution({installAnchor: profile.installAnchor, home: profile.home, profile: loaded});
+  const bindings = new Map(resolution.bundlePlugins.map(value => [value.name, value.bundleDir]));
+  const entries = new Map(resolution.entries.map(value => [value.name, value]));
+  const packageService = (restoredBundles ? undefined : host.get?.('pluginPackages')) as { packageOf?(name: string, parentUrl: string): {dir: string; name: string; version?: string} | undefined } | undefined;
+  const parentUrl = pathToFileURL(profile.dir + sep).href;
+  const diskPackage = async (directories: readonly string[], name: string): Promise<Package | undefined> => {
+    for (const directory of directories) {
+      const dir = join(directory, name);
+      try { if (!(await stat(dir)).isDirectory()) continue; }
+      catch (error) { if (errorCode(error) === 'ENOENT' || errorCode(error) === 'ENOTDIR') continue; throw error; }
+      return readPackage(dir);
+    }
+    return undefined;
+  };
+  const rawRowPackage = async (name: string, binding?: string): Promise<Package | undefined> => {
+    const importer = binding ? await realpath(binding) : profile.dir;
+    const anchor = join(importer, 'package.json');
+    const importerManifest = await json(anchor);
+    if (importerManifest.name === name && importerManifest.exports != null) throw new Error('package self-reference cannot be proved');
+    const searches = createRequire(anchor).resolve.paths(name) ?? [];
+    // ESM does not use CJS's NODE_PATH (which is appended after ancestors).
+    const lastAncestor = searches.indexOf(join(parse(importer).root, 'node_modules'));
+    if (lastAncestor < 0) throw new Error('no native package lookup paths');
+    searches.length = lastAncestor + 1;
+    const entry = entries.get(name);
+    if (underneath(importer, profile.dir)) {
+      // Profile-local packages precede the native interception table; the table
+      // supplies fallback before the profile's parent node_modules is consulted.
+      const split = searches.findIndex(path => !underneath(path, profile.dir));
+      const local = await diskPackage(split < 0 ? searches : searches.slice(0, split), name);
+      if (local) return local;
+      if (entry) { await text(entry.declarer); return readPackage(entry.packageDir); }
+      return split < 0 ? undefined : diskPackage(searches.slice(split), name);
+    }
+    if (underneath(importer, resolution.profilesDir)) throw new Error('bundle is anchored in another profile');
+    // Linked importers can redirect peers at each ancestor; don't infer that
+    // route from a normal Node package search if the table can supply the name.
+    if (entry && resolution.linkedRoots.some(root => underneath(importer, root.realPath)) &&
+        !resolution.entries.some(candidate => candidate.scope === 'installation' && underneath(importer, candidate.packageDir))) {
+      for (const path of searches) {
+        const manifestPath = join(dirname(path), 'package.json');
+        const value = await text(manifestPath, true);
+        if (value) {
+          const manifest = await json(manifestPath);
+          if (record(manifest.peerDependencies) && Object.hasOwn(manifest.peerDependencies, name)) throw new Error('linked bundle peer route cannot be proved');
+        }
+        const local = await diskPackage([path], name);
+        if (local) return local;
+      }
+      return undefined;
+    }
+    return diskPackage(searches, name);
+  };
+  type RowPackage = { info?: Package; ambiguous: boolean; admissionDenied: boolean };
+  const rowCache = new Map<string, RowPackage>();
+  const rowMetadata = async (name: string): Promise<RowPackage> => {
+    const cached = rowCache.get(name); if (cached) return cached;
+    let info: Package | undefined;
+    let ambiguous = false;
+    try {
+      // Package imports can resolve through the live interception. No read-only
+      // API resolves that alias against the proposed native package graph.
+      const specifier = name;
+      const bare = barePackageName(specifier);
+      if (bare === undefined) {
+        if (specifier && (specifier.startsWith('.') || specifier.startsWith('file:') || isAbsolute(specifier))) {
+          const path = specifier.startsWith('file:') ? fileURLToPath(specifier) : resolve(profile.dir, specifier);
+          const actual = await realpath(path);
+          if (underneath(actual, profilesDir) && !underneath(actual, profile.dir)) throw new Error('entry resolves inside a different profile');
+          info = await bundleMetadata(actual);
+          if (!info) ambiguous = true;
+        } else if (name.startsWith('#')) ambiguous = true;
+      } else {
+        const binding = bindings.get(bare);
+        info = await rawRowPackage(bare, binding);
+        if (binding && !info) ambiguous = true;
+        if (packageService?.packageOf) {
+          const runtime = packageService.packageOf(specifier!, parentUrl);
+          // Never substitute either the disk or runtime identity when they
+          // disagree: the current host may have a stale resolution generation.
+          if (runtime ? await realpath(runtime.dir) !== info?.dir || runtime.name !== info?.manifest.name || runtime.version !== info?.manifest.version : !!info) ambiguous = true;
+        }
+      }
+      if (info && typeof info.manifest.name !== 'string') ambiguous = true;
+    } catch { ambiguous = true; }
+    let admissionDenied = false;
+    try {
+      const issue = info && native.evaluatePluginCompatibility?.(info.manifest, exemptions);
+      admissionDenied = !!issue && !issue.exempted;
+    } catch { admissionDenied = true; }
+    const result = { info, ambiguous, admissionDenied };
+    rowCache.set(name, result); return result;
+  };
   const profilePatches = await layer(profile.patchPath, true);
   const homePatches = await layer(homePath, true);
   const launcherPatches: unknown[] = [];
@@ -198,7 +344,7 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
   const higher = [...homePatches, ...launcherPatches];
   const rows = native.composeEntries([...bundleLayers, profilePatches, homePatches, launcherPatches]);
   const flat = flatten(rows);
-  if (flat.some(row => (row.value.group === true || row.value.name === 'cordis:group') && expression(row.value.config) && !Array.isArray(row.value.config))) problems.push('dynamic group configuration prevents safe owner discovery');
+  if (flat.some(row => isGroup(row.value) && expression(row.value.config) && !Array.isArray(row.value.config))) problems.push('dynamic group configuration prevents safe owner discovery');
   const sources: Source[] = [];
   const peers: Partial<Record<ModuleId, string[]>> = {};
   const explicit: Partial<Record<ModuleId, Values>> = {};
@@ -210,40 +356,55 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
       else if (Object.hasOwn(targetConfig.modules, id)) addProblem([id], 'target module configuration must be an object');
     }
   } else if (expression(targetConfig)) addProblem(target.moduleIds, 'dynamic target configuration is not imported');
-  const live = [...host.loader.entries()];
+  const live = restoredBundles ? [] : [...host.loader.entries()];
   const active = (rowId: unknown, name: unknown): boolean => live.some(entry => {
     const options = own(entry, 'options');
     return own(options, 'id') === rowId && own(options, 'name') === name && (own(entry, 'fiber') as { state?: number } | undefined)?.state === 2;
   });
   for (const row of flat) {
     const name = row.value.name;
-    if (typeof name !== 'string' || row.value.group === true || name === 'cordis:group') continue;
-    const info = await metadata(name);
+    if (typeof name !== 'string' || isGroup(row.value)) continue;
+    const {info, ambiguous, admissionDenied} = await rowMetadata(name);
     const identity = info?.manifest.name;
-    const moduleId = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === identity || !info && LEGACY[id] === name);
+    const requestedLegacy = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === barePackageName(name));
+    const moduleId = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === identity) ?? (!info ? requestedLegacy : undefined);
     const rowId = typeof row.value.id === 'string' ? row.value.id : undefined;
     const ids = new Set([...row.ancestors, rowId ?? '']);
+    const distribution = typeof identity === 'string' && Object.hasOwn(DISTRIBUTIONS, identity) ? DISTRIBUTIONS[identity] : undefined;
+    if (requestedLegacy && info && moduleId !== requestedLegacy) addProblem([requestedLegacy], 'legacy row package has a different identity');
+    if (ambiguous && !moduleId && rowId !== target.rowId) {
+      // An unknown alias can still be a legacy or peer distribution; never
+      // use an unresolved composed row as proof of unique ownership.
+      problems.push('cannot verify package identity for profile row: ' + (rowId ?? name));
+    }
     if (moduleId) {
       const rawConfig = rowId ? overrideConfig(profilePatches, rowId, name) : undefined;
       const reasons: string[] = [];
       if (!rowId) reasons.push('legacy instance has no stable row id');
-      const rootName = name.startsWith('@') ? name.split('/').slice(0, 2).join('/') : name.split('/')[0];
+      if (ambiguous) reasons.push('legacy row package resolution cannot be verified');
+      if (admissionDenied) reasons.push('legacy row package is not admitted by this DSH runtime');
+      if (moduleId !== 'goalWait' && barePackageName(name) !== undefined && name !== barePackageName(name)) reasons.push('unsupported custom legacy entrypoint');
+      const rootName = barePackageName(name);
       if (moduleId === 'goalWait' && name !== rootName) reasons.push('unsupported custom startup entrypoint for goal wait');
       if (row.dynamic || expression(row.value.config)) reasons.push('dynamic legacy configuration is not imported');
       if (row.value.config != null && !record(row.value.config)) reasons.push('legacy configuration must be an object');
       if (patchesTouch(higher, ids)) reasons.push('higher-priority HOME or launcher overlay owns this legacy row');
       const version = typeof info?.manifest.version === 'string' ? info.manifest.version : undefined;
       if (!version || !LEGACY_VERSIONS[moduleId].includes(version)) reasons.push('unsupported legacy version: ' + (version ?? 'unknown'));
-      const bundleName = bundles.find(bundle => bundle === name || identity !== undefined && packageCache.get(bundle)?.manifest.name === identity);
-      sources.push({ moduleId, packageName: LEGACY[moduleId], moduleName: name, bundleName, version, rowId,
+      const matchingBundles = bundles.filter(bundle => bundle === name || identity !== undefined && packageCache.get(bundle)?.manifest.name === identity);
+      const bundle = matchingBundles[0];
+      const bundleName = matchingBundles.length === 1 && bundle && namedLayers.has(bundle) && packageCache.get(bundle)?.dir === info?.dir ? bundle : undefined;
+      if (matchingBundles.length > 1) reasons.push('multiple selected legacy bundles require explicit recovery');
+      else if (bundle && !bundleName) reasons.push('selected legacy bundle and row resolve to different package identities');
+      sources.push({ moduleId, packageName: LEGACY[moduleId], moduleName: name, bundleName, version, rowId, resolvedPackageDir: info?.dir,
         raw: record(rawConfig) ? structuredClone(rawConfig) : {},
         effective: record(row.value.config) ? structuredClone(row.value.config) : {},
         disabled: row.disabled, active: active(rowId, name), bundleSelected: bundleName !== undefined,
         ...(reasons.length ? { problem: reasons.join('; ') } : {}) });
     }
-    const distribution = typeof identity === 'string' ? DISTRIBUTIONS[identity] : DISTRIBUTIONS[name];
     if (distribution) {
       if (rowId === target.rowId && (identity === (target.packageName ?? 'dsh-extras') || name === target.packageName || name === target.rowId)) {
+        if (ambiguous) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
         if (row.dynamic) addProblem(target.moduleIds, 'dynamic target enablement is not migrated');
         if (record(row.value.config) && expression(row.value.config.modules)) {
           const modules = row.value.config.modules;
@@ -259,7 +420,7 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
       for (const id of distribution) {
         const config = modules[id];
         const enabled = record(config) && config.enabled !== undefined ? config.enabled !== false : moduleDefaultEnabled(id);
-        if ((!row.disabled && enabled) || active(rowId, name) || row.dynamic) {
+        if ((!row.disabled && enabled && !admissionDenied) || active(rowId, name) || row.dynamic) {
           (peers[id] ??= []).push(rowId ?? name);
         }
       }
@@ -285,7 +446,10 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
   // Do not use their shipped bundle config as live effective config: only persisted overrides apply.
   const dependencies = Object.assign({}, record(manifest.dependencies) ? manifest.dependencies : {}, record(manifest.optionalDependencies) ? manifest.optionalDependencies : {});
   for (const name of new Set([...Object.keys(dependencies), ...bundles])) {
-    const info = await metadata(name);
+    const selectedBundle = bundles.includes(name);
+    // A deselected install is not a Loader row. Read its profile dependency
+    // directly rather than borrowing any bundle binding for the same name.
+    const info = selectedBundle ? await bundleMetadata(name) : await diskPackage([join(profile.dir, 'node_modules')], name).catch(() => undefined);
     const moduleId = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => info?.manifest.name === LEGACY[id] || !info && name === LEGACY[id]);
     if (!moduleId || sources.some(source => source.moduleId === moduleId)) continue;
     const possibleIds = OLD_ROWS[moduleId];
@@ -296,32 +460,73 @@ export async function inspectMigration(host: NativeMigrationHost, target: Distri
     if (configs.length > 1) reasons.push('multiple legacy override instances require explicit recovery');
     if (expression(config?.value)) reasons.push('dynamic legacy configuration is not imported');
     if (!version || !LEGACY_VERSIONS[moduleId].includes(version)) reasons.push('unsupported legacy version: ' + (version ?? 'unknown'));
-    sources.push({ moduleId, packageName: LEGACY[moduleId], moduleName: name, bundleName: bundles.includes(name) ? name : undefined, version, rowId: config?.rowId,
+    sources.push({ moduleId, packageName: LEGACY[moduleId], moduleName: name, bundleName: selectedBundle ? name : undefined, version, rowId: config?.rowId, resolvedPackageDir: info?.dir,
       raw: record(config?.value) ? structuredClone(config.value) : {}, effective: record(config?.value) ? structuredClone(config.value) : {},
       disabled: true, active: false, bundleSelected: bundles.includes(name), ...(reasons.length ? { problem: reasons.join('; ') } : {}) });
+  }
+  // A bundle removal is itself a resolution change. Do not let migration's own
+  // manifest write retarget a row, even when both copies claim the same identity.
+  const removable = sources.filter(source => source.bundleSelected && !source.problem && source.resolvedPackageDir);
+  if (removable.length) {
+    const bindingOwners = new Set(await Promise.all([...bindings.values()].map(dir => realpath(dir))));
+    const declarers = new Map<string, Set<string>>();
+    for (const entry of resolution.entries) if (entry.scope === 'profile') {
+      const dir = await realpath(entry.packageDir);
+      let values = declarers.get(dir);
+      if (!values) declarers.set(dir, values = new Set());
+      values.add(dirname(entry.declarer));
+    }
+    const usedOwners = new Set<string>();
+    const trace = (dir: string): void => {
+      for (const declarer of declarers.get(dir) ?? []) if (!usedOwners.has(declarer)) {
+        usedOwners.add(declarer);
+        trace(declarer);
+      }
+    };
+    for (const {info} of rowCache.values()) if (info) trace(info.dir);
+    for (const source of removable) {
+      const name = source.bundleName!;
+      if (bindingOwners.has(source.resolvedPackageDir!) || usedOwners.has(source.resolvedPackageDir!)) {
+        source.problem = 'deselecting the legacy bundle can change profile row package resolution';
+      } else {
+        const retained = Object.hasOwn(dependencies, name) ? await diskPackage([join(profile.dir, 'node_modules')], name).catch(() => undefined) : undefined;
+        if (retained?.dir !== source.resolvedPackageDir) source.problem = 'deselecting the legacy bundle would leave no verified installed source for recovery';
+      }
+    }
   }
   for (const id of Object.keys(LEGACY) as LegacyModuleId[]) {
     const matches = sources.filter(source => source.moduleId === id);
     if (matches.length > 1) for (const source of matches) source.problem = [source.problem, 'multiple legacy instances require explicit recovery'].filter(Boolean).join('; ');
   }
-  const goalOwner = target.moduleIds.includes('goalWait') ? await inspectNativeGoalOwner(host, target, sources, flat.filter(row => row.value.id === 'goal-round-driver')) : undefined;
+  const goalOwner = !restoredBundles && target.moduleIds.includes('goalWait') ? await inspectNativeGoalOwner(host, target, sources, flat.filter(row => row.value.id === 'goal-round-driver')) : undefined;
   if (goalOwner?.reason) addProblem(['goalWait'], goalOwner.reason);
   if (host.startupOwner && host.startupOwner !== 'native') addProblem(['goalWait'], 'unsupported custom startup owner: ' + host.startupOwner);
   const targetRows = flat.filter(row => row.value.id === target.rowId);
   if (targetRows.length === 0) addProblem(target.moduleIds, 'target row is absent from the active profile');
+  let targetPackageDir: string | undefined;
   for (const row of targetRows) {
-    const info = typeof row.value.name === 'string' ? await metadata(row.value.name) : undefined;
-    const expected = target.packageName ?? (DISTRIBUTIONS[target.rowId] ? target.rowId : 'dsh-extras');
-    if (row.value.name !== expected && info?.manifest.name !== expected) addProblem(target.moduleIds, 'target row package identity does not match the requested distribution');
+    const {info, ambiguous, admissionDenied} = typeof row.value.name === 'string' ? await rowMetadata(row.value.name) : {info: undefined, ambiguous: false, admissionDenied: false};
+    const expected = target.packageName ?? target.rowId;
+    if (row.value.name !== expected || info?.manifest.name !== expected) addProblem(target.moduleIds, 'target row package identity does not match the requested distribution');
+    else if (ambiguous) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
+    else if (admissionDenied) addProblem(target.moduleIds, 'target row package is not admitted by this DSH runtime');
+    else targetPackageDir = info.dir;
   }
   if (targetRows.length > 1) addProblem(target.moduleIds, 'multiple target instances require explicit recovery');
   await assertSeparateOverlays(profile.dir, profile.patchPath, readOnlyPatches);
+  const rowPackages: Record<string, string | null> = Object.fromEntries(flat.flatMap(row => {
+    const name = row.value.name;
+    if (typeof name !== 'string' || !rowCache.has(name)) return [];
+    const match = rowCache.get(name)!;
+    return [[JSON.stringify([...row.ancestors, row.value.id, name]), match.ambiguous ? null : match.info?.dir ?? '']];
+  }));
   const revision = createHash('sha256').update(JSON.stringify({ profileId, installAnchor: profile.installAnchor,
     files: [...texts].sort(([a], [b]) => a.localeCompare(b)), launcherOverlays, overlays: launcherPatches,
+    rowPackages,
     target: { rowId: target.rowId, packageName: target.packageName, moduleIds: target.moduleIds }, startupOwner: host.startupOwner ?? null,
   })).digest('hex');
   const inputFiles = [...texts].map(([path, value]) => ({ path, hash: value === null ? null : createHash('sha256').update(value).digest('hex') }));
-  const environmentIdentity = createHash('sha256').update(JSON.stringify({ profileId, installAnchor: profile.installAnchor, home: profile.home, ...(overlayPaths.length ? {overlayPaths} : {}), overlays: launcherPatches, startupOwner: host.startupOwner ?? null, target: { rowId: target.rowId, packageName: target.packageName, moduleIds: target.moduleIds } })).digest('hex');
-  return { profileId, profile, revision, manifest, patchText, manifestText, rows, sources, target, explicit, peers,
+  const environmentIdentity = createHash('sha256').update(JSON.stringify({ profileId, installAnchor: profile.installAnchor, home: profile.home, ...(overlayPaths.length ? {overlayPaths} : {}), overlays: launcherPatches, startupOwner: host.startupOwner ?? null, target: { rowId: target.rowId, packageName: target.packageName, moduleIds: target.moduleIds, packageDir: targetPackageDir } })).digest('hex');
+  return { profileId, profile, revision, manifest, patchText, manifestText, rows, sources, target, targetPackageDir, rowPackages, explicit, peers,
     problems, legacyMode: sources.length > 0, moduleProblems, inputFiles, environmentIdentity, launcherOverlays, launcherPatches, goalOwner };
 }
