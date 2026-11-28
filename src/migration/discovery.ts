@@ -296,8 +296,10 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
       const bare = barePackageName(specifier);
       if (bare === undefined) {
         if (specifier && (specifier.startsWith('.') || specifier.startsWith('file:') || isAbsolute(specifier))) {
-          const path = specifier.startsWith('file:') ? fileURLToPath(specifier) : resolve(profile.dir, specifier);
-          const actual = await realpath(path);
+          const url = isAbsolute(specifier) ? pathToFileURL(specifier) : new URL(specifier, parentUrl);
+          if (url.protocol !== 'file:' || url.search || url.hash) throw new Error('unsupported plugin entry URL');
+          const actual = await realpath(fileURLToPath(url));
+          if (!(await stat(actual)).isFile()) throw new Error('plugin entry is not a regular file');
           if (underneath(actual, profilesDir) && !underneath(actual, profile.dir)) throw new Error('entry resolves inside a different profile');
           info = await bundleMetadata(actual);
           if (!info) ambiguous = true;

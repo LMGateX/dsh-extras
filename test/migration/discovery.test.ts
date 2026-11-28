@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { existsSync, readFileSync } from 'node:fs';
-import { chmod, mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
+import { chmod, mkdir, mkdtemp, readFile, readdir, realpath, rm, symlink, writeFile } from 'node:fs/promises';
 import { createRequire } from 'node:module';
 import { dirname, join } from 'node:path';
 import { tmpdir } from 'node:os';
@@ -399,6 +399,53 @@ test('resumed rollback rejects reselecting a source shadowed by a surviving decl
   assert.equal(refused.modules.retry?.phase,'conflict');
   assert.match(await readFile(paths.patch,'utf8'), /dsh-extras-migration:/, 'owned disabled marker restored before leaving the interrupted operation');
   assert.deepEqual(JSON.parse(await readFile(paths.manifest,'utf8')).dsh.profile.bundles,['shadow-carrier']);
+});
+
+test('reselecting a legacy bundle may not retarget an unrelated surviving row', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const legacy = 'dsh-stream-retry', survivor = 'fixture-survivor';
+  const legacyDir = await f.pkg(legacy,'0.1.9',[{insert:[{id:'stream-retry',name:legacy}]}],{selected:true,declares:{dependencies:{[survivor]:'*'}}});
+  await f.pkg(survivor,'1.0.0',[],{base:legacyDir,installed:false});
+  await f.pkg('retained-tail','1.0.0',[],{selected:true});
+  const local = await f.pkg(survivor,'1.0.0',[],{installed:false});
+  await f.patch([{insert:[targetRow,{id:'surviving-row',name:survivor}]}]);
+  const retryTarget = {...target,moduleIds:['retry'] as const};
+  const result = await runMigration(f.host,retryTarget);
+  const options = {operationId:result.operationId,modules:['retry'] as const};
+  assert.equal((await rollbackMigration(f.host,retryTarget,options)).modules.retry?.phase,'restart-required');
+  assert.equal(await realpath(local),join(f.dir,'node_modules',survivor));
+  await rm(local,{recursive:true});
+  const replacement = await f.pkg('later-carrier','1.0.0',[],{declares:{dependencies:{[survivor]:'*'}}});
+  await f.pkg(survivor,'1.0.0',[],{base:replacement,installed:false});
+  ((f.manifest.dsh as any).profile.bundles as string[]).splice(0,2,'retained-tail','later-carrier');
+  await f.save();
+  const refused = await rollbackMigration(f.host,retryTarget,options);
+  assert.equal(refused.modules.retry?.phase,'conflict');
+  assert.match(refused.modules.retry?.reason ?? '',/surviving row package resolution/);
+  assert.deepEqual(JSON.parse(await readFile(join(f.dir,'package.json'),'utf8')).dsh.profile.bundles,['retained-tail','later-carrier']);
+});
+
+test('selected legacy without a durable profile install cannot enter unrecoverable deselection', async t => {
+  const f = await fixture(t);
+  f.host.nativeMigration = await nativeBoot();
+  const legacy = 'dsh-stream-retry';
+  await f.pkg(legacy,'0.1.9',[{insert:[{id:'stream-retry',name:legacy}]}],{selected:true,installation:true,installed:false});
+  await writeFile(f.host.profileContext.installAnchor,JSON.stringify({name:'fake-dsh',dependencies:{[legacy]:'*'}}));
+  const source = (await inspectMigration(f.host,target)).sources.find(value => value.moduleId === 'retry');
+  assert.equal(source?.version,'0.1.9');
+  assert.match(source?.problem ?? '',/no verified installed source for recovery/);
+});
+
+test('relative row identities use Loader file URL decoding, not filesystem string concatenation', async t => {
+  const f = await fixture(t);
+  const legacy = 'dsh-stream-retry';
+  const decoded = await f.pkg('legacy copy','0.1.9',[],{installed:false,identity:legacy});
+  await f.pkg('legacy%20copy','0.1.9',[],{installed:false,identity:'foreign-copy'});
+  await f.patch([{insert:[targetRow,{id:'relative-retry',name:'./node_modules/legacy%20copy/index.js'}]}]);
+  const source = (await inspectMigration(f.host,target)).sources.find(value => value.moduleId === 'retry');
+  assert.equal(source?.resolvedPackageDir,decoded);
 });
 
 test('manual rows with unsupported native DSH requirements are not migrated', async t => {
