@@ -438,14 +438,18 @@ test('selected legacy without a durable profile install cannot enter unrecoverab
   assert.match(source?.problem ?? '',/no verified installed source for recovery/);
 });
 
-test('relative row identities use Loader file URL decoding, not filesystem string concatenation', async t => {
+test('relative and absolute row identities use Loader file URL decoding', async t => {
   const f = await fixture(t);
   const legacy = 'dsh-stream-retry';
   const decoded = await f.pkg('legacy copy','0.1.9',[],{installed:false,identity:legacy});
   await f.pkg('legacy%20copy','0.1.9',[],{installed:false,identity:'foreign-copy'});
-  await f.patch([{insert:[targetRow,{id:'relative-retry',name:'./node_modules/legacy%20copy/index.js'}]}]);
-  const source = (await inspectMigration(f.host,target)).sources.find(value => value.moduleId === 'retry');
-  assert.equal(source?.resolvedPackageDir,decoded);
+  const relative = './node_modules/legacy%20copy/index.js';
+  const absolute = process.platform === 'win32' ? join(decoded,'index.js') : new URL(relative,pathToFileURL(f.dir + '/')).pathname;
+  for (const name of [relative, absolute]) {
+    await f.patch([{insert:[targetRow,{id:'file-retry',name}]}]);
+    const source = (await inspectMigration(f.host,target)).sources.find(value => value.moduleId === 'retry');
+    assert.equal(source?.resolvedPackageDir,decoded, name);
+  }
 });
 
 test('manual rows with unsupported native DSH requirements are not migrated', async t => {

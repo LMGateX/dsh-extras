@@ -296,7 +296,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
       const bare = barePackageName(specifier);
       if (bare === undefined) {
         if (specifier && (specifier.startsWith('.') || specifier.startsWith('file:') || isAbsolute(specifier))) {
-          const url = isAbsolute(specifier) ? pathToFileURL(specifier) : new URL(specifier, parentUrl);
+          const url = process.platform === 'win32' && /^[A-Za-z]:[\\/]/.test(specifier) ? pathToFileURL(specifier) : new URL(specifier, parentUrl);
           if (url.protocol !== 'file:' || url.search || url.hash) throw new Error('unsupported plugin entry URL');
           const actual = await realpath(fileURLToPath(url));
           if (!(await stat(actual)).isFile()) throw new Error('plugin entry is not a regular file');
