@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.9.0, execute the [root-goal refusal and publication gates](AMENDMENTS.md) in addition to applicable alpha.3 gates below. Verify both combined and standalone Goal-wait archives and an isolated upgrade from v0.8.1. No production installation.
+
 For Extras 0.8.1, apply A3-S/D/P/R/SAFE in the [exact alpha.3 contract](DSH_ALPHA3_081.md), retaining all applicable performance, ownership, migration, and safety gates. Historical evidence is not alpha.3 evidence.
 
 For Extras 0.8.0 execute A2-S/D/P/R/SAFE from the [exact alpha.2 contract](DSH_ALPHA2_080.md), retaining all applicable prior native, browser, migration and ownership gates. No production installation is authorized.

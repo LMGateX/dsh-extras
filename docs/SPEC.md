@@ -24,6 +24,8 @@ For Extras 0.8.0 apply the [exact alpha.2 compatibility and publication contract
 
 For Extras 0.8.0, apply the [exact alpha.2 contract](DSH_ALPHA2_080.md). For Extras 0.8.1, apply the [exact alpha.3 compatibility and release contract](DSH_ALPHA3_081.md). The latter authorizes push and GitHub Release only, never a local production installation.
 
+For Extras 0.9.0, retain the exact alpha.3 baseline and the seven current distributions. Apply the [root-goal refusal stop and publication amendments](AMENDMENTS.md): the separately enabled, default-off stop is the only exception to the durable goal phase rule below.
+
 ## Required deliverables
 
 1. One combined installable distribution, dsh-extras, one plugin card and unified settings grouped into four independently enabled modules.
