@@ -11,11 +11,13 @@ export interface CapabilityStatus {
 }
 /** A real journal import, never inferred from current setting bytes. */
 export interface LegacyAdoptionReceipt { readonly operationId: string; readonly sourceModuleId: LegacyModuleId }
+/** Check an accepted root setting without waiting for the child’s policy reconciliation. */
+export type FeatureAdmission = (key: string, expected: unknown) => boolean;
 export interface FeaturePlugin {
   readonly name: string;
   readonly inject?: readonly string[] | Record<string, unknown>;
   readonly Config?: unknown;
-  apply(ctx: any, config?: any): unknown;
+  apply(ctx: any, config?: any, admits?: FeatureAdmission): unknown;
   /** Selected distribution settings remain accessible when feature participation is disabled. */
   mountSettings?(ctx: any, distributionName: string, isActive?: () => boolean, getConfig?: () => Record<string, unknown>): unknown;
   /** Same root settings owner; called only after a verifiable imported journal is adopted. */

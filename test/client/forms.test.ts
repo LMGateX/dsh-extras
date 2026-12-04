@@ -384,6 +384,25 @@ test('goal strategy and wait policy save together, with live actual mount separa
   render.cleanup();
 });
 
+test('goal cyber-policy stop defaults off, saves enabled, and resets to inherited', async () => {
+  const root = rootForm({modules:{goalWait:{}}});
+  const render = renderer();
+  const tree = createSettingsView(render.React,{rowId:'goal',packageName:'goal',moduleIds:['goalWait']})({configForm:root.form});
+  const group = nodes(tree).find(node => node.props['data-group'] === 'goal-policy')!;
+  const stop = nodes(group).find(node => node.type === 'input' && node.props['data-field'] === 'stopOnCyberPolicy')!;
+  const action = (name: string) => nodes(group).find(node => node.type === 'button' && contents(node) === name)!;
+  assert.equal(stop.props.checked, false);
+  stop.props.onChange({target:{checked:true}});
+  assert.equal(root.writes.length, 0, 'enable is staged until Save');
+  await action('Save').props.onClick();
+  assert.deepEqual(root.writes, [{revision:7,ops:[{op:'set',path:['modules','goalWait','stopOnCyberPolicy'],value:true}]}]);
+  action('Reset to inherited').props.onClick();
+  assert.equal(root.writes.length, 1, 'reset is staged until Save');
+  await action('Save').props.onClick();
+  assert.deepEqual(root.writes[1], {revision:8,ops:['strategy','waitForJobs','waitForSubagents','stopOnCyberPolicy','maxHoldMs'].map(field => ({op:'unset',path:['modules','goalWait',field]}))});
+  render.cleanup();
+});
+
 test('active feature fiber without active continuation capability cannot confirm its driver owner', () => {
   for(const continuation of [undefined,{phase:'unavailable' as const,reason:'pending driver drain'},{phase:'disabled' as const}]) {
     const root = rootForm({modules:{goalWait:{strategy:'off'}}});

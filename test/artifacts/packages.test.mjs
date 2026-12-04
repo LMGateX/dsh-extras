@@ -12,8 +12,8 @@ import {distributions} from '../../scripts/distributions.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
-assert.equal(distributions.length, 7, '0.8.1 delivers combined plus six independent splits');
-assert.equal(version, '0.8.1');
+assert.equal(distributions.length, 7, 'combined plus six independent splits');
+assert.equal(version, '0.9.0');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
 for(const {name,modules} of distributions) test('packed installable distribution: '+name,{timeout:120000},async t=>{
@@ -28,8 +28,8 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const pkg=JSON.parse(await readFile(join(packageDir,'package.json'),'utf8'));
   assert.equal(pkg.version,version);assert.equal(pkg.name,name);assert.equal(pkg.private,undefined);
   const readme = await readFile(join(packageDir,'README.md'),'utf8');
-  assert.match(readme, /Native npm baseline \(Extras 0\.8\.1\)/);
-  assert.ok(readme.includes('https://github.com/LMGateX/dsh-extras/releases/download/v0.8.1/dsh-extras-0.8.1.tgz'));
+  assert.ok(readme.includes(`Native npm baseline (Extras ${version})`));
+  assert.ok(readme.includes(`https://github.com/LMGateX/dsh-extras/releases/download/v${version}/dsh-extras-${version}.tgz`));
   assert.ok(readme.includes('841f76d3c51966375ebed9b25512ebce4ac02079'));
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
@@ -101,6 +101,15 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.equal(Object.hasOwn(entry.Config.dict.modules.dict, 'context'), false, 'no old configuration alias in packed exports');
   assert.ok(!listing.includes('package/notices/context.txt'), 'no old feature notice alias');
   assert.ok(!server.includes('extras-context'), 'no old owned plugin identity');
+  if (modules.includes('goalWait')) {
+    const defaults = entry.Config({}).modules.goalWait;
+    assert.ok(Object.hasOwn(defaults, 'stopOnCyberPolicy'), 'packed goal configuration exposes cyber-policy stopping');
+    assert.equal(defaults.stopOnCyberPolicy.get(), false, 'packed cyber-policy stopping is opt-in');
+    for (const value of [true, false]) {
+      const configured = entry.Config({modules:{goalWait:{stopOnCyberPolicy:value}}}).modules.goalWait;
+      assert.equal(configured.stopOnCyberPolicy.get(), value, 'packed configuration preserves explicit cyber-policy choice');
+    }
+  }
   if (modules.includes('compact-context')) {
     assert.ok(server.includes('extras-compact-context'));
     assert.ok(server.includes('compact_context') && server.includes('context_status'), 'canonical native tool names survive packaging');

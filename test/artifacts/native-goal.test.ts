@@ -7,7 +7,7 @@ import {promisify} from 'node:util';
 import {join, resolve, dirname, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import type {FeaturePlugin, Distribution} from '../../src/types.ts';
-import {createRuntime} from '../modules/retry/runtime.ts';
+import {createRuntime, events, llm, startChild} from '../modules/retry/runtime.ts';
 import {loaderFixture, loadHost, until} from '../integration/loader-harness.ts';
 
 const root=resolve(import.meta.dirname,'../..');
@@ -15,7 +15,7 @@ const version=JSON.parse(await readFile(join(root,'package.json'),'utf8')).versi
 const unpack=promisify(execFile);
 const nativeName='@deepseek-ai/dsh-goal-round-driver';
 
-async function packedGoal(t:TestContext, packageName:string, strategy='replacement') {
+async function packedGoal(t:TestContext, packageName:string, strategy='replacement', cyber?:boolean, subagents=cyber!==undefined) {
   const temp=await mkdtemp(join(root,'.sandbox-packed-goal-'));
   let runtime:Awaited<ReturnType<typeof createRuntime>>|undefined;
   let fixture:Awaited<ReturnType<typeof loaderFixture>>|undefined;
@@ -27,14 +27,14 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
   });
   await unpack('tar',['-xzf',join(root,'artifacts',packageName+'-'+version+'.tgz'),'-C',temp]);
   const entry=await import(pathToFileURL(join(temp,'package/lib/index.js')).href) as FeaturePlugin;
-  runtime=await createRuntime({product:false,retry:false});
+  runtime=await createRuntime({product:false,retry:false,subagents});
   const {ctx}=runtime;
   await ctx.plugin((await loadHost('dsh-goal')).default).await();
   await ctx.plugin((await loadHost('dsh-jobs-local')).default,{}).await();
   detach=ctx.jobs.attachController('packed-goal-acceptance');
   const native=await loadHost('dsh-goal-round-driver');
   const distribution:Distribution={name:packageName,moduleIds:['goalWait'],modulePlugins:{}};
-  const config={modules:{...(packageName==='dsh-extras'?{'compact-context':{enabled:false},retry:{enabled:false},chime:{enabled:false}}:{}),goalWait:{enabled:true,strategy}},migration:{auto:false}};
+  const config={modules:{...(packageName==='dsh-extras'?{'compact-context':{enabled:false},retry:{enabled:false},chime:{enabled:false}}:{}),goalWait:{enabled:true,strategy,...(cyber ? {stopOnCyberPolicy:true} : {})}},migration:{auto:false}};
   const f=fixture=await loaderFixture(t,distribution,config,ctx,[{id:'goal-round-driver',name:nativeName}],entry,{[nativeName]:native});
   await f.ready();
   const status=()=>f.status().modules.goalWait;
@@ -55,7 +55,281 @@ function ownedJob(t:TestContext,ctx:any,owner:string) {
   return {id,finish:()=>work.resolve({status:'completed'})};
 }
 
+function holdPreStep(t:TestContext, ctx:any, sessionId:string) {
+  const entered=Promise.withResolvers<any>(), release=Promise.withResolvers<void>();
+  const off=ctx.on('agent/pre-step',async ({agent}:any,next:()=>Promise<any>)=>{
+    if(agent.session.id===sessionId){entered.resolve(agent);await release.promise;}
+    return next();
+  });
+  t.after(()=>{release.resolve();off();});
+  return {entered:entered.promise,release:()=>release.resolve()};
+}
+
+function followup(agent:any, text='synthetic request') {
+  agent.followup(llm.createUserMessage({content:[{type:'text',text}],source:{kind:'user'}}));
+}
+
+const refusal={code:'PI_AI_ERROR',message:'cyber_policy: synthetic private marker'};
+const blockedReason={code:'cyber-policy-refusal',message:'Goal stopped after a cyber-policy content refusal.'};
+const goalBlocks=(handle:any)=>events(handle.state,'goal/change').filter(event=>event.data.operation==='block');
+
 for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
+  for (const enabled of [false,true]) test(packageName+`: packed cyber-policy stop ${enabled ? 'enabled' : 'defaults off'}`, {timeout:20000}, async t=>{
+    const {runtime,ctx,f,status,config,liveNative}=await packedGoal(t,packageName,'activation',enabled);
+    assert.equal(status().capabilities.cyberPolicyStop.phase,enabled?'active':'disabled');
+    assert.equal(liveNative().length,1,'the official driver is mounted');
+    const handle=await runtime.createAgent({sessionId:`packed-cyber-${enabled}`,adapter:{failure:refusal,failures:enabled?1:2}});
+    const held=holdPreStep(t,ctx,handle.agent.session.id);
+    const atTerminal:any[]=[], atIdle:any[]=[];
+    t.after(ctx.on('session/event',(session:any,event:any)=>{
+      if(session===handle.agent.session&&event.type==='turn/end')atTerminal.push(ctx.goals.get(handle.agent));
+    }));
+    t.after(ctx.on('agent/status',({agent,status}:any)=>{
+      if(agent===handle.agent&&status==='idle')atIdle.push(ctx.goals.get(agent));
+    }));
+    followup(handle.agent);
+    await held.entered;
+    let goal;
+    try {
+      goal=ctx.goals.create(handle.agent,{objective:'Synthetic packed refusal',maxGoalRounds:3});
+      assert.equal(ctx.goals.get(handle.agent).activation,'armed');
+    } finally {held.release();}
+    await handle.agent.whenIdle();
+    const [terminal]=events(handle.state,'turn/end');
+    assert.deepEqual(terminal.data.reason,{kind:'error',error:refusal});
+    assert.equal(atTerminal.length,1);
+    assert.equal(atTerminal[0].activation,'disarmed','the native error listener ran before terminal publication');
+    assert.equal(atTerminal[0].phase,'active','session publication itself does not write a goal change');
+    assert.equal(atTerminal[0].revision,goal.revision);
+    const after=ctx.goals.get(handle.agent);
+    assert.equal(after.phase,enabled?'blocked':'active');
+    assert.equal(after.revision,goal.revision+(enabled?1:0));
+    assert.deepEqual(atIdle,[after],'native idle observers see the already-final phase');
+    assert.equal(after.roundsStarted,0);
+    assert.equal(handle.state.requests.length,1);
+    assert.equal(goalBlocks(handle).length,enabled?1:0);
+    if(enabled){
+      assert.deepEqual(after.blockedReason,blockedReason);
+      assert.deepEqual(goalBlocks(handle)[0].data.goal.blockedReason,blockedReason);
+      const statusResponse=f.request();
+      assert.equal(statusResponse.code,200);
+      assert.doesNotMatch(statusResponse.body,/synthetic private marker/);
+    } else {
+      await f.update({...config,modules:{...config.modules,goalWait:{...config.modules.goalWait,stopOnCyberPolicy:true}}});
+      await until(status,value=>value.capabilities?.cyberPolicyStop?.phase==='active','native policy enable');
+      ctx.emit('session/event',handle.agent.session,terminal);
+      await new Promise<void>(resolve=>setImmediate(resolve));
+      assert.deepEqual(ctx.goals.get(handle.agent),after,'enabling policy does not retroactively block on a redelivered refusal');
+      followup(handle.agent,'fresh synthetic request');
+      await handle.agent.whenIdle();
+      assert.equal(handle.state.requests.length,2);
+      assert.equal(goalBlocks(handle).length,1);
+      assert.equal(ctx.goals.get(handle.agent).revision,goal.revision+1);
+      assert.deepEqual(ctx.goals.get(handle.agent).blockedReason,blockedReason);
+    }
+  });
+
+  for(const [label,failure,subagents] of [
+    ['ordinary 403',{code:'HTTP_403',message:'Forbidden',status:403},true],
+    ['authentication failure',{code:'AUTH',message:refusal.message},true],
+    ['server failure',{code:'SERVER',message:refusal.message},true],
+    ['embedded prefix',{code:'CONTENT_REFUSED',message:'other: '+refusal.message},true],
+    ['wrong case',{code:'PI_AI_ERROR',message:'CYBER_POLICY: synthetic detail'},true],
+    ['missing hierarchy',refusal,false],
+    ['user text alone',undefined,true],
+  ] as const) test(packageName+': packed cyber policy ignores '+label,{timeout:20000},async t=>{
+    const {runtime,ctx,status}=await packedGoal(t,packageName,'activation',true,subagents);
+    assert.equal(status().capabilities.cyberPolicyStop.phase,subagents?'active':'unavailable');
+    const handle=await runtime.createAgent({sessionId:'packed-negative',adapter:failure?{failure,failures:1}:{failures:0}});
+    const held=holdPreStep(t,ctx,handle.agent.session.id);
+    followup(handle.agent,failure?'synthetic request':refusal.message);
+    await held.entered;
+    let goal;
+    try {
+      ownedJob(t,ctx,handle.agent.session.id);
+      goal=ctx.goals.create(handle.agent,{objective:'Synthetic goal stays active',maxGoalRounds:3});
+    } finally {held.release();}
+    await handle.agent.whenIdle();
+    const terminal=events(handle.state,'turn/end');
+    assert.equal(terminal.length,1);
+    if(failure){
+      assert.equal(terminal[0].data.reason.kind,'error');
+      assert.equal(terminal[0].data.reason.error.code,failure.code);
+      assert.equal(terminal[0].data.reason.error.message,failure.message);
+    } else assert.equal(terminal[0].data.reason.kind,'completed');
+    const after=ctx.goals.get(handle.agent);
+    assert.equal(after.phase,'active');
+    assert.equal(after.revision,goal.revision);
+    assert.equal(after.id,goal.id);
+    assert.equal(after.roundsStarted,0);
+    assert.equal(handle.state.requests.length,1);
+    assert.equal(goalBlocks(handle).length,0);
+  });
+
+  test(packageName+': a real packed child refusal does not block either goal',{timeout:20000},async t=>{
+    const {runtime,ctx}=await packedGoal(t,packageName,'activation',true);
+    const root=await runtime.createAgent({sessionId:'packed-cyber-parent',adapter:{failures:0}});
+    ownedJob(t,ctx,root.agent.session.id);
+    const parentGoal=ctx.goals.create(root.agent,{objective:'Synthetic parent goal',maxGoalRounds:2});
+    const route='packed-cyber-child-route', childId='packed-cyber-child';
+    const state=runtime.registerMock(route,{failure:refusal,failures:1});
+    const held=holdPreStep(t,ctx,childId);
+    const terminal:any[]=[], idle:any[]=[], childBlocks:any[]=[];
+    t.after(ctx.on('session/event',(session:any,event:any)=>{
+      if(session.id!==childId)return;
+      if(event.type==='turn/end')terminal.push(event.data.reason);
+      if(event.type==='goal/change'&&event.data.operation==='block')childBlocks.push(event.data);
+    }));
+    t.after(ctx.on('agent/status',({agent,status}:any)=>{
+      if(agent.session.id===childId&&status==='idle')idle.push(ctx.goals.get(agent));
+    }));
+    const child=await startChild(ctx,{provider:'spawn',label:'synthetic packed child',childId,signal:AbortSignal.timeout(10000),
+      request:{parent:root.agent,prompt:[{type:'text',text:'synthetic child request'}],agentOptions:{provider:route,model:'integration-model'}}});
+    t.after(()=>child.dispose());
+    const childAgent=await held.entered;
+    let childGoal;
+    try {
+      assert.equal(child.local,true,'use a real in-process child');
+      assert.equal(ctx.subagents.rootOf(childAgent),root.agent);
+      childGoal=ctx.goals.create(childAgent,{objective:'Synthetic child goal',maxGoalRounds:2});
+    } finally {held.release();}
+    await childAgent.whenIdle();
+    assert.deepEqual(terminal,[{kind:'error',error:refusal}]);
+    assert.equal(state.requests.length,1);
+    assert.equal(idle.length,1);
+    assert.equal(idle[0].phase,'active');
+    assert.equal(idle[0].id,childGoal.id);
+    assert.equal(idle[0].revision,childGoal.revision);
+    assert.deepEqual(childBlocks,[]);
+    assert.equal(root.state.requests.length,0);
+    assert.deepEqual(ctx.goals.get(root.agent),{...parentGoal,activation:'disarmed'});
+    assert.equal(goalBlocks(root).length,0);
+  });
+
+  test(packageName+': packed content refusal wins over a queued Jobs wake and duplicate publication',{timeout:20000},async t=>{
+    const {runtime,ctx}=await packedGoal(t,packageName,'activation',true);
+    const failure={...refusal,code:'CONTENT_REFUSED'};
+    const handle=await runtime.createAgent({sessionId:'packed-cyber-held',adapter:{failure,failures:1}});
+    const owner=handle.agent.session.id, job=ownedJob(t,ctx,owner);
+    const held=holdPreStep(t,ctx,owner);
+    const order:string[]=[];
+    let terminal:any, atTerminal:any;
+    t.after(ctx.jobs.events.subscribe({owners:'all'},(event:any)=>{
+      if(event.type==='settled'&&event.job.id===job.id){
+        order.push('settled');
+        queueMicrotask(()=>order.push('queued jobs checkpoint'));
+      }
+    }));
+    t.after(ctx.on('agent/request-error',({agent}:any,next:()=>Promise<any>)=>{
+      // Resolve the real producer before giving the failure back to the loop:
+      // native settlement queues the Jobs wake, then the loop publishes turn/end.
+      if(agent===handle.agent)job.finish();
+      return next();
+    }));
+    t.after(ctx.on('session/event',(session:any,event:any)=>{
+      if(session!==handle.agent.session)return;
+      if(event.type==='goal/change'&&event.data.operation==='block')order.push('blocked');
+      if(event.type!=='turn/end')return;
+      if(terminal===event){order.push('duplicate');return;}
+      order.push('terminal');
+      terminal=event;
+      atTerminal=ctx.goals.get(handle.agent);
+      // Redeliver the actual native event; do not append another log record.
+      ctx.emit('session/event',session,event);
+    }));
+    followup(handle.agent);
+    await held.entered;
+    let goal;
+    try {
+      goal=ctx.goals.create(handle.agent,{objective:'Synthetic held cyber refusal',maxGoalRounds:3});
+      assert.equal(ctx.goals.get(handle.agent).activation,'disarmed','the job owns a real gate hold');
+    } finally {held.release();}
+    await handle.agent.whenIdle();
+    assert.equal((await ctx.jobs.wait(job.id,1000,owner)).status,'completed');
+    assert.deepEqual(terminal.data.reason,{kind:'error',error:failure});
+    assert.deepEqual(order,['settled','terminal','duplicate','queued jobs checkpoint','blocked']);
+    assert.equal(atTerminal.phase,'active');
+    assert.equal(atTerminal.activation,'disarmed');
+    assert.equal(atTerminal.revision,goal.revision);
+    const after=ctx.goals.get(handle.agent);
+    assert.equal(after.phase,'blocked');
+    assert.equal(after.activation,'disarmed');
+    assert.equal(after.revision,goal.revision+1);
+    assert.deepEqual(after.blockedReason,blockedReason);
+    ctx.emit('session/event',handle.agent.session,terminal);
+    await new Promise<void>(resolve=>setImmediate(resolve));
+    assert.equal(goalBlocks(handle).length,1);
+    assert.deepEqual(ctx.goals.get(handle.agent),after);
+    assert.equal(after.roundsStarted,0);
+    assert.equal(handle.state.requests.length,1);
+  });
+
+  for(const action of ['edit','pause','disable policy','disable module','unload row'] as const) {
+    test(packageName+': packed pending cyber refusal respects earlier '+action,{timeout:20000},async t=>{
+      const {runtime,ctx,f,status,config,liveNative}=await packedGoal(t,packageName,'activation',true);
+      const handle=await runtime.createAgent({sessionId:'packed-cyber-race',adapter:{failure:refusal,failures:1}});
+      const held=holdPreStep(t,ctx,handle.agent.session.id);
+      let won=false, raceError:unknown, operation:Promise<unknown>|undefined;
+      let acceptedBeforeReconcile:unknown, terminal:any;
+      const changed={...config,modules:{...config.modules,goalWait:{...config.modules.goalWait,
+        ...(action==='disable module'?{enabled:false}:{stopOnCyberPolicy:false})}}};
+      t.after(ctx.on('session/event',(session:any,event:any)=>{
+        if(session!==handle.agent.session||event.type!=='turn/end'||terminal)return;
+        terminal=event;
+        queueMicrotask(()=>{
+          try {
+            const current=ctx.goals.get(handle.agent);
+            if(current?.phase!=='active')return;
+            const ref={id:current.id,revision:current.revision};
+            if(action==='edit')ctx.goals.edit(handle.agent,ref,{objective:'Synthetic human revision'});
+            else if(action==='pause')ctx.goals.pause(handle.agent,ref);
+            else if(action==='unload row')operation=f.entry.update({disabled:true});
+            else {
+              // The real Loader commits volatile refs synchronously. Its child
+              // reconciler is still queued behind the pending refusal callback.
+              operation=f.entry.update({config:changed});
+              const now=status();
+              acceptedBeforeReconcile={enabled:now.enabled,phase:now.phase,stop:now.capabilities.cyberPolicyStop.phase};
+            }
+            won=true;
+          } catch(error) {raceError=error;}
+        });
+      },{prepend:true}));
+      followup(handle.agent);
+      await held.entered;
+      let goal;
+      try {goal=ctx.goals.create(handle.agent,{objective:'Synthetic pre-race objective',maxGoalRounds:2});}
+      finally {held.release();}
+      await handle.agent.whenIdle();
+      await operation;
+      assert.ifError(raceError);
+      assert.equal(won,true,'the native terminal event actually queued the competing action');
+      assert.deepEqual(events(handle.state,'turn/end').map(event=>event.data.reason),[{kind:'error',error:refusal}]);
+      const after=ctx.goals.get(handle.agent);
+      assert.equal(after.phase,action==='pause'?'paused':'active');
+      assert.equal(after.id,goal.id);
+      assert.equal(after.revision,goal.revision+(action==='edit'||action==='pause'?1:0));
+      assert.equal(after.objective,action==='edit'?'Synthetic human revision':goal.objective);
+      assert.equal(after.roundsStarted,0);
+      assert.equal(handle.state.requests.length,1);
+      assert.equal(goalBlocks(handle).length,0);
+      if(action.startsWith('disable')) {
+        assert.deepEqual(acceptedBeforeReconcile,{enabled:action!=='disable module',phase:'active',stop:'disabled'});
+        if(action==='disable module')await until(status,value=>value.phase==='disabled','native module disable teardown');
+      }
+      if(action==='unload row') {
+        assert.equal(f.request().code,404,'the packed row released its status route');
+        assert.equal(liveNative().length,1,'the official driver survives the packed row unload');
+      }
+      if(action==='edit') {
+        ctx.emit('session/event',handle.agent.session,terminal);
+        await new Promise<void>(resolve=>setImmediate(resolve));
+        assert.deepEqual(ctx.goals.get(handle.agent),after,'a redelivery cannot adopt the edited revision');
+        assert.equal(goalBlocks(handle).length,0);
+      }
+    });
+  }
+
   test(packageName+': packed replacement waits armed and quiet Job completion dispatches once', {timeout:20000}, async t=>{
     const {runtime,ctx,f,stock,status,config,liveNative}=await packedGoal(t,packageName);
     assert.equal(status().details.goalWait.mounted,'replacement-port');

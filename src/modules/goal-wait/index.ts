@@ -8,10 +8,12 @@
  * coordinator; no package/profile mutation or unconditional bundle patch.
  */
 import type { Context } from '@deepseek-ai/cordis'
-import type {} from '@deepseek-ai/dsh-agent'
+import type { Agent } from '@deepseek-ai/dsh-agent'
 import type {} from '@deepseek-ai/dsh-goal'
 import type {} from '@deepseek-ai/dsh-jobs'
-import { Config, resolveConfig, type Strategy } from './config.ts'
+import type { Session } from '@deepseek-ai/dsh-session'
+import type { FeatureAdmission } from '../../types.ts'
+import { Config, resolveConfig, stopOnCyberPolicyEnabled, type Strategy } from './config.ts'
 import { createGoalMode } from './mode.ts'
 
 /** Registered plugin name. */
@@ -23,14 +25,17 @@ export const inject = ['agents', 'goals']
 export { Config, resolveConfig } from './config.ts'
 
 export interface GoalWaitRuntimeStatus {
-  capabilities: { continuation: { phase: 'active' | 'disabled' | 'unavailable'; reason?: string } }
+  capabilities: {
+    continuation: { phase: 'active' | 'disabled' | 'unavailable'; reason?: string }
+    cyberPolicyStop: { phase: 'active' | 'disabled' | 'unavailable'; reason?: string }
+  }
   details: { goalWait: { requested: Strategy; mounted: 'replacement-port' | 'host-driver+gate' | 'host-driver' | 'none'; fallback?: string; host?: { distribution: string; cordis: string; driverSha256: string } } }
 }
 const runtimeStates = new WeakMap<Context['fiber'], () => GoalWaitRuntimeStatus>()
 /** Side-effect-free status for the exact feature fiber; never user config or a global HOME file. */
 export function runtimeStatus(ctx: Context): GoalWaitRuntimeStatus {
   const read = runtimeStates.get(ctx.fiber)
-  return structuredClone(read?.() ?? { capabilities: { continuation: { phase: 'disabled' } }, details: { goalWait: { requested: 'activation', mounted: 'none' } } })
+  return structuredClone(read?.() ?? { capabilities: { continuation: { phase: 'disabled' }, cyberPolicyStop: { phase: 'disabled' } }, details: { goalWait: { requested: 'activation', mounted: 'none' } } })
 }
 
 /**
@@ -39,7 +44,7 @@ export function runtimeStatus(ctx: Context): GoalWaitRuntimeStatus {
  * @param ctx - the plugin context carrying the agent registry and goal service.
  * @param config - gate policy; defaults hold on every available signal.
  */
-export function apply(ctx: Context, config: Config = {}): void {
+export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmission): void {
   let resolved = resolveConfig(config)
   const readPolicy = () => {
     try { resolved = resolveConfig(config) } catch (error) {
@@ -47,11 +52,77 @@ export function apply(ctx: Context, config: Config = {}): void {
     }
     return resolved
   }
-  const mode = createGoalMode(ctx, readPolicy)
+  let closed = false
+  const pending = new WeakMap<Agent, { id: string; revision: number }>()
+  const seenThrough = new WeakMap<Session, number>()
+  // Other already queued checkpoints (such as Job settlement) must not
+  // release an owned hold and change the revision before the stop can commit.
+  const mode = createGoalMode(ctx, readPolicy, agent => !pending.has(agent))
   const evaluate = mode.evaluate
-  runtimeStates.set(ctx.fiber, mode.status)
+  ctx.effect(() => () => { closed = true })
+  // Parent unload begins before Cordis runs child disposers. Fence the whole
+  // fiber ancestry, not only this feature fiber, before any durable write.
+  const activeAncestry = () => {
+    let fiber = ctx.fiber
+    const seen = new Set<typeof fiber>()
+    while (!seen.has(fiber)) {
+      if (fiber.state !== 2) return false
+      seen.add(fiber)
+      fiber = fiber.parent.fiber
+    }
+    return fiber.uid === 0 && fiber.parent.fiber === fiber
+  }
+  const stopRequested = () => stopOnCyberPolicyEnabled(config) && (admits?.('stopOnCyberPolicy', true) ?? true)
+  const stopEnabled = () => !closed && mode.hostVerified() && stopRequested() && activeAncestry()
+  runtimeStates.set(ctx.fiber, () => {
+    const state = mode.status()
+    const cyberPolicyStop: GoalWaitRuntimeStatus['capabilities']['cyberPolicyStop'] = !stopRequested() ? { phase: 'disabled' }
+      : !mode.hostVerified() ? { phase: 'unavailable', reason: 'Verified native host required.' }
+      : !ctx.get('subagents') ? { phase: 'unavailable', reason: 'Root agent identity service required.' }
+      : { phase: 'active' }
+    return { ...state, capabilities: { ...state.capabilities, cyberPolicyStop } }
+  })
   ctx.effect(() => () => { runtimeStates.delete(ctx.fiber) })
   ;(ctx.on as any)('loader/volatile-update', () => { void mode.refresh() })
+  const stopPending = (agent: Agent) => {
+    const ref = pending.get(agent)
+    if (!ref) return
+    pending.delete(agent)
+    try {
+      if (!stopEnabled()) return
+      if (ctx.agents.get(agent.id) !== agent || ctx.get('subagents')?.rootOf(agent) !== agent) return
+      const goal = ctx.goals.get(agent)
+      if (!goal || goal.phase !== 'active' || goal.id !== ref.id || goal.revision !== ref.revision) return
+      ctx.goals.block(agent, { id: goal.id, revision: goal.revision }, {
+        code: 'cyber-policy-refusal', message: 'Goal stopped after a cyber-policy content refusal.',
+      })
+    } catch { /* A concurrent goal change or missing host evidence fails closed. */ }
+  }
+  // Terminal session data retains the original LLM failure even when inbox
+  // cleanup reports a different agent/error. Never expose its message.
+  ctx.on('session/event', (session, event) => {
+    try {
+      if (event.type !== 'turn/end' || event.data.reason.kind !== 'error') return
+      const failure = event.data.reason.error
+      if ((failure.code !== 'PI_AI_ERROR' && failure.code !== 'CONTENT_REFUSED') || !failure.message.startsWith('cyber_policy:')) return
+      if (event.seq <= (seenThrough.get(session) ?? -1)) return
+      // A redelivered terminal event cannot adopt a later human-owned revision.
+      seenThrough.set(session, event.seq)
+      if (!stopEnabled()) return
+      const agent = ctx.agents.get(session.id)
+      if (!agent || agent.session !== session || pending.has(agent) || ctx.get('subagents')?.rootOf(agent) !== agent) return
+      const goal = ctx.goals.get(agent)
+      if (!goal || goal.phase !== 'active') return
+      pending.set(agent, { id: goal.id, revision: goal.revision })
+      // Session publication forbids reentrant appends. A microtask runs after
+      // publication if idle was not reached synchronously.
+      queueMicrotask(() => {
+        if (!pending.has(agent)) return
+        stopPending(agent)
+        if (!closed && activeAncestry()) evaluate(agent)
+      })
+    } catch { /* Missing host evidence fails closed. */ }
+  })
   ctx.logger.info(
     `goal-wait-gate: mounted (waitForJobs=${resolved.waitForJobs}, waitForSubagents=${resolved.waitForSubagents}, maxHoldMs=${resolved.maxHoldMs})`,
   )
@@ -65,6 +136,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   // Safety net for turn shapes that end without turn-stopping.
   ctx.on('agent/status', ({ agent, status }) => {
     if (status !== 'idle') return
+    stopPending(agent)
     evaluate(agent)
   }, { prepend: true })
 
@@ -78,6 +150,7 @@ export function apply(ctx: Context, config: Config = {}): void {
   // A disposed agent's session may be resumed later as a fresh agent; the old
   // bookkeeping must not leak into it.
   ctx.on('agent/disposed', ({ agent }) => {
+    pending.delete(agent)
     mode.forget(agent)
     const ancestors: (typeof agent)[] = []
     const visited = new Set<string>()

@@ -12,7 +12,7 @@ export interface SettingsDescriptor {
   moduleIds: readonly ModuleId[];
 }
 export interface SettingsStatus {
-  modules?: Partial<Record<ModuleId, { phase?: string; ready?: boolean; enabled?: boolean; reason?: string; capabilities?: { compactionReasoning?: CapabilityStatus; tools?: CapabilityStatus; continuation?: CapabilityStatus; hostTimezone?: CapabilityStatus }; details?: { goalWait?: GoalWaitStatus; hostTimezone?: HostTimezoneStatus } }>>;
+  modules?: Partial<Record<ModuleId, { phase?: string; ready?: boolean; enabled?: boolean; reason?: string; capabilities?: { compactionReasoning?: CapabilityStatus; tools?: CapabilityStatus; continuation?: CapabilityStatus; cyberPolicyStop?: CapabilityStatus; hostTimezone?: CapabilityStatus }; details?: { goalWait?: GoalWaitStatus; hostTimezone?: HostTimezoneStatus } }>>;
   report?: unknown;
 }
 export interface SettingsStatusStore {
@@ -272,6 +272,7 @@ export function createSettingsView(
       (host.driverDigest ?? host.driverSha256) && 'SHA256 '+(host.driverDigest ?? host.driverSha256)].filter(Boolean).join(' · ');
     return h('div', {role:'status','data-goal-driver':''},
       h('p', null, capabilityText(t('Continuation', '续跑'), runtime?.capabilities?.continuation, t)),
+      h('p', null, capabilityText(t('Cyber-policy goal stop', '网络安全策略目标阻塞'), runtime?.capabilities?.cyberPolicyStop, t)),
       h('p', null, t('Requested: ', '请求策略：') + (strategy[detail.requested] ?? detail.requested)),
       h('p', null, active ? t('Mounted: ', '实际挂载：') + (mounted[detail.mounted] ?? t('unknown', '未知'))
         : t('Actual driver not confirmed active; reported mount: ', '尚未确认实际驱动已生效；报告的挂载：') + (mounted[detail.mounted] ?? t('unknown', '未知'))),
@@ -337,9 +338,10 @@ export function createSettingsView(
         }},
         {field:'waitForJobs',kind:'flag',label:t('Wait for running and stopping jobs', '等待运行中及停止中的后台作业'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
         {field:'waitForSubagents',kind:'flag',label:t('Wait for live subagent descendants', '等待仍在工作的后代子代理'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
+        {field:'stopOnCyberPolicy',kind:'flag',label:t('Block root goal on cyber-policy refusal', '根代理遇到网络安全策略拒绝时阻塞目标'),hint:t('Stops automatic continuation only for an identified terminal cyber_policy model refusal. Resume manually after addressing the cause.', '仅在确认模型最终以 cyber_policy 拒绝时停止自动续跑。处理原因后可手动恢复。'),format:(value: unknown)=>typeof value === 'boolean' ? value : false,parse:(value: string | boolean)=>Boolean(value)},
         {field:'maxHoldMs',label:t('Maximum hold (milliseconds)', '最长等待时长（毫秒）'),hint:t('0 holds indefinitely. A new limit applies to the next hold. Does not change durable goal phase.', '0 表示无限期等待。新时长作用于下一次等待。不会更改持久化的目标阶段。'),format:(value: unknown)=>format('maxHoldMs',value ?? 0),parse:(value: string | boolean)=>parse('maxHoldMs',String(value))},
       ] satisfies GroupField[]}),
-      h('p', {key:'activation-limitation'}, t('Activation limitation: repeated external disarm during an owned hold can be indistinguishable from the gate’s own disarm; release may rearm that goal. Use replacement to wait without changing activation. Reliable observed revocations still fail closed; no strategy changes durable goal phase.', '激活门控的历史限制：已持有等待期间，外部重复撤销激活可能与门控自身的撤销无法区分；释放等待时可能重新激活该目标。可选择 replacement，在不改变激活状态的情况下等待。可靠观测到的撤权仍会安全拒绝续跑；任何策略均不更改持久化目标阶段。')),
+      h('p', {key:'activation-limitation'}, t('Activation limitation: repeated external disarm during an owned hold can be indistinguishable from the gate’s own disarm; release may rearm that goal. Use replacement to wait without changing activation. Reliable observed revocations still fail closed. The optional cyber-policy safety stop blocks the durable goal.', '激活门控的历史限制：已持有等待期间，外部重复撤销激活可能与门控自身的撤销无法区分；释放等待时可能重新激活该目标。可选择 replacement，在不改变激活状态的情况下等待。可靠观测到的撤权仍会安全拒绝续跑。可选的网络安全策略保护会阻塞持久化目标。')),
     ];
     else if (id === 'host-timezone') fields = [
       h('h4', {key:'server-heading','data-host-timezone-server-heading':''},t('Server status','服务器状态')),

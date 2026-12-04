@@ -10,7 +10,7 @@ import { createBackgroundPolicy } from './driver/background-work.ts'
 import { installNativeDriver } from './driver/native-driver.ts'
 import type { GoalWaitRuntimeStatus } from './index.ts'
 
-export function createGoalMode(ctx: Context, policy: () => ResolvedConfig) {
+export function createGoalMode(ctx: Context, policy: () => ResolvedConfig, mayEvaluate: (agent: Agent) => boolean) {
   let gate: GoalWaitGate | undefined
   let mountedStrategy: Strategy | undefined
   let requested = policy().strategy
@@ -40,7 +40,7 @@ export function createGoalMode(ctx: Context, policy: () => ResolvedConfig) {
     },
     onConflict(reason) { fault = reason; gate?.closeWithoutRearm(); gate = undefined },
   })
-  const evaluate = (agent: Agent) => { if (!closed) { observed.add(agent); gate?.evaluate(agent) } }
+  const evaluate = (agent: Agent) => { if (!closed && mayEvaluate(agent)) { observed.add(agent); gate?.evaluate(agent) } }
   const startObservation = (): ReturnType<typeof observeTransitionAuthority> => {
     try { return observeTransitionAuthority(ctx, host!, (agent, id) => gate?.holds(agent, id) ?? false) }
     catch (error) {
@@ -116,8 +116,9 @@ export function createGoalMode(ctx: Context, policy: () => ResolvedConfig) {
   return {
     evaluate,
     forget(agent: Agent) { observed.delete(agent); gate?.forget(agent) },
+    hostVerified: () => host !== undefined,
     refresh,
-    status(): GoalWaitRuntimeStatus {
+    status(): Omit<GoalWaitRuntimeStatus, 'capabilities'> & { capabilities: Pick<GoalWaitRuntimeStatus['capabilities'], 'continuation'> } {
       const state = owner.snapshot()
       const active = !closed && !switching && state.phase === 'active' && !fault
       const mounted = !active ? 'none' : state.effective === 'replacement' ? 'replacement-port'

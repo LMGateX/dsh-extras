@@ -4,7 +4,7 @@ One install, independent enhancements. **一体安装，功能独立开关。**
 
 Workspace-aware model defaults, shared compaction reasoning, native retry management, browser session chimes, goal waiting and host-aligned automatic time-zone reports behind one plugin card. Six genuinely independent single-feature packages are built from the same source, not maintained as forks.
 
-**Native npm baseline (Extras 0.8.1):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.2.3-alpha.3`, Cordis `4.2.0-alpha.2`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) resolves to `841f76d3c51966375ebed9b25512ebce4ac02079`. The observed npm Goal driver SHA256 is `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`, byte-identical to alpha.2. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
+**Native npm baseline (Extras 0.9.0):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.2.3-alpha.3`, Cordis `4.2.0-alpha.2`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.2.3-alpha.3) resolves to `841f76d3c51966375ebed9b25512ebce4ac02079`. The observed npm Goal driver SHA256 is `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`, byte-identical to alpha.2. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
 
 ## Distributions
 
@@ -25,10 +25,10 @@ Choose the combined package **or** any subset of distinct splits. Two distributi
 The exact official npm DSH `0.2.3-alpha.3` host must already be installed. Do not install an unofficial rc.1 recovery companion. Choose the intended profile explicitly. The example below is an intentional installation action, never a development/test default; use it only after release verification and a restricted backup of the chosen target:
 
 ```sh
-dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.8.1/dsh-extras-0.8.1.tgz
+dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.9.0/dsh-extras-0.9.0.tgz
 ```
 
-For one capability replace the asset name, e.g. `dsh-extras-retry-0.8.1.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
+For one capability replace the asset name, e.g. `dsh-extras-retry-0.9.0.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
 
 DSH `0.2.3-alpha.2` users should retain [Extras 0.8.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.8.0). DSH `0.2.2-rc.4` users should retain [Extras 0.7.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.1). For rc.3 use [Extras 0.7.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.0).
 
@@ -96,12 +96,13 @@ modules:
     strategy: activation
     waitForJobs: true
     waitForSubagents: true
+    stopOnCyberPolicy: false
     maxHoldMs: 0
 migration:
   auto: true
 ```
 
-Splits use this same envelope but expose only their module. `maxHoldMs: 0` means no forced expiry. Compact-context status/guidance/pressure extras remain opt-in. Native retention, provider routing and retry budgets stay native. Goal waiting changes process-local activation only, never durable phase.
+Splits use this same envelope but expose only their module. `maxHoldMs: 0` means no forced expiry. Compact-context status/guidance/pressure extras remain opt-in. Native retention, provider routing and retry budgets stay native. Goal waiting changes process-local activation only; the separately enabled cyber-policy safety stop can block a durable goal.
 
 ## Grouped editing / 分组编辑
 
@@ -128,6 +129,10 @@ The recovery card appears only when the complete native turn outline proves the 
 ## Goal continuation strategies / Goal 续跑策略
 
 Durable goal phase (active/paused/complete/blocked), process-local armed/disarmed activation, gate-owned holds and native progressing-tree joins are different concepts. **On alpha.3:** native already joins progressing managed work for a tree root (not arbitrary child descendants) and excludes idle/parked resident inboxes. It does not wait for generic owned Jobs. Choose `native` if native coordination is all you need; keep Extras waiting for configured generic Jobs or the deliberately stronger legacy activation hold. No existing strategy is changed automatically. Waiting must not masquerade as changing durable goal phase.
+
+The separately opt-in `stopOnCyberPolicy` blocks the active root goal after a terminal model failure with code `PI_AI_ERROR` or `CONTENT_REFUSED` and a `cyber_policy:` message prefix. It requires verified host and root identity; errors before host verification completes, other errors, child agents and unidentified provider errors are not covered. The blocked reason contains no provider message. Review the refusal and address its cause before explicitly resuming; the switch does not retry or change the request. It is off by default and only active while Goal-wait is enabled.
+
+可单独开启 `stopOnCyberPolicy`：根代理的模型请求最终以特定 `cyber_policy:` 错误结束时，持久阻塞当前目标，防止自动续跑。此功能默认关闭，仅在 Goal-wait 启用且能验证宿主和根代理身份时生效；宿主验证完成前的错误、子代理错误或无法识别的错误不在保障范围内。请先处理拒绝原因，再由用户主动恢复目标。
 
 | Strategy | Actual behavior |
 | --- | --- |

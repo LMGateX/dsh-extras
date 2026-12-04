@@ -329,7 +329,7 @@ test('all seven actual packed settings localize, retain drafts and use native th
           const specs = {
             retry:{name:'retry-policy',fields:['errorCodes','providers','retryEmptyResponse'],edits:{errorCodes:'EXACT',providers:'',retryEmptyResponse:false},expected:[['errorCodes',['EXACT']],['providers',[]],['retryEmptyResponse',false]]},
             'compact-context':{name:'compact-timeouts',fields:['retryAttempts','retryDelayMs','ptcTimeoutMs','ptcModelTimeouts'],edits:{retryAttempts:'0',retryDelayMs:'0.125',ptcTimeoutMs:'0',ptcModelTimeouts:''},expected:[['retryAttempts',0],['retryDelayMs',125],['ptcTimeoutMs',0],['ptcModelTimeouts',{}]]},
-            goalWait:{name:'goal-policy',fields:['strategy','waitForJobs','waitForSubagents','maxHoldMs'],edits:{strategy:'replacement',waitForJobs:false,waitForSubagents:false,maxHoldMs:'0'},expected:[['strategy','replacement'],['waitForJobs',false],['waitForSubagents',false],['maxHoldMs',0]]},
+            goalWait:{name:'goal-policy',fields:['strategy','waitForJobs','waitForSubagents','stopOnCyberPolicy','maxHoldMs'],edits:{strategy:'replacement',waitForJobs:false,waitForSubagents:false,stopOnCyberPolicy:true,maxHoldMs:'0'},expected:[['strategy','replacement'],['waitForJobs',false],['waitForSubagents',false],['stopOnCyberPolicy',true],['maxHoldMs',0]]},
           };
           const spec=specs[id as keyof typeof specs];
           const group=page.locator('[data-group="'+spec.name+'"]');
@@ -398,14 +398,16 @@ test('all seven actual packed settings localize, retain drafts and use native th
         }));
         if(ids.includes('goalWait')) await t.test(name+': bilingual live requested/mounted/fallback/host status never treats an unavailable mount as active',async()=>{
           try {
-            goalRuntime={phase:'active',ready:true,enabled:true,capabilities:{continuation:{phase:'active'}},details:{goalWait:{requested:'replacement',mounted:'host-driver+gate',fallback:'audited host pin mismatch',host:{distribution:'0.2.2-alpha.3',cordis:'4.19',driverSha256:'abc123'}}}};
+            goalRuntime={phase:'active',ready:true,enabled:true,capabilities:{continuation:{phase:'active'},cyberPolicyStop:{phase:'unavailable',reason:'Verified native host required.'}},details:{goalWait:{requested:'replacement',mounted:'host-driver+gate',fallback:'audited host pin mismatch',host:{distribution:'0.2.2-alpha.3',cordis:'4.19',driverSha256:'abc123'}}}};
             await scenario('en',async page=>{
               const driver=page.locator('[data-goal-driver]');
               await driver.getByText('Requested:',{exact:false}).waitFor();
               assert.match(await driver.innerText(),/Requested:.*replacement[\s\S]*Mounted:.*host-driver\+gate[\s\S]*Fallback: audited host pin mismatch[\s\S]*Host: 0.2.2-alpha.3.*abc123/);
+              assert.match(await driver.innerText(),/Cyber-policy goal stop runtime: unavailable.*Verified native host required/);
               await page.evaluate(()=>(window as any).setLocale('zh'));
               await driver.getByText('请求策略：',{exact:false}).waitFor();
               assert.match(await driver.innerText(),/请求策略：.*replacement[\s\S]*实际挂载：.*host-driver\+gate[\s\S]*回退原因：.*pin mismatch[\s\S]*宿主：.*abc123/);
+              assert.match(await driver.innerText(),/网络安全策略目标阻塞运行状态：不可用.*需要通过验证的原生宿主/);
               assert.match(await page.locator('[data-module="goalWait"]').innerText(),/外部重复撤销激活.*无法区分.*replacement/);
               goalRuntime={...goalRuntime,phase:'unavailable',ready:false};
               await driver.getByText('尚未确认实际驱动已生效',{exact:false}).waitFor();
@@ -480,7 +482,7 @@ test('all seven actual packed settings localize, retain drafts and use native th
               await fieldRoot.getByRole('button',{name:'Save',exact:true}).click();
             }
             await page.waitForFunction(()=>(window as any).accepted().revision===9);
-            const resetFields=id==='retry'?['errorCodes','providers','retryEmptyResponse']:id==='goalWait'?['strategy','waitForJobs','waitForSubagents','maxHoldMs']:[field];
+            const resetFields=id==='retry'?['errorCodes','providers','retryEmptyResponse']:id==='goalWait'?['strategy','waitForJobs','waitForSubagents','stopOnCyberPolicy','maxHoldMs']:[field];
             assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:8,ops:resetFields.map(field=>({op:'unset',path:['modules',id,field]}))});
           } else {
             // The preserved chime editor stages its toggle and saves exactly the

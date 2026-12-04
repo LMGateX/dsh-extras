@@ -11,6 +11,7 @@ export const Config = Schema.object({
   waitForJobs: Schema.boolean().default(true).description('Hold while this session owns running or stopping jobs.').volatile(),
   waitForSubagents: Schema.boolean().default(true).description('Hold while this session owns live subagent descendants.').volatile(),
   maxHoldMs: Schema.natural().default(0).description('Maximum hold in milliseconds; 0 holds indefinitely. Applies to the next hold.').volatile(),
+  stopOnCyberPolicy: Schema.boolean().default(false).description('Block an active root goal on an identified cyber-policy content refusal.').volatile(),
 })
 
 /** Gate policy. Every field is optional; defaults hold on every available signal. */
@@ -22,6 +23,7 @@ export interface Config {
   readonly waitForSubagents?: Live<boolean>
   /** Release a hold after this many milliseconds; `0` holds indefinitely. */
   readonly maxHoldMs?: Live<number>
+  readonly stopOnCyberPolicy?: Live<boolean>
 }
 
 /** Validated gate policy with every default applied. */
@@ -30,6 +32,12 @@ export interface ResolvedConfig {
   readonly waitForJobs: boolean
   readonly waitForSubagents: boolean
   readonly maxHoldMs: number
+  readonly stopOnCyberPolicy: boolean
+}
+
+/** The durable stop has no authority if a direct mount presents an invalid live value. */
+export function stopOnCyberPolicyEnabled(config: Config): boolean {
+  return liveValue(config.stopOnCyberPolicy) === true
 }
 
 /**
@@ -47,6 +55,7 @@ export function resolveConfig(config: Config = {}): ResolvedConfig {
     waitForJobs: optionalBoolean('waitForJobs', liveValue(config.waitForJobs)) ?? true,
     waitForSubagents: optionalBoolean('waitForSubagents', liveValue(config.waitForSubagents)) ?? true,
     maxHoldMs: optionalDuration('maxHoldMs', liveValue(config.maxHoldMs)) ?? 0,
+    stopOnCyberPolicy: optionalBoolean('stopOnCyberPolicy', liveValue(config.stopOnCyberPolicy)) ?? false,
   }
 }
 

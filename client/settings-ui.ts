@@ -59,6 +59,8 @@ export function translateSettingsError(error: string, t: SettingsText): string {
     'Invalid value.': '输入值无效。',
     'Invalid policy.': '策略无效。',
     'Choose a supported continuation strategy.': '请选择受支持的续跑策略。',
+    'Verified native host required.': '需要通过验证的原生宿主。',
+    'Root agent identity service required.': '需要根代理身份识别服务。',
     'tool dependencies are unavailable': '工具所需依赖不可用',
     'Feature activation failed; inspect the host log.': '功能激活失败，请检查宿主日志。',
     'Feature lifecycle transition in progress.': '正在切换功能生命周期状态。',
