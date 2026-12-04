@@ -315,16 +315,20 @@ for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
       assert.equal(goalBlocks(handle).length,0);
       if(action.startsWith('disable')) {
         assert.deepEqual(acceptedBeforeReconcile,{enabled:action!=='disable module',phase:'active',stop:'disabled'});
-        if(action==='disable module')await until(status,value=>value.phase==='disabled','native module disable teardown');
+        if(action==='disable module') {
+          await until(status,value=>value.phase==='disabled','native module disable teardown');
+          await f.update(config);
+          await until(status,value=>value.capabilities?.cyberPolicyStop?.phase==='active','verified packed module remount');
+        }
       }
       if(action==='unload row') {
         assert.equal(f.request().code,404,'the packed row released its status route');
         assert.equal(liveNative().length,1,'the official driver survives the packed row unload');
       }
-      if(action==='edit') {
+      if(action==='edit'||action==='disable module') {
         ctx.emit('session/event',handle.agent.session,terminal);
         await new Promise<void>(resolve=>setImmediate(resolve));
-        assert.deepEqual(ctx.goals.get(handle.agent),after,'a redelivery cannot adopt the edited revision');
+        assert.deepEqual(ctx.goals.get(handle.agent),after,'redelivery cannot affect an edited goal or a remounted module');
         assert.equal(goalBlocks(handle).length,0);
       }
     });

@@ -55,6 +55,9 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
   let closed = false
   const pending = new WeakMap<Agent, { id: string; revision: number }>()
   const seenThrough = new WeakMap<Session, number>()
+  const observeSession = (session: Session) => {
+    if (!seenThrough.has(session)) seenThrough.set(session, session.seq - 1)
+  }
   // Other already queued checkpoints (such as Job settlement) must not
   // release an owned hold and change the revision before the stop can commit.
   const mode = createGoalMode(ctx, readPolicy, agent => !pending.has(agent))
@@ -73,12 +76,17 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
     return fiber.uid === 0 && fiber.parent.fiber === fiber
   }
   const stopRequested = () => stopOnCyberPolicyEnabled(config) && (admits?.('stopOnCyberPolicy', true) ?? true)
-  const stopEnabled = () => !closed && mode.hostVerified() && stopRequested() && activeAncestry()
+  const liveScope = () => !closed && activeAncestry()
+  const rootService = () => {
+    const service = ctx.get('subagents')
+    return typeof service?.rootOf === 'function' ? service : undefined
+  }
+  const stopEnabled = () => mode.hostVerified() && stopRequested() && liveScope()
   runtimeStates.set(ctx.fiber, () => {
     const state = mode.status()
-    const cyberPolicyStop: GoalWaitRuntimeStatus['capabilities']['cyberPolicyStop'] = !stopRequested() ? { phase: 'disabled' }
+    const cyberPolicyStop: GoalWaitRuntimeStatus['capabilities']['cyberPolicyStop'] = !liveScope() || !stopRequested() ? { phase: 'disabled' }
       : !mode.hostVerified() ? { phase: 'unavailable', reason: 'Verified native host required.' }
-      : !ctx.get('subagents') ? { phase: 'unavailable', reason: 'Root agent identity service required.' }
+      : !rootService() ? { phase: 'unavailable', reason: 'Root agent identity service required.' }
       : { phase: 'active' }
     return { ...state, capabilities: { ...state.capabilities, cyberPolicyStop } }
   })
@@ -90,7 +98,7 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
     pending.delete(agent)
     try {
       if (!stopEnabled()) return
-      if (ctx.agents.get(agent.id) !== agent || ctx.get('subagents')?.rootOf(agent) !== agent) return
+      if (ctx.agents.get(agent.id) !== agent || rootService()?.rootOf(agent) !== agent) return
       const goal = ctx.goals.get(agent)
       if (!goal || goal.phase !== 'active' || goal.id !== ref.id || goal.revision !== ref.revision) return
       ctx.goals.block(agent, { id: goal.id, revision: goal.revision }, {
@@ -100,17 +108,19 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
   }
   // Terminal session data retains the original LLM failure even when inbox
   // cleanup reports a different agent/error. Never expose its message.
+  ctx.on('agent/created', ({ agent }) => { observeSession(agent.session); return undefined })
   ctx.on('session/event', (session, event) => {
     try {
       if (event.type !== 'turn/end' || event.data.reason.kind !== 'error') return
       const failure = event.data.reason.error
       if ((failure.code !== 'PI_AI_ERROR' && failure.code !== 'CONTENT_REFUSED') || !failure.message.startsWith('cyber_policy:')) return
-      if (event.seq <= (seenThrough.get(session) ?? -1)) return
+      const cursor = seenThrough.get(session)
+      if (cursor === undefined || event.seq <= cursor || !session.isOwnSeq(event.seq)) return
       // A redelivered terminal event cannot adopt a later human-owned revision.
       seenThrough.set(session, event.seq)
       if (!stopEnabled()) return
       const agent = ctx.agents.get(session.id)
-      if (!agent || agent.session !== session || pending.has(agent) || ctx.get('subagents')?.rootOf(agent) !== agent) return
+      if (!agent || agent.session !== session || pending.has(agent) || rootService()?.rootOf(agent) !== agent) return
       const goal = ctx.goals.get(agent)
       if (!goal || goal.phase !== 'active') return
       pending.set(agent, { id: goal.id, revision: goal.revision })
@@ -119,7 +129,7 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
       queueMicrotask(() => {
         if (!pending.has(agent)) return
         stopPending(agent)
-        if (!closed && activeAncestry()) evaluate(agent)
+        if (liveScope()) evaluate(agent)
       })
     } catch { /* Missing host evidence fails closed. */ }
   })
@@ -185,7 +195,7 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
     })
     ctx.effect(() => () => { closed = true; stop() })
   }
-  for (const agent of ctx.agents.list()) evaluate(agent)
+  for (const agent of ctx.agents.list()) { observeSession(agent.session); evaluate(agent) }
 }
 
 /** Mountable plugin value, also usable from tests and manual compositions. */

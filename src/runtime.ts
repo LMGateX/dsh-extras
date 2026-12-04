@@ -124,10 +124,10 @@ export function createExtrasPlugin(distribution: Distribution) {
             for (const key of Object.keys(fields)) Object.defineProperty(input, key, {enumerable: true, get: () => running.values[key]});
             const mounted = ctx.plugin({name: plugin.name, inject: plugin.inject, apply: (scope: Context, settings: Record<string, unknown>) =>
               plugin.apply(scope, settings, (key, expected) => {
-                if (closed || scopes.get(id) !== running || controller.state().modules[id]?.ready !== true) return false;
+                if (closed || scopes.get(id) !== running) return false;
                 const live = config.modules?.[id];
                 const enabled = plain(live?.enabled) ?? moduleDefaultEnabled(id);
-                return enabled === true && plain(live?.[key]) === expected;
+                return enabled === true && plain(live?.[key]) === expected && controller.isModuleReady(id);
               }),
             } as Plugin, input);
             // ctx.plugin returns a thenable facade; native event filters compare the raw fiber.

@@ -62,6 +62,7 @@ export interface MigrationReport { browserReloadAfter?: number; schemaVersion: 1
 export interface MigrationState { modules: Partial<Record<ModuleId, ModuleResult>>; report?: MigrationReport }
 export interface MigrationController {
   state(): MigrationState;
+  isModuleReady(id: ModuleId): boolean;
   subscribe(listener: (state: MigrationState) => void): () => void;
   settled: Promise<MigrationReport>;
   inspect(): Promise<MigrationPlan>;

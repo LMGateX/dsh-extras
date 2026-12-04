@@ -131,6 +131,9 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
   if (!host.appReady) launch();
   return {
     state: () => { if (invalidateEnabledTransitions()) refresh(); return structuredClone(state); },
+    // Native notifications maintain the enable fence. An accepted disable is
+    // also checked directly by the caller, even before the listener has run.
+    isModuleReady: id => !closed && lastEnabled.get(id) === true && state.modules[id]?.ready === true,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     settled,
     inspect: () => dryRunMigration(host, options),

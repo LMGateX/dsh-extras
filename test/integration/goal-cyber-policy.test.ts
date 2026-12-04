@@ -102,10 +102,10 @@ test('terminal refusal during host verification is unavailable and cannot be rep
   assert.equal(ctx.goals.get(agent).phase, 'blocked')
 })
 
-test('redelivery of the same native terminal event after explicit resume cannot stop the newer revision', { timeout: 15000 }, async t => {
+test('redelivery across remount and explicit resume cannot stop the newer revision', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy: 'off', stopOnCyberPolicy: true } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', 'verified off strategy')
-  const { agent, state } = await f.createAgent({ sessionId: 'cyber-replay', adapter: { failure: { code: 'PI_AI_ERROR', message: 'cyber_policy: private' }, failures: 1 } })
+  const { agent, state } = await f.createAgent({ sessionId: 'cyber-replay', adapter: { failure: { code: 'PI_AI_ERROR', message: 'cyber_policy: private' }, failures: 2 } })
   f.ctx.goals.create(agent, { objective: 'Verify once per terminal event', maxGoalRounds: 2 })
   let terminal: any
   t.after(f.ctx.on('session/event', (session: any, event: any) => {
@@ -116,6 +116,10 @@ test('redelivery of the same native terminal event after explicit resume cannot 
   assert.ok(terminal)
   const blocked = f.ctx.goals.get(agent)
   assert.equal(blocked.phase, 'blocked')
+  await f.entry.update({ disabled: true }); await f.loader.await()
+  await f.entry.update({ disabled: false }); await f.loader.await()
+  assert.notEqual(f.entry.fiber, f.fiber)
+  await until(() => goalWait.runtimeStatus(f.entry.fiber!.ctx), state => state.capabilities.continuation.phase === 'active', 'verified remount')
   f.ctx.goals.resume(agent, { id: blocked.id, revision: blocked.revision })
   f.ctx.emit('session/event', agent.session, structuredClone(terminal))
   await new Promise<void>(resolve => setImmediate(resolve))
@@ -123,4 +127,8 @@ test('redelivery of the same native terminal event after explicit resume cannot 
   assert.equal(current.phase, 'active')
   assert.equal(current.revision, blocked.revision + 1)
   assert.equal(state.requests.length, 1)
+  agent.followup(llm.createUserMessage({ content: [{ type: 'text', text: 'fresh synthetic request' }], source: { kind: 'user' } }))
+  await agent.whenIdle()
+  assert.equal(state.requests.length, 2)
+  assert.equal(f.ctx.goals.get(agent).phase, 'blocked', 'a new live failure still blocks after remount')
 })
