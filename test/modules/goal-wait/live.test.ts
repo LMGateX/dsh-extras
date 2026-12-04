@@ -73,10 +73,10 @@ test('runtime status is fiber-scoped and never invents a native owner in a manua
   } finally { await h.dispose() }
 })
 
-test('gate schema exposes each original field as a volatile setting', () => {
+test('gate schema preserves volatile fields and defaults the refusal stop off', () => {
   const shape = Config as unknown as { dict: Record<string, { meta?: { volatile?: boolean } }> }
-  for (const key of ['strategy', 'waitForJobs', 'waitForSubagents', 'maxHoldMs']) assert.equal(shape.dict[key].meta?.volatile, true)
-  assert.deepEqual(resolveConfig(), { strategy: 'activation', waitForJobs: true, waitForSubagents: true, maxHoldMs: 0 })
+  for (const key of ['strategy', 'waitForJobs', 'waitForSubagents', 'maxHoldMs', 'stopOnCyberPolicy']) assert.equal(shape.dict[key].meta?.volatile, true)
+  assert.deepEqual(resolveConfig(), { strategy: 'activation', waitForJobs: true, waitForSubagents: true, maxHoldMs: 0, stopOnCyberPolicy: false })
   for (const strategy of ['activation', 'replacement', 'native', 'off'] as const) {
     assert.equal(resolveConfig({ strategy: { get: () => strategy } }).strategy, strategy)
   }
