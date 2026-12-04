@@ -317,7 +317,10 @@ for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
         assert.deepEqual(acceptedBeforeReconcile,{enabled:action!=='disable module',phase:'active',stop:'disabled'});
         if(action==='disable module') {
           await until(status,value=>value.phase==='disabled','native module disable teardown');
-          await f.update(config);
+          // The raced opt-out only changed the native Loader entry, not the
+          // profile patch. Restore on the same seam, not via a disk no-op.
+          await f.entry.update({config});
+          await f.loader.await();
           await until(status,value=>value.capabilities?.cyberPolicyStop?.phase==='active','verified packed module remount');
         }
       }
