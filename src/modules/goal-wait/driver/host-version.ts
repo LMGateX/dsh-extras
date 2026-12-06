@@ -1,4 +1,4 @@
-/** Exact alpha.3 official npm artifact, independently compared with the official tag; see provenance. */
+/** Exact alpha.4 official npm artifact, independently compared with the official tag; see provenance. */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -13,10 +13,10 @@ export interface HostProfile {
   /** Exact runtime artifact; used only by the temporary lifecycle authority observer. */
   artifactPath: string
 }
-const version = '0.2.3-alpha.3'
-const cordis = '4.2.0-alpha.2'
+const version = '0.2.3-alpha.4'
+const cordis = '4.2.0-alpha.3'
 const digest = '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c'
-const packages = ['dsh', 'dsh-agent', 'dsh-agent-loop', 'dsh-goal', 'dsh-goal-round-driver', 'dsh-session', 'dsh-session-projection', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-goal', 'dsh-jobs', 'dsh-jobs-local', 'dsh-tool-jobs', 'dsh-scope']
+const packages = ['dsh', 'dsh-agent', 'dsh-agent-loop', 'dsh-goal', 'dsh-goal-round-driver', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-goal', 'dsh-jobs', 'dsh-jobs-local', 'dsh-tool-jobs', 'dsh-scope']
 
 /** Resolve the host, not a stale first-party peer beside an installed plugin. */
 export function hostRequire(ctx: Context): NodeJS.Require {

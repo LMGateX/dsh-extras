@@ -23,7 +23,7 @@ provide('locale', { getLocale: () => ({ active: 'en' }), subscribe: () => () => 
 
 window.catalogCalls = 0;
 window.catalog = {ok:true,value:{groups:[{id:'Route/A',name:'Route display',models:[{id:'Model/Exact',name:'Model display',reasoning:{efforts:[{id:'Opaque:MAX/Case',name:'Advertised native effort'}]}}]}],failures:[]}};
-if(!window.noRemote) provide('remote',{session:{async modelCatalog(){window.catalogCalls++; if(window.pendingCatalog) return new Promise(resolve => {window.resolveCatalog=resolve;}); return window.catalog;}}});
+if(!window.noRemote) provide('remote.models',{async catalog(){window.catalogCalls++; if(window.pendingCatalog) return new Promise(resolve => {window.resolveCatalog=resolve;}); return window.catalog;}});
 provide('configForms',{get:()=>form,whileServed:(_rows,fn)=>fn()});
 let View;
 function Page() {

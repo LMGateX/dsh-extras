@@ -73,7 +73,7 @@ globalThis.fetch = (async () => { throw new Error('Integration tests forbid netw
 interface CoreModules { Context: new () => any; llm: any }
 const [cordis, llmModule] = await Promise.all([load<any>('cordis'), load<any>('dsh-llm')]);
 const core = await Promise.all([
-  'dsh-system-prompt', 'dsh-session', 'dsh-session-projection',
+  'dsh-system-prompt', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection',
   'dsh-agent', 'dsh-llm', 'dsh-tools', 'dsh-agent-loop',
 ].map((name) => load<any>(name)));
 const officialRetry = await load<any>('dsh-llm-retry');
@@ -100,6 +100,7 @@ interface MockAdapterOptions {
   failure?: InjectedFailure;
   failures?: number | number[];
   maxRetries?: number;
+  retryableCodes?: string[];
   delayMs?: number;
   tool?: string;
   /** Emit a completed response with reasoning and no visible content on attempt 1. */
@@ -115,7 +116,7 @@ export class MockAdapter extends llm.LlmAdapter {
   emptyFirst: boolean;
   policy: unknown;
 
-  constructor(state: AdapterState, { failure, failures = 1, maxRetries = 2, delayMs = 1, tool, emptyFirst = false }: MockAdapterOptions = {}) {
+  constructor(state: AdapterState, { failure, failures = 1, maxRetries = 2, retryableCodes, delayMs = 1, tool, emptyFirst = false }: MockAdapterOptions = {}) {
     super();
     this.state = state;
     this.failure = failure;
@@ -125,6 +126,7 @@ export class MockAdapter extends llm.LlmAdapter {
     this.policy = llm.resolveRetryPolicy({
       mode: 'normal',
       maxRetries,
+      ...(retryableCodes === undefined ? {} : { retryableCodes }),
       backoff: { initialDelayMs: delayMs, maxDelayMs: delayMs, jitterRatio: 0 },
     }, 'integration.retryPolicy');
   }
@@ -230,7 +232,8 @@ export async function createRuntime({ config = {}, product = true, retry = true,
   }
   try {
     for (const module of core) await ctx.plugin(module.default).await();
-    // The alpha.3 agent loop requires a selected registry even without tools.
+    // The agent loop requires a selected registry even without tools. The
+    // native SessionData provider stores in memory until a persistence backend mounts.
     await ctx.plugin(await load<any>('dsh-tool-registry-native')).await();
     if (persistent) {
       temporaryRoot = await mkdtemp(join(resolve(tmpdir()), 'dsh-stream-retry-test-'));

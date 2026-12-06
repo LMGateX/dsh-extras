@@ -1,6 +1,6 @@
 import type {ConfigForm,ConfigFormSnapshot,PathOperation} from './forms.ts';
 import {useSettingsText,type SettingsLocale} from './settings-ui.ts';
-import type {ReasoningCatalogSource} from './reasoning-settings.ts';
+import {createNativeModelCatalog,type ReasoningCatalogSource} from './reasoning-settings.ts';
 import {createWorkspaceCatalog,createWorkspaceScopeView,type WorkspaceCatalog} from './workspace-settings.ts';
 import {resolveConfig,validateConfig,type ModelSelection} from '../src/modules/model-policy/policy.ts';
 type Role='root'|'descendants';
@@ -111,7 +111,6 @@ export function createModelPolicySettingsView(React:any,catalog?:ReasoningCatalo
  };
 }
 export function createModelPolicyAdapter(React:any) {return {createView(ctx:any,locale?:SettingsLocale){
- let remote:any;try{locale??=ctx.get('locale');}catch{/* optional */}
- ctx.inject(['remote'],(scope:any)=>{remote=scope.get('remote');return()=>{remote=undefined;};});
- return createModelPolicySettingsView(React,{load:()=>remote?.session?.modelCatalog()},locale,createWorkspaceCatalog(ctx));
+ try{locale??=ctx.get('locale');}catch{/* optional */}
+ return createModelPolicySettingsView(React,createNativeModelCatalog(ctx),locale,createWorkspaceCatalog(ctx));
 }};}

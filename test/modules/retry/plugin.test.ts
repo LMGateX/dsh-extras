@@ -96,10 +96,12 @@ test('native content refusal stays permanent even when explicitly configured as 
   }
 });
 
-test('existing normalized retry codes keep the provider policy classification', async () => {
-  for (const code of ['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE']) {
-    const input = failure(code, 'Error Code upstream_stream_read_error: another description');
-    assert.equal((await runStream([input], { errorCodes: [code, 'upstream_stream_read_error'] })).output[0], input, code);
+test('explicit native failure codes and their carrier identifiers keep native policy classification', async () => {
+  for (const code of ['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE', 'INVALID_TOOL_ARGUMENTS', 'MALFORMED_RESPONSE', 'STREAM_CLOSED', 'INVALID_RESPONSE', 'HTTP_502']) {
+    for (const input of [failure(code, 'Ordinary native failure description'),
+      failure('PI_AI_ERROR', code), failure('UNKNOWN', 'Error Code ' + code + ': a native identifier')]) {
+      assert.equal((await runStream([input], { errorCodes: [code, 'upstream_stream_read_error'] })).output[0], input, code);
+    }
   }
 });
 
@@ -108,6 +110,7 @@ test('three literal presets work as structured codes and known outer formats', a
     const variants = [
       failure(code, 'description does not match'),
       failure('PI_AI_ERROR', 'Error Code ' + code + ': any description'),
+      failure('STREAM_CLOSED', 'Error Code ' + code + ': explicit vendor interruption'),
       failure('PI_AI_ERROR', code + ': changed'),
       failure('PI_AI_ERROR', code),
     ];

@@ -22,7 +22,19 @@ const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).ver
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 
 function environment(temp: string): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH, HOME:temp, DSH_HOME:join(temp,'dsh-home'), TMPDIR:process.env.TMPDIR, XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), npm_config_cache:join(temp,'npm-cache'), CI:'1', NO_COLOR:'1' };
+  return { PATH: process.env.PATH, HOME:temp, DSH_HOME:join(temp,'dsh-home'), TMPDIR:process.env.TMPDIR, XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), XDG_STATE_HOME:join(temp,'state'), npm_config_cache:join(temp,'npm-cache'), DSH_TELEMETRY_DISABLED:'1', CI:'1', NO_COLOR:'1' };
+}
+
+async function refreshNativeCatalog(page: import('@playwright/test').Page, editor: import('@playwright/test').Locator) {
+  const [response] = await Promise.all([
+    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/models/catalog'), {timeout:15000}),
+    editor.getByRole('button', {name:'Refresh native effort choices', exact:true}).click(),
+  ]);
+  assert.equal(response.status(), 200);
+  const { result } = await response.json();
+  assert.equal(result?.ok, true, 'stock alpha.4 must admit models/catalog');
+  assert.ok(Array.isArray(result.value.groups));
+  await expect(editor.getByRole('status').filter({hasText:/Native metadata loaded|Some native metadata is unavailable/})).toBeVisible();
 }
 
 async function native(temp: string, args: string[], env = environment(temp)) {
@@ -62,7 +74,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   page.on('console',message=>{if(message.type()==='error')errors.push((message.location().url ? new URL(message.location().url).pathname + ': ' : '') + message.text().split('\n')[0]!.slice(0,500));});
   await page.goto(url);await page.waitForFunction(()=>Boolean((globalThis as any).__DSH_BOOT__));
   const boot = await page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { release: { version: string }; entries: { id: string; immediately?: boolean; inject: string[]; url: string }[] });
-  assert.equal(boot.release.version, '0.2.3-alpha.3');
+  assert.equal(boot.release.version, '0.2.3-alpha.4');
   for (const id of ['ui-slots', 'ui-primitives', 'ui-dockkit']) {
     assert.equal(boot.entries.find(entry => entry.id === '@deepseek-ai/dsh-client-' + id)?.immediately, true, id + ' is a native dynamic client plugin');
   }
@@ -151,6 +163,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   const toolGroup=page.getByRole('group',{name:'Agent-facing compaction tools',exact:true});
   const compactSection=page.locator('[data-module="compact-context"]');
   const reasoning=compactSection.getByRole('group',{name:'Compaction-request reasoning',exact:true});
+  await refreshNativeCatalog(page, reasoning);
   const readPolicy=async()=>page.evaluate(async()=>{const response=await fetch('/extras/dsh-extras/shared-compaction',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('Canonical compaction policy unavailable: '+response.status);return response.json();});
   const originalShared=await readPolicy();
   assert.equal(originalShared.defaults.enabled,false);
@@ -443,6 +456,7 @@ for (const [suffix, moduleId] of [['compact-context', 'compact-context'], ['mode
       verifySaved = async () => { await expect(control.locator('input')).toHaveValue('0.8'); };
     } else {
       const models = section.getByRole('group', { name: 'Workspace model defaults', exact: true });
+      await refreshNativeCatalog(page, models);
       const root = models.getByRole('group', { name: 'Root agent', exact: true });
       await root.getByRole('combobox', { name: 'Root agent mode', exact: true }).selectOption('exact');
       await root.getByRole('textbox', { name: 'Root agent provider', exact: true }).fill('Synthetic/Exact-Route');

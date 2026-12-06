@@ -30,7 +30,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.2.0-alpha.2') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.2.0-alpha.3') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
     const { Context } = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis')).href) as typeof import('@deepseek-ai/cordis');
     const incompatible = {verified:false,stockActive:false,reason:'anchored Cordis Context/root shape cannot be verified; supported native runtime verification required'};
     // Context.is intentionally accepts other physical copies; verify this anchored runtime instead.
@@ -46,7 +46,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis-plugin-loader/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.2.0-alpha.2') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.2.0-alpha.3') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
     const {default: Loader} = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis-plugin-loader')).href) as typeof import('@deepseek-ai/cordis-plugin-loader');
     nativeLoader = ctx.get('loader');
     if (typeof Loader !== 'function' || nativeLoader !== undefined && (!(nativeLoader instanceof Loader) || typeof nativeLoader.entries !== 'function')) return {verified:false,stockActive:false,reason:'anchored Loader runtime identity cannot be verified'};
@@ -59,7 +59,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/dsh-goal-round-driver/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.2.3-alpha.3') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.2.3-alpha.4') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
     const path = anchored.resolve('@deepseek-ai/dsh-goal-round-driver');
     if (createHash('sha256').update(await readFile(path)).digest('hex') !== '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c') return {verified:false,stockActive:false,reason:'anchored native driver source fingerprint mismatch; supported native runtime verification required'};
     originalNative = (await import(pathToFileURL(path).href)).apply;

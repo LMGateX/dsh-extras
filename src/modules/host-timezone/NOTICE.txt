@@ -2,26 +2,26 @@ Host time-zone privacy adapter — original DSH Extras implementation.
 Copyright (c) 2026 LMGateX. MIT License; see the distribution LICENSE.
 
 The exact-version adapter includes minimal function anchors and replacement
-forms derived from DeepSeek Harness 0.2.3-alpha.3 session-controller and schedule
+forms derived from DeepSeek Harness 0.2.3-alpha.4 session-controller and schedule
 client artifacts, plus an exact callable-source compatibility expectation from
 client-connection. Native installation files are read only and are not rewritten.
-Source: https://github.com/deepseek-ai/deepseek-harness/tree/841f76d3c51966375ebed9b25512ebce4ac02079
+Source: https://github.com/deepseek-ai/deepseek-harness/tree/da0d9842537f4ce472691d53ad9467eaa5a0b0a8
 
-Audited npm package: @deepseek-ai/dsh-api-session-controller@0.2.3-alpha.3
+Audited npm package: @deepseek-ai/dsh-api-session-controller@0.2.3-alpha.4
   Source function: src/client/time-zone.ts resolvedClientTimeZone().
   lib/client.js SHA-256:
-  fe0a520b051cd02092b55fa5e667ea74689fd7a510e6bb59b1ce445b962d69c6
-Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.2.3-alpha.3
+  874f685a322c7b38870ee895027ac9d4bd88ee03bb20a0028a396c6093abce80
+Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.2.3-alpha.4
   Source function: src/client/editor-timing.ts defaultTiming(); replacement uses
   its existing startInZone() formatter and preserves explicit/stored rules.
   lib/client.js SHA-256:
-  2d32c116c58ed155e0b2f0fa4a2881e55a9bb063358aebb9f52ca74c57543bcd
-Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.2.3-alpha.3
+  c76488af806f3792aff4ae518a9a042be3b85fb45c55a594c10164732cb4483f
+Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.2.3-alpha.4
   Source callable: src/client/rpc.ts createWebConnectionRpc().call, the default
   installed by src/client/index.ts installConnection(). The selected client
   adapter checks its exact emitted source; the raw browser pin covers its closure.
   lib/client.browser.js SHA-256:
-  891f407ee38416678095cd9d9fac867b1ad60e5c7fb01f3798518e8693dc76a1
+  46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc
   Emitted callable source SHA-256 (Function.prototype.toString):
   cdc2f2cf439765f8fb5e6d100d54a4cd9cdf2d34fc174801d39800f05e244b55
   This support artifact is verified only: it is neither transformed nor marked.

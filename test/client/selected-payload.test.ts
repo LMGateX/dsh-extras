@@ -15,7 +15,7 @@ const root = new URL('../../', import.meta.url).pathname;
 const distributions = ['dsh-extras', 'dsh-extras-compact-context', 'dsh-extras-retry', 'dsh-extras-chime', 'dsh-extras-goal-wait', 'dsh-extras-model-policy', 'dsh-extras-host-timezone'];
 const reasoningMarkers = [
   'function createReasoningEditor(', 'function ReasoningControl(', 'validateCompactionReasoning',
-  'Compaction-request reasoning', 'Refresh native effort choices', 'Native metadata unavailable.', 'modelCatalog()',
+  'Compaction-request reasoning', 'Refresh native effort choices', 'Native metadata unavailable.', 'models?.catalog()',
 ];
 
 test('actual emitted and packed clients carry reasoning implementation only in selected distributions', { timeout: 120000 }, async () => {

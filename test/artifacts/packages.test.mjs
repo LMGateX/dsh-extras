@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
 assert.equal(distributions.length, 7, 'combined plus six independent splits');
-assert.equal(version, '0.9.0');
+assert.equal(version, '0.9.1');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
 for(const {name,modules} of distributions) test('packed installable distribution: '+name,{timeout:120000},async t=>{
@@ -33,7 +33,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.ok(readme.includes('841f76d3c51966375ebed9b25512ebce4ac02079'));
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
-  assert.equal(pkg.engines.dsh,'0.2.3-alpha.3');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
+  assert.equal(pkg.engines.dsh,'0.2.3-alpha.4');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
   assert.equal(pkg.dsh.client.platforms,undefined);assert.equal(pkg.dsh.bundle.patch,'cordis.patch.yml');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-session-controller'), modules.includes('retry') || modules.includes('chime') || modules.includes('host-timezone'), 'selected session-controller dependency does not depend on chime transitively');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-workspace-controller'), modules.includes('model-policy') || modules.includes('compact-context'), 'native workspace discovery dependency belongs only to workspace settings distributions');
@@ -129,13 +129,13 @@ for(const {name,modules} of distributions) test('packed installable distribution
       const id = '@deepseek-ai/' + hostPackage;
       const manifest = hostRequire.resolve(id + '/package.json');
       const native = JSON.parse(await readFile(manifest, 'utf8'));
-      assert.equal(native.version, '0.2.3-alpha.3');
+      assert.equal(native.version, '0.2.3-alpha.4');
       assert.ok(notice.includes(id + '@' + native.version));
       const raw = await readFile(resolve(manifest, '..', artifact));
       assert.ok(notice.includes(artifact + ' SHA-256:\n  ' + createHash('sha256').update(raw).digest('hex')));
       if (hostPackage === 'dsh-client-connection') {
         const methods = [...raw.toString().matchAll(/async call\(channel,endpoint,payload,signal\)\{assertTarget[^\n]+?return full\.result\}/g)];
-        assert.equal(methods.length, 1, 'the alpha.3 browser artifact has one audited default RPC callable');
+        assert.equal(methods.length, 1, 'the alpha.4 browser artifact has one audited default RPC callable');
         assert.ok(notice.includes('Emitted callable source SHA-256 (Function.prototype.toString):\n  '
           + createHash('sha256').update(methods[0][0]).digest('hex')));
       }
@@ -171,7 +171,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-client-modules']),modules.includes('host-timezone'),'artifact service peer only follows selected host adapter');
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc']),modules.includes('compact-context'),'read-only PTC root proof is an optional peer of compact-context only');
   if (modules.includes('compact-context')) {
-    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.2.3-alpha.3');
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.2.3-alpha.4');
     assert.equal(pkg.peerDependenciesMeta['@deepseek-ai/dsh-tool-registry-ptc']?.optional, true);
   }
   if (modules.includes('model-policy')) {

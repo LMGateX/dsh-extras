@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context, symbols } from '@deepseek-ai/cordis';
-import { SessionStore, type Session, type SessionId } from '@deepseek-ai/dsh-session';
+import { SessionId, type Session } from '@deepseek-ai/dsh-session';
+import SessionStore from '@deepseek-ai/dsh-session-store';
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted';
 import LlmRuntime, { markAgentLoopRequest, type GenerateOptions, type StreamChunk } from '@deepseek-ai/dsh-llm';
 import * as plugin from '../../../src/modules/compact-context/index.ts';
 import TokenMeter from '@deepseek-ai/dsh-token-meter';
@@ -55,11 +57,20 @@ function header(session: Session, effort?: string): void {
 test('inheritance captures only the exact use-site session durable header before iteration', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
   await ctx.plugin(LlmRuntime).await(); await ctx.plugin(SessionStore).await();
+  await ctx.plugin(PersistedSessionData).await();
   const scoped = ctx.isolate('sessions'); await scoped.plugin(SessionStore).await();
-  const rootSession = ctx.sessions.create('same-id' as SessionId); header(rootSession, 'wrong-root');
-  const one = scoped.sessions.create('same-id' as SessionId); header(one, 'scope-first'); header(one, 'scope-latest');
-  const two = scoped.sessions.create('other-id' as SessionId); header(two, 'scope-other');
-  const empty = scoped.sessions.create('no-header' as SessionId);
+  async function createSession(scope: Context, id: string) {
+    const data = await scope.sessionData.create(SessionId(id));
+    t.after(() => data.close());
+    const session = scope.sessions.prepare(data, { mode: 'create' });
+    t.after(scope.sessions.enter(session));
+    scope.sessions.announce(session);
+    return session;
+  }
+  const rootSession = await createSession(ctx, 'same-id'); header(rootSession, 'wrong-root');
+  const one = await createSession(scoped, 'same-id'); header(one, 'scope-first'); header(one, 'scope-latest');
+  const two = await createSession(scoped, 'other-id'); header(two, 'scope-other');
+  const empty = await createSession(scoped, 'no-header');
   const seen: { options: GenerateOptions; ctx: Context }[] = [];
   ctx.on('llm/stream', function (options) {
     seen.push({ options, ctx: this.ctx });

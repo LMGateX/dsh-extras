@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, mkdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
+import { SessionId, buildSessionHeader } from '@deepseek-ai/dsh-session';
 import {createRuntime, load, llm, runTurn, startChild} from '../modules/retry/runtime.ts';
 import * as policy from '../../src/modules/model-policy/index.ts';
 import { nativeProfileFixture } from '../native-profile-fixture.ts';
@@ -192,6 +193,26 @@ test('cold native resume preserves durable human model choice while fresh fork s
  assert.deepEqual(resumed.agent.model.current(),{provider:'human',model:'durable-human',reasoningEffort:'opaque-hi'});
  const fork=await startChild(f.ctx,{provider:'fork',label:'fresh policy child',childId:'after-human-fork',signal:new AbortController().signal,request:{parent:resumed.agent,prompt:[{type:'text',text:'fresh child'}]}},'continuable');t.after(()=>fork.dispose());await fork.result;
  assert.equal(f.calls.at(-1).provider,'child');assert.equal(f.calls.at(-1).model,'default-child');
+});
+
+test('empty stored seed restored through native SessionData has no durable model choice to preserve', async t => {
+ const f = await fixture(t, { enabled: true, root: { provider: 'policy', model: 'root' },
+  descendants: { provider: 'child', model: 'descendant' } });
+ const id = SessionId('empty-stored-session');
+ // Native persistence is lazy. Flush its handle explicitly to produce a truly
+ // durable header-only log without simulating a user turn or appending an event.
+ const pending = await f.ctx.sessionPersistence.create(buildSessionHeader(id, { cwd: f.b }));
+ try { await pending.flush(); } finally { await pending.close(); }
+ const restored = await f.ctx.sessionData.open(id, { mode: 'write' });
+ assert.equal(restored.isEmpty, true, 'the native persistence backend really reopened a header-only log');
+ const resumed = await f.ctx.agents.createFromData(restored, { mode: 'restore', agentOptions: { provider: 'native', model: 'base' } });
+ t.after(() => resumed.dispose());
+ const session = resumed.agent.session;
+ assert.equal(session.requestHeader(), undefined);
+ assert.deepEqual(session.snapshotEvents().slice(0, 1).map((event: any) => event.type), ['session/end-seed']);
+ assert.deepEqual(await resolveSessionIdentity(f.ctx, id), { workspaceId: f.wb.id, rootSessionId: id, descendant: false });
+ assert.deepEqual(resumed.agent.model.current(), { provider: 'policy', model: 'root' });
+ assert.equal(f.calls.length, 0, 'restoring an empty session never starts a model request');
 });
 
 test('accepted model update never changes an in-flight prepared native call, only a future safe step',async t=>{

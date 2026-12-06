@@ -55,7 +55,7 @@ window.accepted = () => structuredClone(snapshot);
 window.setFormState = patch => {snapshot={...snapshot,...patch};for(const fn of listeners)fn();};
 window.externalUpdate = () => form.mutate([{op:'set',path:['modules','retry','enabled'],value:false}], snapshot.revision);
 provide('configForms',{get:()=>form,whileServed:(_rows,fn)=>fn()});
-provide('remote',{session:{async modelCatalog(){return {ok:true,value:{groups:[],failures:[]}};}}});
+provide('remote.models',{async catalog(){return {ok:true,value:{groups:[],failures:[]}};}});
 let View;
 window.viewRegistrations = 0;
 function Page() {

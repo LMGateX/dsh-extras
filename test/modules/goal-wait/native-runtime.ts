@@ -1,4 +1,4 @@
-/** Reusable actual native Loader/Agent fixture; no file persistence, socket or provider traffic. */
+/** Reusable actual native Loader/Agent fixture; no socket or provider traffic. */
 import type { TestContext } from 'node:test'
 import Loader, { type EntryChange } from '@deepseek-ai/cordis-plugin-loader'
 import { pathToFileURL } from 'node:url'
@@ -12,8 +12,9 @@ export async function createGoalRuntime(t: TestContext, options: {
   config?: Record<string, unknown>
   subagents?: boolean
   jobs?: boolean
+  persistent?: boolean
 } = {}) {
-  const runtime = await createRuntime({ product: false, retry: false, subagents: options.subagents ?? false })
+  const runtime = await createRuntime({ product: false, retry: false, subagents: options.subagents ?? false, persistent: options.persistent ?? false })
   const { ctx } = runtime
   t.after(() => runtime.dispose())
   await ctx.plugin((await load<any>('dsh-goal')).default).await()

@@ -9,6 +9,16 @@ import { MAX_REASONING_RULES, MAX_REASONING_ID_LENGTH, type CompactionReasoningR
 
 /** Read-only native metadata; an absent optional remote returns undefined. */
 export interface ReasoningCatalogSource { load(): Promise<unknown> | undefined; }
+
+export function createNativeModelCatalog(ctx: any): ReasoningCatalogSource {
+  let models: { catalog(): Promise<unknown> } | undefined;
+  // Cordis traces each Remote namespace independently of the root `remote` service.
+  ctx.inject(['remote.models'], (scope: any) => {
+    models = scope.get('remote.models');
+    return () => { models = undefined; };
+  });
+  return { load: () => models?.catalog() };
+}
 interface NativeEffort { id: string; name: string; description?: string; }
 interface NativeCatalogGroup { id: string; models: {id: string; reasoning?: {efforts: NativeEffort[]}}[]; }
 type MetadataNotice = '' | 'unavailable' | 'partial' | 'loaded';
@@ -186,13 +196,8 @@ export function createReasoningSettingsView(React: any, catalog?: ReasoningCatal
 export function createReasoningAdapter(React: any, rowId?: string) {
   return {
     createView(ctx: any, locale?: SettingsLocale) {
-      let catalogRemote: any;
       try { locale ??= ctx.get('locale'); } catch { /* Optional host locale service. */ }
-      ctx.inject(['remote'], (scope: any) => {
-        catalogRemote = scope.get('remote');
-        return () => { catalogRemote = undefined; };
-      });
-      const View=createReasoningSettingsView(React,{load:()=>catalogRemote?.session?.modelCatalog()},locale,rowId?browserSharedCompactionSource():undefined,rowId?createWorkspaceCatalog(ctx):undefined);
+      const View=createReasoningSettingsView(React,createNativeModelCatalog(ctx),locale,rowId?browserSharedCompactionSource():undefined,rowId?createWorkspaceCatalog(ctx):undefined);
       return rowId?function SharedEntry(props:any){return React.createElement(View,{...props,rowId});}:View;
     },
   };

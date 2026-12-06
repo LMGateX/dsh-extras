@@ -52,7 +52,7 @@ async function consumer() {
     assert.match(input.goalOwner?.reason??'',pattern);
   };
   try {
-    for(const id of ['dsh-system-prompt','dsh-session','dsh-session-projection','dsh-agent','dsh-llm','dsh-tools','dsh-agent-loop','dsh-goal']) {
+    for(const id of ['dsh-system-prompt','dsh-session-store','dsh-session-data-persisted','dsh-session-projection','dsh-agent','dsh-llm','dsh-tools','dsh-agent-loop','dsh-goal']) {
       await ctx.plugin((await load('@deepseek-ai/'+id)).default).await();
     }
     ctx.baseUrl=pathToFileURL(dir).href+'/';
@@ -72,7 +72,7 @@ async function consumer() {
     // A consumer-visible package must never replace the explicit host's Cordis.
     const shadow=join(process.cwd(),'node_modules','@deepseek-ai','cordis');
     await mkdir(shadow,{recursive:true});
-    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.2.0-alpha.2',type:'module',exports:'./index.js'}));
+    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.2.0-alpha.3',type:'module',exports:'./index.js'}));
     await writeFile(join(shadow,'index.js'),"throw new Error('consumer shadow Cordis must not execute');");
     assert.equal(local.resolve('@deepseek-ai/cordis'),join(shadow,'index.js'));
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:true});
@@ -97,7 +97,7 @@ async function consumer() {
       await symlink(dirname(hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver/package.json')),join(scope,'dsh-goal-round-driver'),'dir');
       if(kind!=='missing') {
         const cordis=join(scope,'cordis');await mkdir(cordis,{recursive:true});
-        await writeFile(join(cordis,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:kind==='unsupported-version'?'99.0.0':kind==='prior-cordis'?'4.2.0-alpha.1':'4.2.0-alpha.2',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+        await writeFile(join(cordis,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:kind==='unsupported-version'?'99.0.0':kind==='prior-cordis'?'4.2.0-alpha.2':'4.2.0-alpha.3',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
         const root=kind==='unsupported-root'?'undefined':'Symbol.for("cordis.root")';
         const isolate=kind==='unsupported-isolate'?'undefined':'Symbol.for("cordis.isolate")';
         await writeFile(join(cordis,'index.js'),`export class Context {static root=${root};static isolate=${isolate}}`);
@@ -119,7 +119,7 @@ async function consumer() {
       if(kind.startsWith('driver-')) {
         await symlink(dirname(hostRequire.resolve('@deepseek-ai/cordis-plugin-loader/package.json')),join(scope,'cordis-plugin-loader'),'dir');
         const dir=join(scope,'dsh-goal-round-driver');await mkdir(dir);
-        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.2':'0.2.3-alpha.3',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.3':'0.2.3-alpha.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
         const path=hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver');
         await writeFile(join(dir,'index.js'),wrongDriverVersion ? await readFile(path) :
           'globalThis[Symbol.for("unverified-packed-driver-evaluated")]=true;export * from '+JSON.stringify(pathToFileURL(path).href)+';');
@@ -127,7 +127,7 @@ async function consumer() {
         await symlink(dirname(hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver/package.json')),join(scope,'dsh-goal-round-driver'),'dir');
         if(kind!=='loader-missing') {
           const dir=join(scope,'cordis-plugin-loader');await mkdir(dir);
-          await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis-plugin-loader',version:kind==='loader-version'?'99.0.0':kind==='loader-prior'?'1.2.0-alpha.1':'1.2.0-alpha.2',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+          await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis-plugin-loader',version:kind==='loader-version'?'99.0.0':kind==='loader-prior'?'1.2.0-alpha.2':'1.2.0-alpha.3',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
           await writeFile(join(dir,'index.js'),kind==='loader-foreign'?'export default class Loader {}':'export {default} from '+JSON.stringify(pathToFileURL(hostRequire.resolve('@deepseek-ai/cordis-plugin-loader')).href)+';');
         }
       }

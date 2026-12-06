@@ -527,7 +527,7 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   const state = await until(() => goalWait.runtimeStatus(f.fiber.ctx), value => value.capabilities.continuation.phase !== 'unavailable' || !!value.details.goalWait.fallback, 'replacement mount')
   assert.equal(state.details.goalWait.mounted, 'replacement-port', JSON.stringify(state))
   assert.deepEqual(state.details.goalWait.host, {
-    distribution: '0.2.3-alpha.3', cordis: '4.2.0-alpha.2',
+    distribution: '0.2.3-alpha.4', cordis: '4.2.0-alpha.3',
     driverSha256: '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c',
   })
   const handle = await runtime.createAgent({ sessionId: 'parity-goal-port' })
@@ -549,7 +549,52 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   assert.equal(handle.state.requests.length, 1)
 })
 
-for (const strategy of ['native', 'replacement']) test(`alpha.3 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
+for (const driver of ['native', 'replacement']) test(`a cold Session with no messages opens its durable Goal disarmed under ${driver}`, { timeout: 15000 }, async t => {
+  const f = await createGoalRuntime(t, { persistent: true, config: { strategy: 'replacement' } })
+  await until(f.status, state => state.details.goalWait.mounted === 'replacement-port', 'initial replacement owner')
+  const sessionId = 'cold-empty-goal', route = 'cold-empty-goal-route'
+  const first = await f.createAgent({ sessionId, route, seed: [], adapter: { failures: 0 } })
+  const done = Promise.withResolvers<{ status: string }>()
+  f.ctx.jobs.start({ kind: 'workflow', label: 'held until cold open', owner: sessionId,
+    run: () => ({ done: done.promise, cancel: () => done.resolve({ status: 'killed' }) }) })
+  const goal = f.ctx.goals.create(first.agent, { objective: 'continue an empty Session only when authorized', maxGoalRounds: 1 })
+  assert.equal(f.ctx.goals.get(first.agent).activation, 'armed')
+  assert.ok(await f.ctx.sessions.flush(first.agent.session))
+  await first.dispose()
+  const reopened = await f.ctx.agents.resume({ resumeSessionId: sessionId, agentOptions: { provider: route, model: 'integration-model' } })
+  try {
+    assert.notEqual(reopened.agent, first.agent)
+    assert.deepEqual(reopened.agent.session.snapshotEvents().filter((event: any) => event.type === 'user/message'), [])
+    assert.equal(f.ctx.goals.get(reopened.agent).activation, 'disarmed')
+    done.resolve({ status: 'completed' })
+    assert.deepEqual(f.ctx.jobs.list(sessionId), [], 'native disposal retires Jobs of the old Agent')
+    await f.update({ strategy: 'native' })
+    await until(f.status, state => state.details.goalWait.mounted === 'host-driver', 'stock after cold open')
+    if (driver === 'replacement') {
+      await f.update({ strategy: 'replacement' })
+      await until(f.status, state => state.details.goalWait.mounted === 'replacement-port', 'replacement after cold open')
+    }
+    const cold = f.ctx.goals.get(reopened.agent)
+    assert.equal(cold.id, goal.id)
+    assert.equal(cold.revision, goal.revision)
+    assert.equal(cold.phase, 'active')
+    assert.equal(cold.activation, 'disarmed')
+    assert.equal(cold.roundsStarted, 0)
+    assert.equal(first.state.requests.length, 0)
+    // In this persisted empty-Session composition, stock rejects the manual
+    // continuation at pre-step (one blocked Turn, no provider dispatch). The
+    // replacement must preserve that fence rather than force a round through.
+    f.ctx.goals.resume(reopened.agent, { id: cold.id, revision: cold.revision })
+    const after = await until(() => f.ctx.goals.get(reopened.agent), value => value.phase === 'paused', 'cold Goal pre-step settlement')
+    assert.equal(after.activation, 'disarmed')
+    assert.equal(after.roundsStarted, 0)
+    assert.equal(first.state.requests.length, 0)
+    assert.deepEqual(reopened.agent.session.snapshotEvents().filter((event: any) => event.type === 'turn/end')
+      .map((event: any) => event.data.reason.kind), ['blocked'])
+  } finally { done.resolve({ status: 'killed' }); await reopened.dispose() }
+})
+
+for (const strategy of ['native', 'replacement']) test(`alpha.4 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', strategy+' tree owner')
   const root = await f.createAgent({ sessionId: 'tree-root-'+strategy, route: 'tree-root-route-'+strategy })

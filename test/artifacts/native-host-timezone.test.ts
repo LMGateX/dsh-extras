@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.2.3-alpha.3';
+const nativeVersion = '0.2.3-alpha.4';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -118,7 +118,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
     await writeFile(launcher, '- id: ui-schedule\n  __unstable_enable_client_isolation: script\n');
   } else if (mode === 'unsupported-bytes') {
     const dir = await unsupportedTarget(temp);
-    // Alpha.3 picks the declaring bundle for bare package rows, and `name`
+    // The native Loader picks the declaring bundle for bare package rows, and `name`
     // asserts an existing row rather than renaming it. Replace by explicit path.
     await writeFile(launcher, '- id: session-controller\n  disabled: true\n- insert:\n    - id: fixture-session-controller\n      name: ' + JSON.stringify(join(dir, 'lib/index.js')) + '\n');
   }
@@ -142,7 +142,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
   let host = await startHost('0', hostZone);
   const url = host.url;
   const clean = () => host.clean();
-  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact alpha.3 package');
+  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact alpha.4 package');
   assert.notEqual(new URL(url).port, '3080');
   browser = await chromium.launch({ executablePath: process.env.DSH_EXTRAS_CHROMIUM, headless: true, args: ['--no-sandbox'], env: env as Record<string, string> });
   const page = await browser.newPage({ timezoneId: browserZone }); page.setDefaultTimeout(10000);
@@ -310,7 +310,7 @@ for (const [name, browserZone] of [['dsh-extras', 'America/New_York'], ['dsh-ext
       assert.equal(denied.status(), 503, 'enabled adapter refuses native immutable target URL to prevent HMR bypass');
       assert.match(denied.headers()['cache-control'] ?? '', /no-store/);
       const direct = await f.page.request.get(new URL('plugins/' + entry.id + '/client.js?rev=' + entry.rev, f.page.url()).href);
-      assert.equal(direct.status(), 404, 'alpha.2 does not serve the target entry as a package-local chunk alias');
+      assert.equal(direct.status(), 404, 'the native server does not serve the target entry as a package-local chunk alias');
     }
     const unrelated = nativeBoot.entries.find((entry: any) => entry.id === '@deepseek-ai/dsh-client-locale');
     assert.ok(unrelated);

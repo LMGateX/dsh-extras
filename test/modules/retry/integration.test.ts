@@ -111,6 +111,13 @@ test('adapter LlmError STREAM_CLOSED fixture is normalized and retried', { timeo
   await faultCase(new llm.LlmError('stream_timeout: adapter closed fixture', 'STREAM_CLOSED'));
 });
 
+test('plain native STREAM_CLOSED retains its code and follows configured native policy', async () => {
+  const failure = new llm.LlmError('pi-ai event stream ended without done/error', 'STREAM_CLOSED');
+  const config = { errorCodes: ['STREAM_CLOSED'] };
+  await faultCase(failure, { config, expectRetry: false, expectedCode: 'STREAM_CLOSED' });
+  await faultCase(failure, { config, adapter: { retryableCodes: ['STREAM_CLOSED'] }, expectedCode: 'STREAM_CLOSED' });
+});
+
 test('custom errorCodes replace defaults and providers scope the classification', { timeout: 10000 }, async () => {
   const custom = { code: 'PI_AI_ERROR', message: 'Error Code custom_stream_fault: description' };
   await faultCase(custom, { config: { errorCodes: ['custom_stream_fault'], providers: [provider] } });
@@ -163,7 +170,7 @@ test('plain thrown ordinary Error remains UNKNOWN without retry', { timeout: 100
   });
 });
 
-test('alpha.3 native content refusal keeps its permanent code and one dispatch under normal retry', { timeout: 10000 }, async () => {
+test('alpha.4 native content refusal keeps its permanent code and one dispatch under normal retry', { timeout: 10000 }, async () => {
   await faultCase(new llm.LlmError('DeepSeek refused to answer under its content safety review: stream_timeout', 'CONTENT_REFUSED'), {
     config: { errorCodes: ['CONTENT_REFUSED', 'stream_timeout'] },
     expectRetry: false,
@@ -171,11 +178,69 @@ test('alpha.3 native content refusal keeps its permanent code and one dispatch u
   });
 });
 
-test('alpha.3 invalid tool arguments keep native retry policy and failure identity', async () => {
+test('invalid tool arguments keep native retry policy and failure identity', async () => {
   const code = 'INVALID_TOOL_ARGUMENTS';
   const failure = { code, message: 'Error Code stream_timeout: deliberately misleading detail' };
   await faultCase(failure, { config: { errorCodes: [code, 'stream_timeout'] }, expectedCode: code });
   await faultCase(failure, { retry: false, config: { errorCodes: [code] }, expectedCode: code, expectRetry: false });
+});
+
+test('published DeepSeek adapter rejects malformed tool arguments before a native retry executes the tool once', async t => {
+  const origin = 'https://retry-fixture.invalid';
+  const tool = 'integration_once';
+  const malformed = '{"value": "INVALID_ATTEMPT"';
+  const requests: any[] = [];
+  const start = { type: 'message_start', message: { id: 'mock-response', model: 'deepseek-v4-flash', usage: { input_tokens: 3, output_tokens: 0 } } };
+  function responseEvents(reason: string, block: object, delta: object) {
+    return [start,
+      { type: 'content_block_start', index: 0, content_block: block },
+      { type: 'content_block_delta', index: 0, delta },
+      { type: 'content_block_stop', index: 0 },
+      { type: 'message_delta', delta: { stop_reason: reason }, usage: { output_tokens: 2 } },
+      { type: 'message_stop' }];
+  }
+  t.mock.method(globalThis, 'fetch', async (url: string, init: RequestInit) => {
+    assert.equal(new URL(url).origin, origin, 'offline stub refuses every other origin');
+    assert.equal(init.method, 'POST');
+    requests.push(JSON.parse(String(init.body)));
+    assert.ok(requests.length <= 3, 'no additional request executor');
+    const events = requests.length < 3
+      ? responseEvents('tool_use', { type: 'tool_use', id: 'probe-call', name: tool, input: {} },
+        { type: 'input_json_delta', partial_json: requests.length === 1 ? malformed : '{}' })
+      : responseEvents('end_turn', { type: 'text', text: '' }, { type: 'text_delta', text: 'Counted once.' });
+    return new Response(events.map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(''),
+      { headers: { 'content-type': 'text/event-stream' } });
+  });
+  const runtime = await createRuntime({ config: { errorCodes: ['INVALID_TOOL_ARGUMENTS'] } });
+  t.after(() => runtime.dispose());
+  const { DeepSeekAdapter, resolveAdapterOptions } = await load<any>('dsh-llm-deepseek');
+  const options = resolveAdapterOptions({ baseURL: origin,
+    retryPolicy: { mode: 'normal', backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } } });
+  runtime.ctx.llm.registerAdapter(['native-retry-probe'], new DeepSeekAdapter({
+    options: () => options, resolveUserId: () => 'offline-user', resolveAuth: async () => ({ headers: {} }),
+    prepareExtensions: async () => ({ fields: {}, accept: async () => {} }),
+  }));
+  let executions = 0;
+  runtime.ctx.tools.register({ name: tool, description: 'Count local executions.',
+    parameters: { type: 'object', properties: {}, additionalProperties: false },
+    output: { schema: { type: 'integer' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
+    async execute() { return ++executions; },
+  });
+  const handle = await runtime.ctx.agents.create({ sessionId: 'native-invalid-tool-arguments',
+    agentOptions: { provider: 'native-retry-probe', model: 'deepseek-flash' } });
+  try {
+    await runTurn(handle, 'Count one local execution.');
+    const events = handle.agent.session.snapshotEvents();
+    assert.equal(requests.length, 3, JSON.stringify(events.filter((event: any) => event.type === 'turn/end')));
+    assert.deepEqual(requests[1].messages, requests[0].messages, 'native retry resends clean history');
+    assert.ok(!JSON.stringify(requests).includes('INVALID_ATTEMPT'));
+    assert.equal(executions, 1);
+    assert.equal(events.filter((event: any) => event.type === 'tool/result').length, 1);
+    const retries = events.filter((event: any) => event.type === 'llm/retry');
+    assert.deepEqual(retries.map((event: any) => event.data.failure.code), ['INVALID_TOOL_ARGUMENTS']);
+    assert.match(retries[0].data.failure.message, /INVALID_ATTEMPT/);
+    assert.equal(events.find((event: any) => event.type === 'turn/end')?.data.reason.kind, 'completed');
+  } finally { await handle.dispose(); }
 });
 
 for (const code of ['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE']) {

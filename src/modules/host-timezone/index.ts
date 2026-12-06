@@ -12,7 +12,7 @@ export interface Config { enabled: boolean }
 export const Config: Schemastery<any, any, any> = z.object({ enabled: z.boolean().default(false).volatile() });
 export const name = 'extras-host-timezone';
 export const inject = ['clientModules', 'webServer', 'profileContext'];
-const VERSION = '0.2.3-alpha.3';
+const VERSION = '0.2.3-alpha.4';
 const PREFIX = '/extras/host-timezone';
 const TARGETS = new Set<string>(HOST_TIMEZONE_TARGET_IDS);
 // None of the protected page's proof participants may run in another Realm.
@@ -103,7 +103,7 @@ async function verifyHost(anchor: unknown): Promise<void> {
     if (id === '@deepseek-ai/dsh-client-connection') {
       // Verify the unmodified browser implementation and its closed-over support, not a transformed target.
       const source = await readFile(join(dirname(manifestPath), 'lib/client.browser.js'));
-      if (createHash('sha256').update(source).digest('hex') !== '891f407ee38416678095cd9d9fac867b1ad60e5c7fb01f3798518e8693dc76a1') throw new Error('unsupported-native-connection-artifact');
+      if (createHash('sha256').update(source).digest('hex') !== '46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc') throw new Error('unsupported-native-connection-artifact');
     }
   }
 }

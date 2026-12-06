@@ -25,7 +25,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.2.3-alpha.3';
+const HOST_VERSION = '0.2.3-alpha.4';
 const deepseekApiKey = '@deepseek-ai/dsh-llm-deepseek-api-key';
 const deepseekAccount = '@deepseek-ai/dsh-llm-deepseek-account';
 const pi = '@deepseek-ai/dsh-llm-pi-ai';
@@ -56,7 +56,7 @@ async function nativeContract(anchor: string) {
   };
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
-  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.2');
+  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.3');
   const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
   if (typeof llm.resolveRetryPolicy !== 'function' || typeof llm.LlmRuntime !== 'function' ||
       typeof include.applyEntryPatches !== 'function' || !(official.RETIRED_BUNDLES instanceof Set) ||
@@ -149,7 +149,7 @@ function retryProfile(config: unknown, path: readonly string[]): Fields | undefi
   return config;
 }
 
-/** Verify the stock alpha.3 pi composition, not merely its publicly constructible adapter class. */
+/** Verify the stock alpha.4 pi composition, not merely its publicly constructible adapter class. */
 function ownsPiRoute(adapter: object, apply: Function, provider: string, adapters: Map<unknown, unknown>): boolean {
   const options: unknown = Object.getOwnPropertyDescriptor(adapter, 'config')?.value;
   if (!plain(options)) return false;
@@ -176,7 +176,7 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
   const {llm,settings,configEditor,profileContext} = services;
   if (configEditor.documentPath !== profileContext.patchPath) fail(503,unavailable);
   // A dormant pi-ai directory entry can coexist with a foreign active adapter of the same name.
-  // The exact alpha.3 runtime's own registration map is read-only evidence on this boundary.
+  // The exact alpha.4 runtime's own registration map is read-only evidence on this boundary.
   const adapters: unknown = Object.getOwnPropertyDescriptor(llm, 'adapters')?.value;
   if (Object.getPrototypeOf(llm) !== contract.llm.LlmRuntime.prototype || !(adapters instanceof Map)) fail(503,unavailable);
   const writable = writableProfileRows(contract, profileContext);
@@ -232,7 +232,7 @@ function updatePolicy(config: Fields, path: readonly string[], policy: RetryPoli
 }
 /** Root-level hook keeps provider settings editable when the classifier is disabled. */
 export function mountRetrySettings(ctx: Context, distribution: string): void {
-  // Connection.admit delegates to the registered alpha.3 authentication service.
+  // Connection.admit delegates to the registered alpha.4 authentication service.
   ctx.inject(['webServer','connection','connection.authentication','settings','configEditor','profileContext','llm'], routeCtx => {
     const services = routeCtx as any;
     let live = true;

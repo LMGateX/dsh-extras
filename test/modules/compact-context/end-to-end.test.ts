@@ -1,7 +1,9 @@
 // @ts-nocheck — regression port from the original JavaScript suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { Session, SessionId } from '@deepseek-ai/dsh-session';
+import { SessionId, buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session';
+import { Session } from '@deepseek-ai/dsh-session-store';
+import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
 import {
   ToolCallId,
   createAssistantMessage,
@@ -13,7 +15,8 @@ import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic';
 import { apply, Config } from '../../../src/modules/compact-context/index.ts';
 
 function realSession() {
-  const session = Session.create(SessionId('compact-tool-e2e-test'));
+  const id = SessionId('compact-tool-e2e-test');
+  const session = Session.fromData(new ArraySessionData(checkSessionLog(id, buildSessionHeader(id))), { mode: 'create' });
   const user = (text) => session.append(
     'user/message',
     createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }),

@@ -6,16 +6,18 @@ import {execFile} from 'node:child_process';
 import {promisify} from 'node:util';
 import {join, resolve, dirname, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {parse as parseYaml} from 'yaml';
 import type {FeaturePlugin, Distribution} from '../../src/types.ts';
 import {createRuntime, events, llm, startChild} from '../modules/retry/runtime.ts';
-import {loaderFixture, loadHost, until} from '../integration/loader-harness.ts';
+import {loaderFixture, loadHost, requireHost, until} from '../integration/loader-harness.ts';
 
 const root=resolve(import.meta.dirname,'../..');
 const version=JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const unpack=promisify(execFile);
 const nativeName='@deepseek-ai/dsh-goal-round-driver';
+const autoResumeName='@deepseek-ai/dsh-session-auto-resume';
 
-async function packedGoal(t:TestContext, packageName:string, strategy='replacement', cyber?:boolean, subagents=cyber!==undefined) {
+async function packedGoal(t:TestContext, packageName:string, strategy='replacement', cyber?:boolean, subagents=cyber!==undefined, sessionAutoResume=false) {
   const temp=await mkdtemp(join(root,'.sandbox-packed-goal-'));
   let runtime:Awaited<ReturnType<typeof createRuntime>>|undefined;
   let fixture:Awaited<ReturnType<typeof loaderFixture>>|undefined;
@@ -33,9 +35,29 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
   await ctx.plugin((await loadHost('dsh-jobs-local')).default,{}).await();
   detach=ctx.jobs.attachController('packed-goal-acceptance');
   const native=await loadHost('dsh-goal-round-driver');
+  const rows=[{id:'goal-round-driver',name:nativeName}];
+  const imports:Record<string,unknown>={[nativeName]:native};
+  const attemptedRecovery:string[]=[];
+  if(sessionAutoResume) {
+    // Apply the optional official package's actual published layer, not an Extras dependency or override.
+    const manifestPath=requireHost.resolve(autoResumeName+'/package.json');
+    const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
+    assert.equal(manifest.version,'0.2.3-alpha.4');
+    const patch=parseYaml(await readFile(join(dirname(manifestPath),manifest.dsh.bundle.patch),'utf8'));
+    assert.deepEqual(patch,[{insert:[{id:'session-auto-resume',name:autoResumeName}]}]);
+    rows.push(...patch[0].insert);
+    imports[autoResumeName]=await loadHost('dsh-session-auto-resume');
+    await ctx.plugin((await loadHost('dsh-storage')).default).await();
+    await ctx.plugin(await loadHost('dsh-storage-json'),{root:join(temp,'storage')}).await();
+    await ctx.plugin(await loadHost('dsh-storage-domain'),{backend:'json'}).await();
+    await ctx.plugin((await loadHost('dsh-typert-registry')).default).await();
+    // This co-presence case is one Host run: no interrupted prior Session is seeded.
+    // Guard the official boundary where unexpected restart recovery would try to open one.
+    ctx.reflect.provide('sessionController',{resolveAgent(id:string){attemptedRecovery.push(id);throw new Error('No previous Host run');}});
+  }
   const distribution:Distribution={name:packageName,moduleIds:['goalWait'],modulePlugins:{}};
   const config={modules:{...(packageName==='dsh-extras'?{'compact-context':{enabled:false},retry:{enabled:false},chime:{enabled:false}}:{}),goalWait:{enabled:true,strategy,...(cyber ? {stopOnCyberPolicy:true} : {})}},migration:{auto:false}};
-  const f=fixture=await loaderFixture(t,distribution,config,ctx,[{id:'goal-round-driver',name:nativeName}],entry,{[nativeName]:native});
+  const f=fixture=await loaderFixture(t,distribution,config,ctx,rows,entry,imports);
   await f.ready();
   const status=()=>f.status().modules.goalWait;
   await until(status,value=>value?.capabilities?.continuation?.phase==='active','packed continuation owner');
@@ -45,7 +67,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     return until(status,value=>value?.capabilities?.continuation?.phase==='active'&&value.details.goalWait.requested===next,'packed '+next+' owner');
   };
   const liveNative=()=>[...(ctx.registry.get(native)?.fibers??[])].filter((fiber:any)=>fiber.uid!==null);
-  return {runtime,ctx,f,stock,status,config,select,liveNative};
+  return {runtime,ctx,f,stock,status,config,select,liveNative,attemptedRecovery};
 }
 
 function ownedJob(t:TestContext,ctx:any,owner:string) {
@@ -72,6 +94,48 @@ function followup(agent:any, text='synthetic request') {
 const refusal={code:'PI_AI_ERROR',message:'cyber_policy: synthetic private marker'};
 const blockedReason={code:'cyber-policy-refusal',message:'Goal stopped after a cyber-policy content refusal.'};
 const goalBlocks=(handle:any)=>events(handle.state,'goal/change').filter(event=>event.data.operation==='block');
+
+test('published Session Auto Resume coexists with packed Goal Wait and never acquires the Goal slot', {timeout:20000}, async t=>{
+  const {runtime,ctx,f,stock,status,select,liveNative,attemptedRecovery}=await packedGoal(t,'dsh-extras-goal-wait','activation',undefined,false,true);
+  const officialRow=[...f.loader.entries()].find(row=>row.options.name===autoResumeName);
+  assert.ok(officialRow?.fiber,'the official layer mounted an actual native Loader row');
+  const officialFiber=officialRow.fiber.ctx.fiber;
+  assert.equal(officialFiber.state,2);
+  const view=ctx.sessionAutoResume.watch(new AbortController().signal);
+  assert.deepEqual((await view.next()).value.items,[]);
+  await view.return();
+  assert.equal(status().capabilities.cyberPolicyStop.phase,'disabled');
+  const stockOptions=structuredClone(stock.options);
+  const assertOwners=(expected:string[])=>{
+    const actual=[...ctx.registry.values()].filter((row:any)=>row.name==='goal-round-driver'||row.name==='goal-wait-owned-replacement-driver')
+      .flatMap((row:any)=>[...row.fibers].filter(fiber=>fiber.uid!==null).map(()=>row.name));
+    assert.deepEqual(actual,expected);
+    assert.equal(officialRow.fiber?.ctx.fiber,officialFiber);
+    assert.equal(officialFiber.state,2);
+    assert.equal(officialRow.options.disabled,undefined);
+    assert.deepEqual(stock.options,stockOptions,'stock disable intent is never persisted');
+  };
+  assertOwners(['goal-round-driver']);
+  const ordinary=await runtime.createAgent({sessionId:'ordinary-auto-resume-copresence',route:'ordinary-copresence',adapter:{failures:0}});
+  const turn=holdPreStep(t,ctx,ordinary.agent.id);
+  const running=ctx.storageDomain.get('session_auto_resume').table('running');
+  try {
+    followup(ordinary.agent,'Normal human turn; never a Goal continuation');
+    await turn.entered;
+    await until(()=>running.get(ordinary.agent.id),Boolean,'official service marks a live ordinary Turn');
+    await select('replacement');
+    assertOwners(['goal-wait-owned-replacement-driver']);
+    await select('off');
+    assertOwners([]);
+    await select('native');
+    assertOwners(['goal-round-driver']);
+    assert.equal(liveNative().length,1);
+  } finally { turn.release(); await ordinary.agent.whenIdle(); }
+  await until(()=>running.get(ordinary.agent.id),value=>value===undefined,'official service retires a completed ordinary Turn');
+  assert.deepEqual(events(ordinary.state,'user/message').map(event=>event.data.source.kind),['user']);
+  assert.equal(ordinary.state.requests.length,1);
+  assert.deepEqual(attemptedRecovery,[],'ordinary restart admission stays with the official service');
+});
 
 for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
   for (const enabled of [false,true]) test(packageName+`: packed cyber-policy stop ${enabled ? 'enabled' : 'defaults off'}`, {timeout:20000}, async t=>{

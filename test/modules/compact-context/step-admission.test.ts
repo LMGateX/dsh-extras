@@ -1,4 +1,4 @@
-/** Exact alpha.3 step declarations and prompt assembly with offline adapters. */
+/** Exact alpha.4 step declarations and prompt assembly with offline adapters. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
@@ -6,7 +6,7 @@ import * as compactContext from '../../../src/modules/compact-context/index.ts';
 import { createRuntime } from '../retry/runtime.ts';
 import { loadHost } from '../../integration/loader-harness.ts';
 
-for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.3 ${mode} step and live scope`, async t => {
+for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.4 ${mode} step and live scope`, async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
