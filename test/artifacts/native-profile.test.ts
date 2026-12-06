@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { cp, mkdir, mkdtemp, readFile, rm } from 'node:fs/promises';
+import { cp, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import type { TestContext } from 'node:test';
 import { execFile, spawn } from 'node:child_process';
@@ -25,16 +25,44 @@ function environment(temp: string): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH, HOME:temp, DSH_HOME:join(temp,'dsh-home'), TMPDIR:process.env.TMPDIR, XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), XDG_STATE_HOME:join(temp,'state'), npm_config_cache:join(temp,'npm-cache'), DSH_TELEMETRY_DISABLED:'1', CI:'1', NO_COLOR:'1' };
 }
 
+const catalogFixture = {
+  provider: 'Synthetic/Exact-Route',
+  model: 'Synthetic/Exact-Model',
+  effort: { id: 'Opaque:Effort/Case', name: 'Offline fixture effort' },
+};
+
+async function nativeCatalogArgs(temp: string) {
+  const patch = join(temp, 'catalog.patch.yml');
+  await writeFile(patch, [
+    '- insert:',
+    '    - id: extras-artifact-catalog-fixture',
+    `      name: ${JSON.stringify(new URL('./native-catalog-fixture/index.mjs', import.meta.url).href)}`,
+    `      config: ${JSON.stringify(catalogFixture)}`,
+    '',
+  ].join('\n'));
+  return ['--patch', patch];
+}
+
 async function refreshNativeCatalog(page: import('@playwright/test').Page, editor: import('@playwright/test').Locator) {
   const [response] = await Promise.all([
-    page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/models/catalog'), {timeout:15000}),
+    page.waitForResponse(response => new URL(response.url()).pathname === '/api/models/catalog', {timeout:15000}),
     editor.getByRole('button', {name:'Refresh native effort choices', exact:true}).click(),
   ]);
   assert.equal(response.status(), 200);
   const { result } = await response.json();
-  assert.equal(result?.ok, true, 'stock alpha.4 must admit models/catalog');
-  assert.ok(Array.isArray(result.value.groups));
+  assert.equal(result?.ok, true, 'native alpha.4 must admit models/catalog');
+  assert.ok(Array.isArray(result.value?.groups), 'native catalog must contain provider groups');
+  const model = result.value.groups.find((group: { id: string }) => group.id === catalogFixture.provider)
+    ?.models.find((entry: { id: string }) => entry.id === catalogFixture.model);
+  assert.deepEqual(model?.reasoning?.efforts, [catalogFixture.effort], 'native catalog must preserve the exact adapter metadata');
   await expect(editor.getByRole('status').filter({hasText:/Native metadata loaded|Some native metadata is unavailable/})).toBeVisible();
+}
+
+async function chooseAdvertisedEffort(selector: import('@playwright/test').Locator, exactInput: import('@playwright/test').Locator) {
+  const { id, name } = catalogFixture.effort;
+  await expect(selector.getByRole('option', { name: `${name} (${id})`, exact: true })).toHaveAttribute('value', id);
+  await selector.selectOption({ value: id });
+  await expect(exactInput).toHaveValue(id);
 }
 
 async function native(temp: string, args: string[], env = environment(temp)) {
@@ -58,7 +86,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   assert.ok(pkg.dependencies['dsh-extras']);
   const composed = parse(await native(temp,['--profile',profile,'--dump-config']),{customTags:[{tag:'tag:yaml.org,2002:js',resolve:(value:string)=>value}]});
   assert.ok(JSON.stringify(composed).includes('dsh-extras'));
-  const child = spawn(process.execPath,[cli,'--profile',profile,'--host','127.0.0.1','--port','0','--no-open'],{cwd:temp,env:environment(temp),stdio:['ignore','pipe','pipe'],detached:true});
+  const child = spawn(process.execPath,[cli,'--profile',profile,...await nativeCatalogArgs(temp),'--host','127.0.0.1','--port','0','--no-open'],{cwd:temp,env:environment(temp),stdio:['ignore','pipe','pipe'],detached:true});
   const exited = once(child,'close'); let log = '';
   const clean = (text:string) => text.replace(/(https?:\/\/[^\s?#]+)[^\s]*/g,'$1/[redacted]');
   stopNative=async()=>{if(child.exitCode===null&&child.signalCode===null){process.kill(-child.pid!,'SIGTERM');const force=setTimeout(()=>{try{process.kill(-child.pid!,'SIGKILL');}catch{}},8000);force.unref();await exited;clearTimeout(force);}};
@@ -86,7 +114,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   const normalize=(value:Buffer)=>value.toString().replace(/\/\/# sourceMappingURL=[^\r\n]*\s*$/,'').replace(/\n;\s*$/,'\n').trimEnd();
   assert.equal(sha(normalize(await served.body())),sha(normalize(packedClient)),'only native source-map trailer and concat separator differ from installed packed client');
   await page.getByRole('button',{name:'Continue',exact:true}).click();
-  await page.getByRole('dialog',{name:'Get started',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
+  // The catalog fixture supplies a routable model, so Web skips the empty-catalog account prompt.
   await page.getByRole('button',{name:'Plugins',exact:true}).click();
   await page.getByText('dsh-extras',{exact:true}).first().waitFor({timeout:15000});
   assert.equal(await page.getByText('dsh-extras',{exact:true}).count(),1);
@@ -163,7 +191,6 @@ test('native CLI installs packed combined distribution into isolated web profile
   const toolGroup=page.getByRole('group',{name:'Agent-facing compaction tools',exact:true});
   const compactSection=page.locator('[data-module="compact-context"]');
   const reasoning=compactSection.getByRole('group',{name:'Compaction-request reasoning',exact:true});
-  await refreshNativeCatalog(page, reasoning);
   const readPolicy=async()=>page.evaluate(async()=>{const response=await fetch('/extras/dsh-extras/shared-compaction',{credentials:'same-origin',cache:'no-store'});if(!response.ok)throw new Error('Canonical compaction policy unavailable: '+response.status);return response.json();});
   const originalShared=await readPolicy();
   assert.equal(originalShared.defaults.enabled,false);
@@ -198,10 +225,15 @@ test('native CLI installs packed combined distribution into isolated web profile
   });
   const rule=reasoning.getByRole('group',{name:'Rule 1',exact:true});
   await rule.getByRole('combobox',{name:'Match scope',exact:true}).selectOption('provider-model');
-  await rule.getByRole('textbox',{name:'Provider route ID',exact:true}).fill('Synthetic/Exact-Route');
-  await rule.getByRole('textbox',{name:'Model ID',exact:true}).fill('Synthetic/Exact-Model');
+  await rule.getByRole('textbox',{name:'Provider route ID',exact:true}).fill(catalogFixture.provider);
+  const modelInput=rule.getByRole('textbox',{name:'Model ID',exact:true});
+  await modelInput.fill(catalogFixture.model.toLowerCase());
   await rule.getByRole('combobox',{name:'Action',exact:true}).selectOption('fixed');
-  await rule.getByRole('textbox',{name:'Native effort ID',exact:true}).fill('Opaque:Effort/Case');
+  await refreshNativeCatalog(page, reasoning);
+  const advertised=rule.getByRole('combobox',{name:'Advertised effort for exact model',exact:true});
+  await expect(advertised).toHaveCount(0);
+  await modelInput.fill(catalogFixture.model);
+  await chooseAdvertisedEffort(advertised, rule.getByRole('textbox',{name:'Native effort ID',exact:true}));
   await reasoning.getByRole('button',{name:'Save policy',exact:true}).click();
   // Canonical native storage authority, not a duplicated module profile field, is the oracle.
   await assert.doesNotReject(async()=>{
@@ -222,7 +254,6 @@ test('native CLI installs packed combined distribution into isolated web profile
   await page.getByRole('button',{name:'🔔 正常',exact:true}).click();
   await page.getByRole('button',{name:'🌙 休息中',exact:true}).waitFor();
   await page.reload();await page.getByRole('button',{name:'🌙 休息中',exact:true}).waitFor();
-  await page.getByRole('dialog',{name:'Get started',exact:true}).getByRole('button',{name:'Close',exact:true}).click();
   await page.getByRole('button',{name:'Plugins',exact:true}).click();
   await page.getByRole('button',{name:'View dsh-extras',exact:true}).click();
   await page.getByRole('button',{name:'Configure dsh-extras',exact:true}).click();
@@ -307,7 +338,8 @@ async function splitWebFixture(t: TestContext, suffix: string, moduleId: string)
   const installed = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'));
   assert.ok(installed.dependencies[name]);
   assert.equal(Object.keys(installed.dependencies).filter(id => id.startsWith('dsh-extras')).length, 1);
-  const child = spawn(process.execPath, [cli, '--profile', profile, '--host', '127.0.0.1', '--port', '0', '--no-open'], { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
+  const catalogArgs = moduleId === 'compact-context' || moduleId === 'model-policy' ? await nativeCatalogArgs(temp) : [];
+  const child = spawn(process.execPath, [cli, '--profile', profile, ...catalogArgs, '--host', '127.0.0.1', '--port', '0', '--no-open'], { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const exited = once(child, 'close'); let log = '';
   const clean = () => log.replace(/(https?:\/\/[^\s?#]+)[^\s]*/g, '$1/[redacted]');
   stop = async () => { if (child.exitCode === null && child.signalCode === null) {
@@ -338,7 +370,9 @@ async function splitWebFixture(t: TestContext, suffix: string, moduleId: string)
   assert.equal(sha(normalize(await served.body())), sha(normalize(await readFile(join(profileDir, 'node_modules', name, 'lib', 'client.js')))), 'native served client matches this installed final archive');
   await page.getByRole('button', { name: 'Continue', exact: true }).click();
   const configure = async () => {
-    await page.getByRole('dialog', { name: 'Get started', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+    if (!catalogArgs.length) {
+      await page.getByRole('dialog', { name: 'Get started', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
+    }
     await page.getByRole('button', { name: 'Plugins', exact: true }).click();
     await page.getByRole('button', { name: 'View ' + name, exact: true }).click();
     await page.getByRole('button', { name: 'Configure ' + name, exact: true }).click();
@@ -459,9 +493,12 @@ for (const [suffix, moduleId] of [['compact-context', 'compact-context'], ['mode
       await refreshNativeCatalog(page, models);
       const root = models.getByRole('group', { name: 'Root agent', exact: true });
       await root.getByRole('combobox', { name: 'Root agent mode', exact: true }).selectOption('exact');
-      await root.getByRole('textbox', { name: 'Root agent provider', exact: true }).fill('Synthetic/Exact-Route');
-      await root.getByRole('textbox', { name: 'Root agent model', exact: true }).fill('Synthetic/Exact-Model');
-      await root.getByRole('textbox', { name: 'Root agent reasoningEffort', exact: true }).fill('Opaque:Effort/Case');
+      await root.getByRole('textbox', { name: 'Root agent provider', exact: true }).fill(catalogFixture.provider.toLowerCase());
+      await root.getByRole('textbox', { name: 'Root agent model', exact: true }).fill(catalogFixture.model);
+      const advertised = root.getByRole('combobox', { name: 'Root agent native efforts', exact: true });
+      await expect(advertised).toBeDisabled();
+      await root.getByRole('textbox', { name: 'Root agent provider', exact: true }).fill(catalogFixture.provider);
+      await chooseAdvertisedEffort(advertised, root.getByRole('textbox', { name: 'Root agent reasoningEffort', exact: true }));
       await models.getByRole('button', { name: 'Save model policy', exact: true }).click();
       await expect.poll(async () => (await f.readModules())[moduleId]?.root).toEqual({ provider: 'Synthetic/Exact-Route', model: 'Synthetic/Exact-Model', reasoningEffort: 'Opaque:Effort/Case' });
       await expect.poll(async () => (await f.status()).modules[moduleId].capabilities.modelPolicy.phase).toBe('active');

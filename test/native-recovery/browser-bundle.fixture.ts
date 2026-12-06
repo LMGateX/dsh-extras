@@ -5,9 +5,12 @@ import {transform} from 'esbuild';
 import {sha} from './candidate.fixture.ts';
 
 const MODULES = '@deepseek-ai/dsh-client-modules';
+const REACT_PROVIDER = '@deepseek-ai/dsh-client-ui-react';
 const SHELL_STATICS = [
- 'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@deepseek-ai/cordis',
- 'zod', '@tanstack/react-virtual', '@deepseek-ai/dsh-client-store',
+ '@deepseek-ai/cordis', 'zod', '@deepseek-ai/dsh-client-store',
+];
+const REACT_MODULES = [
+ 'react', 'react/jsx-runtime', 'react-dom', 'react-dom/client', '@tanstack/react-virtual',
 ];
 const ROOTS = [
  '@deepseek-ai/dsh-client-ui-renderer', '@deepseek-ai/dsh-client-ui-conversation',
@@ -24,22 +27,27 @@ interface BrowserBundleFixture {
 }
 
 export async function nativeBrowserBundle(f: BrowserBundleFixture) {
- const packages = new Map<string, string[]>();
- const statics = new Set(SHELL_STATICS);
- const stage = (id: string, name: string, source: string) => f.browserAsset(`packages/${id}/${name}`, source);
+ const packages = new Map<string, {inject: string[]; immediately?: true}>();
+ const platformModules = new Set([...SHELL_STATICS, ...REACT_MODULES]);
+ const reactAssets: {name: string; sha256: string}[] = [];
+ const stage = (id: string, name: string, source: string) => {
+  f.browserAsset(`packages/${id}/${name}`, source);
+  if (id === REACT_PROVIDER) reactAssets.push({name, sha256: sha(source)});
+ };
  async function browserEntry(id: string) {
   const manifest = f.require.resolve(id + '/package.json');
   const meta = JSON.parse(await readFile(manifest, 'utf8'));
   const browser = meta.exports?.['./client']?.browser;
-  return typeof browser === 'string' ? join(dirname(manifest), browser) : f.require.resolve(id + '/client');
+  const path = typeof browser === 'string' ? join(dirname(manifest), browser) : f.require.resolve(id + '/client');
+  return {path, meta};
  }
  async function visit(specifier: string) {
   // Relative imports belong to the package factory. Let DSH discover and
   // load their registered chunks; do not reinterpret them as npm packages.
-  if (specifier.startsWith('./') || statics.has(specifier)) return;
+  if (specifier.startsWith('./') || platformModules.has(specifier)) return;
   const id = specifier.replace(/\/client$/u, '');
   if (packages.has(id)) return;
-  const path = await browserEntry(id);
+  const {path, meta} = await browserEntry(id);
   const code = await readFile(path, 'utf8');
   if (!code.includes('window.__ModuleLoader__.load({')) throw Error('Not a native browser factory: ' + id);
   stage(id, 'client.js', code);
@@ -48,9 +56,14 @@ export async function nativeBrowserBundle(f: BrowserBundleFixture) {
    stage(id, name, await readFile(join(dirname(path), name), 'utf8'));
   }
   const requests = [...new Set([...code.matchAll(PACKAGE_REQUEST)].map(match => match[1]!))];
-  packages.set(id, requests.filter(dep => !dep.startsWith('./') && !statics.has(dep)).map(dep => dep.replace(/\/client$/u, '')));
+  packages.set(id, {
+   inject: requests.filter(dep => !dep.startsWith('./') && !platformModules.has(dep)).map(dep => dep.replace(/\/client$/u, '')),
+   ...(meta.dsh?.client?.immediately === true ? {immediately: true} : {}),
+  });
   for (const dependency of requests) await visit(dependency);
  }
+ await visit(REACT_PROVIDER);
+ if (!packages.get(REACT_PROVIDER)?.immediately) throw Error('Native React provider must be a published stage-one row');
  for (const id of ROOTS) await visit(id);
 
  const frontend = f.require.resolve('@deepseek-ai/dsh-web-frontend/package.json');
@@ -65,16 +78,16 @@ export async function nativeBrowserBundle(f: BrowserBundleFixture) {
  }
  const index = files.find(name => name.startsWith('index-'));
  if (!index) throw Error('No installed stock browser static-module entry');
- const bootstrap = await readFile(await browserEntry(MODULES), 'utf8');
- const packed = await readFile(f.clientPath, 'utf8');
+ const bootstrap = await readFile((await browserEntry(MODULES)).path, 'utf8');
+ const client = await readFile(f.clientPath, 'utf8');
  const fixture = await readFile(new URL('./browser.fixture.js', import.meta.url), 'utf8');
- packages.set(f.distribution, []);
- stage(f.distribution, 'client.js', packed);
- const entries = [...packages].map(([id, inject]) => ({id, inject, url: `/native-assets/packages/??${id}/client.js&rev=fixture`, rev: 'fixture'}));
+ packages.set(f.distribution, {inject: []});
+ stage(f.distribution, 'client.js', client);
+ const entries = [...packages].map(([id, fields]) => ({id, ...fields, url: `/native-assets/packages/??${id}/client.js&rev=fixture`, rev: 'fixture'}));
  const batches = entries.map(({id, url, rev}) => ({phase: 'application', url, rev, entries: [id]}));
  const boot = {rev: 'fixture', release: {version}, entries, batches};
 
- console.log(JSON.stringify({kind:'actual-emitted-native-browser', distribution:f.distribution, packedClientSha256:sha(packed), nativeFactories:[MODULES, ...packages.keys()].filter(id => id !== f.distribution), stockFrontendAssets:assetHashes, wholeGui:false}));
+ console.log(JSON.stringify({kind:'actual-emitted-native-browser', distribution:f.distribution, clientSha256:sha(client), nativeFactories:[MODULES, ...packages.keys()].filter(id => id !== f.distribution), stockReactAssets:reactAssets, stockFrontendAssets:assetHashes, wholeGui:false}));
  const assembled = [
   'window.__acceptanceProgress = "before-native-import";',
   'let capture; const captured = new Promise(resolve => capture = resolve);',
@@ -98,8 +111,16 @@ export async function nativeBrowserBundle(f: BrowserBundleFixture) {
   ' document.head.append(script);',
   '});',
   'const native = bootstrapExports.createClientModuleSystem(target,{id:registration.id,exports:bootstrapExports},{boot,loadBundle,staticModules:statics});',
-  'const ids = ' + JSON.stringify([...ROOTS, ...SHELL_STATICS, f.distribution]) + ';',
+  // Mirror the stock kernel: register the immediate provider and all of its chunks
+  // before any consumer can synchronously require one of the five provided IDs.
+  'await Promise.all(native.manifest.plugins.filter(row => row.immediately).map(row => native.prefetch(row.id)));',
+  'window.__acceptanceProgress = "native-stage-one-prefetched";',
+  'const ids = ' + JSON.stringify([...ROOTS, ...platformModules, f.distribution]) + ';',
   'const ready = new Map(await Promise.all(ids.map(async id => [id, await native.import(id)])));',
+  'const reactModules = ' + JSON.stringify(REACT_MODULES) + ';',
+  'const reactProvider = ' + JSON.stringify(REACT_PROVIDER) + ';',
+  'const records = new Map(Array.from(native.activeRecords(), record => [record.id, record]));',
+  'if (reactModules.some(id => records.get(id)?.ownerId !== reactProvider)) throw Error("React must come from the published stage-one provider");',
   'window.__acceptanceRequire = id => {if(!ready.has(id))throw Error("unexpected fixture module "+id);return ready.get(id);};',
   'window.__acceptanceDisposeModules = () => native.dispose();',
   'window.__acceptanceProgress = "native-fixture-modules-loaded";',

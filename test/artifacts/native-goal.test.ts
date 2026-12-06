@@ -3,21 +3,27 @@ import test, {type TestContext} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtemp, readFile, rm} from 'node:fs/promises';
 import {execFile} from 'node:child_process';
+import {once} from 'node:events';
+import {tmpdir} from 'node:os';
 import {promisify} from 'node:util';
 import {join, resolve, dirname, basename} from 'node:path';
 import {pathToFileURL} from 'node:url';
 import {parse as parseYaml} from 'yaml';
 import type {FeaturePlugin, Distribution} from '../../src/types.ts';
-import {createRuntime, events, llm, startChild} from '../modules/retry/runtime.ts';
+import {createRuntime, events, llm, startChild, type Runtime} from '../modules/retry/runtime.ts';
+import {mountAutoResumePersistence} from '../modules/goal-wait/native-runtime.ts';
 import {loaderFixture, loadHost, requireHost, until} from '../integration/loader-harness.ts';
 
 const root=resolve(import.meta.dirname,'../..');
 const version=JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
+const artifacts=resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR??join(root,'artifacts'));
 const unpack=promisify(execFile);
 const nativeName='@deepseek-ai/dsh-goal-round-driver';
 const autoResumeName='@deepseek-ai/dsh-session-auto-resume';
 
-async function packedGoal(t:TestContext, packageName:string, strategy='replacement', cyber?:boolean, subagents=cyber!==undefined, sessionAutoResume=false) {
+type AutoResumeRestart={stateRoot:string; route:string; settleMs?:number; beforeStart?:(runtime:Runtime)=>void};
+
+async function packedGoal(t:TestContext, packageName:string, strategy='replacement', cyber?:boolean, subagents=cyber!==undefined, sessionAutoResume:boolean|AutoResumeRestart=false) {
   const temp=await mkdtemp(join(root,'.sandbox-packed-goal-'));
   let runtime:Awaited<ReturnType<typeof createRuntime>>|undefined;
   let fixture:Awaited<ReturnType<typeof loaderFixture>>|undefined;
@@ -27,7 +33,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     assert.equal(dirname(temp),root);assert.ok(basename(temp).startsWith('.sandbox-packed-goal-'));
     await rm(temp,{recursive:true,force:true});
   });
-  await unpack('tar',['-xzf',join(root,'artifacts',packageName+'-'+version+'.tgz'),'-C',temp]);
+  await unpack('tar',['-xzf',join(artifacts,packageName+'-'+version+'.tgz'),'-C',temp]);
   const entry=await import(pathToFileURL(join(temp,'package/lib/index.js')).href) as FeaturePlugin;
   runtime=await createRuntime({product:false,retry:false,subagents});
   const {ctx}=runtime;
@@ -35,7 +41,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
   await ctx.plugin((await loadHost('dsh-jobs-local')).default,{}).await();
   detach=ctx.jobs.attachController('packed-goal-acceptance');
   const native=await loadHost('dsh-goal-round-driver');
-  const rows=[{id:'goal-round-driver',name:nativeName}];
+  const rows:{id:string;name:string;config?:{settleMs:number}}[]=[{id:'goal-round-driver',name:nativeName}];
   const imports:Record<string,unknown>={[nativeName]:native};
   const attemptedRecovery:string[]=[];
   if(sessionAutoResume) {
@@ -45,15 +51,21 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     assert.equal(manifest.version,'0.2.3-alpha.4');
     const patch=parseYaml(await readFile(join(dirname(manifestPath),manifest.dsh.bundle.patch),'utf8'));
     assert.deepEqual(patch,[{insert:[{id:'session-auto-resume',name:autoResumeName}]}]);
-    rows.push(...patch[0].insert);
+    const restart=sessionAutoResume===true?undefined:sessionAutoResume;
+    const [official]=patch[0].insert;
+    rows.push(restart?.settleMs===undefined?official:{...official,config:{settleMs:restart.settleMs}});
     imports[autoResumeName]=await loadHost('dsh-session-auto-resume');
     await ctx.plugin((await loadHost('dsh-storage')).default).await();
-    await ctx.plugin(await loadHost('dsh-storage-json'),{root:join(temp,'storage')}).await();
+    await ctx.plugin(await loadHost('dsh-storage-json'),{root:join(restart?.stateRoot??temp,'storage')}).await();
     await ctx.plugin(await loadHost('dsh-storage-domain'),{backend:'json'}).await();
     await ctx.plugin((await loadHost('dsh-typert-registry')).default).await();
-    // This co-presence case is one Host run: no interrupted prior Session is seeded.
-    // Guard the official boundary where unexpected restart recovery would try to open one.
-    ctx.reflect.provide('sessionController',{resolveAgent(id:string){attemptedRecovery.push(id);throw new Error('No previous Host run');}});
+    if(restart) {
+      await mountAutoResumePersistence(ctx,restart.stateRoot,restart.route);
+      restart.beforeStart?.(runtime);
+    } else {
+      // No previous Host run in the live owner-switch case.
+      ctx.reflect.provide('sessionController',{resolveAgent(id:string){attemptedRecovery.push(id);throw new Error('No previous Host run');}});
+    }
   }
   const distribution:Distribution={name:packageName,moduleIds:['goalWait'],modulePlugins:{}};
   const config={modules:{...(packageName==='dsh-extras'?{'compact-context':{enabled:false},retry:{enabled:false},chime:{enabled:false}}:{}),goalWait:{enabled:true,strategy,...(cyber ? {stopOnCyberPolicy:true} : {})}},migration:{auto:false}};
@@ -94,6 +106,9 @@ function followup(agent:any, text='synthetic request') {
 const refusal={code:'PI_AI_ERROR',message:'cyber_policy: synthetic private marker'};
 const blockedReason={code:'cyber-policy-refusal',message:'Goal stopped after a cyber-policy content refusal.'};
 const goalBlocks=(handle:any)=>events(handle.state,'goal/change').filter(event=>event.data.operation==='block');
+const goalOwners=(ctx:any):string[]=>[...ctx.registry.values()]
+  .filter(row=>row.name==='goal-round-driver'||row.name==='goal-wait-owned-replacement-driver')
+  .flatMap(row=>[...row.fibers].filter(fiber=>fiber.uid!==null).map(()=>row.name));
 
 test('published Session Auto Resume coexists with packed Goal Wait and never acquires the Goal slot', {timeout:20000}, async t=>{
   const {runtime,ctx,f,stock,status,select,liveNative,attemptedRecovery}=await packedGoal(t,'dsh-extras-goal-wait','activation',undefined,false,true);
@@ -107,9 +122,7 @@ test('published Session Auto Resume coexists with packed Goal Wait and never acq
   assert.equal(status().capabilities.cyberPolicyStop.phase,'disabled');
   const stockOptions=structuredClone(stock.options);
   const assertOwners=(expected:string[])=>{
-    const actual=[...ctx.registry.values()].filter((row:any)=>row.name==='goal-round-driver'||row.name==='goal-wait-owned-replacement-driver')
-      .flatMap((row:any)=>[...row.fibers].filter(fiber=>fiber.uid!==null).map(()=>row.name));
-    assert.deepEqual(actual,expected);
+    assert.deepEqual(goalOwners(ctx),expected);
     assert.equal(officialRow.fiber?.ctx.fiber,officialFiber);
     assert.equal(officialFiber.state,2);
     assert.equal(officialRow.options.disabled,undefined);
@@ -135,6 +148,91 @@ test('published Session Auto Resume coexists with packed Goal Wait and never acq
   assert.deepEqual(events(ordinary.state,'user/message').map(event=>event.data.source.kind),['user']);
   assert.equal(ordinary.state.requests.length,1);
   assert.deepEqual(attemptedRecovery,[],'ordinary restart admission stays with the official service');
+});
+
+test('published startup resumes one interrupted ordinary Session without arming its durable Goal', {timeout:20000}, async t=>{
+  const stateRoot=await mkdtemp(join(tmpdir(),'dsh-packed-auto-resume-'));
+  const sessionId='ordinary-interrupted-with-goal', route='packed-restart-offline';
+  try {
+    // The predecessor settles under stock policy and writes the marker itself.
+    const first=await packedGoal(t,'dsh-extras-goal-wait','activation',undefined,false,{stateRoot,route,settleMs:0});
+    let requestStarted=false;
+    first.ctx.llm.registerAdapter([route],new class extends llm.LlmAdapter {
+      async *stream({signal}:{signal:AbortSignal}) {
+        requestStarted=true;
+        // Hold the offline request after native user-message admission, until
+        // actual Agent disposal interrupts the Turn.
+        if(!signal.aborted) await once(signal,'abort');
+        signal.throwIfAborted();
+      }
+    });
+    const original=await first.ctx.agents.create({sessionId,meta:{cwd:stateRoot},agentOptions:{provider:route,model:'integration-model'}});
+    followup(original.agent,'Ordinary interrupted request');
+    await until(()=>requestStarted,Boolean,'original offline model request');
+    const goal=first.ctx.goals.create(original.agent,{objective:'Durable unrelated objective',maxGoalRounds:2});
+    assert.equal(goal.activation,'armed');
+    const disarmed=first.ctx.goals.disarm(original.agent);
+    assert.deepEqual(disarmed,{...goal,activation:'disarmed',roundsStarted:0,phase:'active'});
+    const domain=first.ctx.storageDomain.get('session_auto_resume');
+    await until(()=>domain.global.get().settled&&domain.table('running').get(sessionId),Boolean,'durable settled-run marker');
+    assert.ok(await first.ctx.sessions.flush(original.agent.session),'persist the live Turn and durable Goal');
+    const firstLog:any[]=[];
+    const stopObserving=first.ctx.on('session/event',(session:any,event:any)=>{if(session.id===sessionId)firstLog.push(event);});
+    await original.dispose();
+    stopObserving();
+    assert.deepEqual(firstLog.filter(event=>event.type==='turn/end').map(event=>event.data.reason),[{kind:'aborted',reason:{kind:'disposed'}}]);
+    await first.f.dispose();
+
+    const activations:unknown[]=[], atPreStep:unknown[]=[];
+    const unexpectedOwners:string[][]=[];
+    let modelState:ReturnType<Runtime['registerMock']>|undefined;
+    const second=await packedGoal(t,'dsh-extras-goal-wait','activation',undefined,false,{stateRoot,route,beforeStart(runtime){
+      const {ctx}=runtime;
+      modelState=runtime.registerMock(route,{failures:0});
+      assert.equal(ctx.agents.get(sessionId),undefined,'a new Host starts without a resident Agent');
+      t.after(ctx.on('internal/status',()=>{
+        const owners=goalOwners(ctx);
+        if(owners.length>1||owners.some(owner=>owner!=='goal-round-driver'))unexpectedOwners.push(owners);
+      }));
+      t.after(ctx.on('goal/activation-changed',({sessionId:id,goal}:any)=>{if(id===sessionId)activations.push(goal);}));
+      t.after(ctx.on('agent/pre-step',({agent}:any,next:()=>Promise<any>)=>{
+        if(agent.id===sessionId)atPreStep.push({goal:ctx.goals.get(agent),owners:goalOwners(ctx)});
+        return next();
+      }));
+    }});
+    const report=second.ctx.sessionAutoResume.watch(AbortSignal.any([t.signal,AbortSignal.timeout(4000)]));
+    let restored=false;
+    for await(const view of report) {
+      assert.equal(view.previousRun,'settled');
+      assert.ok(view.items.every((item:any)=>item.sessionId===sessionId&&item.status!=='failed'),JSON.stringify(view.items));
+      if(view.items.some((item:any)=>item.status==='resumed')) {
+        assert.deepEqual(view.items,[{sessionId,status:'resumed'}],'one successful and durably flushed native followup');
+        restored=true;
+        break;
+      }
+    }
+    assert.ok(restored,'official service restored the prior run without any manual admission');
+    const resumed=second.ctx.agents.get(sessionId);
+    assert.ok(resumed);
+    assert.notEqual(resumed,original.agent);
+    await resumed.whenIdle();
+    await until(()=>second.ctx.storageDomain.get('session_auto_resume').table('running').get(sessionId),value=>value===undefined,'official service retires the recovered Turn marker');
+    const log=resumed.session.snapshotEvents();
+    assert.deepEqual(log.filter((event:any)=>event.type==='user/message').map((event:any)=>event.data.source.kind),['user','session-auto-resume']);
+    assert.deepEqual(log.filter((event:any)=>event.type==='turn/end').map((event:any)=>event.data.reason.kind),['aborted','completed']);
+    assert.deepEqual(log.filter((event:any)=>event.type==='goal/change').map((event:any)=>event.data.operation),['create']);
+    assert.equal(modelState?.requests.length,1,'one recovery request and no Goal dispatch');
+    assert.deepEqual(modelState?.requests[0].messages.filter((message:any)=>message.role==='user').map((message:any)=>message.source.kind),['user','session-auto-resume']);
+    assert.deepEqual(atPreStep,[{goal:disarmed,owners:['goal-round-driver']}],'one new step with only the official Goal driver');
+    assert.deepEqual(activations,[],'not even a transient Goal activation during recovery');
+    assert.deepEqual(unexpectedOwners,[],'no extra Goal driver mounted during startup');
+    assert.deepEqual(second.ctx.goals.get(resumed),disarmed,'same durable Goal, revision and zero rounds');
+    assert.deepEqual(goalOwners(second.ctx),['goal-round-driver']);
+    assert.equal(second.status().details.goalWait.mounted,'host-driver+gate');
+  } finally {
+    // Register after both compositions so their teardown precedes shared-root cleanup.
+    t.after(()=>rm(stateRoot,{recursive:true,force:true}));
+  }
 });
 
 for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {

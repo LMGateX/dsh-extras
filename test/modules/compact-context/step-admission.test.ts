@@ -129,3 +129,48 @@ test('late PTC guidance follows the native SDK and only fills its own placeholde
   complete();
   assert.deepEqual(exclusive.sections.map((row: {name: string}) => row.name), ['test:complete']);
 });
+
+test('a selected foreign environment root cannot borrow the native PTC admission proof', async t => {
+  const runtime = await createRuntime({ product: false, retry: false });
+  t.after(() => runtime.dispose());
+  const ctx = runtime.ctx;
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
+  await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
+  const { agent } = await runtime.createAgent({ sessionId: 'ptc-unverified-environment' });
+  ctx.sessionProjections.cachedSnapshot = (session: {seq: number}) => ({
+    asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
+  });
+  const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
+  const native = new PtcToolRegistry(agent.ctx, { name: 'run_code' });
+  native.mountRoot();
+  const entry = ctx.tools.get('run_code', agent);
+  assert.ok(entry);
+  const derived = { ...entry, origin: entry };
+  const snapshot = async () => {
+    const toolStep = ToolStep.capture(ctx.tools, agent);
+    const prompt = await ctx.systemPrompt.assemble({ agent, scope: agent, toolStep });
+    return { toolStep,
+      guide: prompt.sections.find((s: {name: string}) => s.name === 'tool-compact-context:guidance')?.text ?? '',
+      pressure: prompt.contexts.find((c: {name: string}) => c.name === 'tool-compact-context:pressure')?.text ?? '',
+      sdk: prompt.sections.find((s: {name: string}) => s.name === 'tools:sdk')?.text ?? '' };
+  };
+  assert.match((await snapshot()).guide, /Context management/);
+  let probes = 0;
+  const remove = agent.ctx.tools.setEnvironments({
+    register: () => () => {}, include: () => () => {},
+    get: (name: string) => name === derived.name ? derived : undefined, getAll: () => [derived],
+    bindings() { probes++; throw new Error('foreign bindings are not admission evidence'); },
+    declaredBy() { probes++; return true; },
+  });
+  const selected = await snapshot();
+  assert.equal(selected.toolStep.declarations[0], derived, 'the real Tools service selected the environment entry');
+  assert.match(selected.sdk, /\bcompact_context\b/, 'native PTC still owns SDK rendering for derived entries');
+  assert.equal(selected.guide, '');
+  assert.equal(selected.pressure, '');
+  assert.equal(probes, 0, 'Extras did not consult lookalike proof methods');
+  await remove();
+  const restored = await snapshot();
+  assert.match(restored.guide, /Context management/);
+  assert.match(restored.pressure, /Estimated context use: ~90%/);
+});

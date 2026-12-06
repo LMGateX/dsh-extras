@@ -107,7 +107,15 @@ export async function loaderFixture(t: TestContext, distribution: Distribution, 
   };
   const status = (name = distribution.name) => { const result = request('GET', { host, cookie: ownerCookie }, name); if (result.code !== 200) return { httpCode: result.code }; return JSON.parse(result.body); };
   let closed = false;
-  const dispose = async () => { if (closed) return; closed = true; await ctx.fiber.dispose(); if (dirname(root) !== resolve(tmpdir()) || !basename(root).startsWith('extras-root-lifecycle-')) throw new Error('unsafe fixture cleanup'); await rm(root, { recursive: true, force: true }); };
+  const dispose = async () => {
+    if (closed) return;
+    closed = true;
+    await ctx.fiber.dispose();
+    if (dirname(root) !== resolve(tmpdir()) || !basename(root).startsWith('extras-root-lifecycle-')) throw new Error('unsafe fixture cleanup');
+    // Native atomic writes can finish removing/renaming a temporary entry as
+    // the test tears down. Retry transient filesystem cleanup, never assertions.
+    await rm(root, { recursive: true, force: true, maxRetries: 4, retryDelay: 25 });
+  };
   t.after(dispose);
   // Native ConfigEditor owns persistence and profile reconciliation. A bare
   // Loader row has no profile writer and would leave adoption fences comparing

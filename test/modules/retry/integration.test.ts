@@ -243,6 +243,52 @@ test('published DeepSeek adapter rejects malformed tool arguments before a nativ
   } finally { await handle.dispose(); }
 });
 
+test('published pi-ai keeps bare HTTP 413 separate from provider-identified context overflow', async t => {
+  const origin = 'https://pi-retry-fixture.invalid';
+  const route = 'pi-retry-probe';
+  const model = 'gemini-test';
+  const key = 'EXTRAS_TEST_ONLY_PI_413_KEY';
+  const previous = process.env[key];
+  process.env[key] = 'offline-test-key';
+  t.after(() => { if (previous === undefined) delete process.env[key]; else process.env[key] = previous; });
+  const runtime = await createRuntime({ config: { errorCodes: ['INVALID_REQUEST', 'CONTEXT_WINDOW_EXCEEDED', 'stream_timeout'] } });
+  t.after(() => runtime.dispose());
+  const pi = await load<any>('dsh-llm-pi-ai');
+  await runtime.ctx.plugin(pi, { providers: { [route]: {
+    api: 'google-generative-ai', apiKeyEnv: key, baseURL: origin + '/v1beta', models: [{ id: model }],
+    retryPolicy: { mode: 'normal', backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } },
+  } } }).await();
+  for (const [index, [message, code]] of [
+    ['body rejected', 'INVALID_REQUEST'],
+    ['Maximum context window exceeded', 'CONTEXT_WINDOW_EXCEEDED'],
+  ].entries()) {
+    let requests = 0;
+    const fetch = t.mock.method(globalThis, 'fetch', async (input: string | URL | Request) => {
+      const url = new URL(input instanceof Request ? input.url : input);
+      assert.equal(url.origin, origin, 'offline stub refuses every other origin');
+      assert.match(url.pathname, /gemini-test:streamGenerateContent$/);
+      requests++;
+      return Response.json({ error: { message } }, { status: 413 });
+    });
+    try {
+      const handle = await runtime.ctx.agents.create({ sessionId: `pi-fixture-${index}`, agentOptions: { provider: route, model } });
+      try {
+        await runTurn(handle, 'Synthetic provider payload probe.');
+        const events = handle.agent.session.snapshotEvents();
+        const terminal = events.find((event: any) => event.type === 'turn/end')?.data.reason;
+        assert.equal(requests, 1, JSON.stringify(terminal));
+        assert.equal(terminal.kind, 'error');
+        assert.equal(terminal.error.code, code);
+        const attempt = events.find((event: any) => event.type === 'assistant/attempt');
+        const failure = attemptChunks(attempt).at(-1).reason.failure;
+        assert.equal(failure.code, code);
+        assert.equal(failure.status, 413);
+        assert.equal(events.filter((event: any) => event.type === 'llm/retry').length, 0);
+      } finally { await handle.dispose(); }
+    } finally { fetch.mock.restore(); }
+  }
+});
+
 for (const code of ['TIMEOUT', 'TRANSPORT', 'RATE_LIMIT', 'SERVER', 'EMPTY_RESPONSE']) {
   test('existing official retry code is preserved: ' + code, { timeout: 10000 }, async () => {
     await faultCase({ code, message: 'Error Code stream_timeout: description' }, { expectRetry: true, expectedCode: code });
