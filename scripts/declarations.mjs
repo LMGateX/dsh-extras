@@ -93,6 +93,7 @@ export async function writeDeclarations(root, out, {name, modules}) {
   // Runtime-only imports (e.g. migration validators) must not leak other feature declarations.
   const pending = ['extras-public-entry.d.ts', 'src/migration/index.d.ts'];
   const visited = new Set();
+  const hostImports = new Set();
   while (pending.length) {
     const key = pending.pop();
     if (visited.has(key)) continue;
@@ -105,6 +106,7 @@ export async function writeDeclarations(root, out, {name, modules}) {
       if (ts.isStringLiteral(node) && ((ts.isImportDeclaration(node.parent) || ts.isExportDeclaration(node.parent)) && node.parent.moduleSpecifier === node
         || ts.isLiteralTypeNode(node.parent) && ts.isImportTypeNode(node.parent.parent))) {
         if (node.text.startsWith('.')) references.push(node.text);
+        else if (node.text.startsWith('@deepseek-ai/')) hostImports.add(node.text.split('/')[1]);
       }
       ts.forEachChild(node, visit);
     }
@@ -123,4 +125,5 @@ export async function writeDeclarations(root, out, {name, modules}) {
   await writeFile(join(out, 'lib/migration.d.ts'), 'export * from "./types/src/migration/index.js";\n');
   // Native ModuleLoader side effect script; it does not export an apply function.
   await writeFile(join(out, 'lib/client.d.ts'), 'export {};\n');
+  return hostImports;
 }

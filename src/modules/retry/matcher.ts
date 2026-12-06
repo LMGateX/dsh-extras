@@ -52,12 +52,12 @@ const trimHorizontal = (text: string): string => text.replace(/^[ \t]+|[ \t]+$/g
  * @returns the matched identifier, or undefined to leave the failure unchanged.
  */
 export function findErrorCode(failure: FailureFact, errorCodes: readonly string[]): string | undefined {
-  if (!CARRIERS.has(failure.code) && isRecognized(failure.code)) return undefined;
+  const carrier = CARRIERS.has(failure.code);
+  if (!carrier && isRecognized(failure.code)) return undefined;
   const status = failure.status;
   if (status !== undefined && status >= 400 && status < 500 && !RETRYABLE_STATUS.has(status)) return undefined;
   const allowed = new Set(errorCodes);
-  if (!CARRIERS.has(failure.code) && allowed.has(failure.code)) return failure.code;
-  if (!CARRIERS.has(failure.code)) return undefined;
+  if (!carrier) return allowed.has(failure.code) ? failure.code : undefined;
   const message = trimHorizontal(failure.message);
   if (!isRecognized(message) && allowed.has(message)) return message;
   const outer = message.replace(/^Error Code[ \t]+/, '');

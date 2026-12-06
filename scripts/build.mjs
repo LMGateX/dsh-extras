@@ -10,7 +10,8 @@ await checkNativeHost(root);
 const source = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const rootRequire = createRequire(join(root, 'package.json'));
 const hostRequire = createRequire(rootRequire.resolve('@deepseek-ai/dsh/package.json'));
-const hostPackages = ['cosmokit', 'cordis', 'cordis-plugin-loader', 'dsh-agent', 'dsh-app-boot', 'dsh-compaction', 'dsh-goal', 'dsh-jobs', 'dsh-llm', 'dsh-system-prompt', 'dsh-token-meter', 'dsh-tools', 'dsh-ptc-runtime', 'dsh-host-webserver', 'dsh-client-connection', 'dsh-hmr', 'schemastery'];
+// Common native services/anchor lookups are not always visible to the bundler.
+const commonHostSupport = ['cordis-plugin-loader', 'dsh-app-boot', 'dsh-atomic-write', 'dsh-client-connection', 'dsh-host-webserver', 'dsh-hmr'];
 for (const { name, modules } of distributions) {
   const out = join(root, 'dist', name);
   if (dirname(out) !== join(root, 'dist')) throw new Error('Unexpected distribution output');
@@ -21,9 +22,10 @@ for (const { name, modules } of distributions) {
   const imports = modules.map((id, index) => 'import * as ' + aliases[index] + ' from "./src/modules/' + sourceDirectories[id] + '/index.ts";').join('\n');
   const modulePlugins = modules.map((id, index) => JSON.stringify(id) + ':' + aliases[index]).join(',');
   const server = imports + '\nimport {createExtrasPlugin} from "./src/runtime.ts";\nconst p=createExtrasPlugin({name:' + JSON.stringify(name) + ',moduleIds:' + JSON.stringify(modules) + ',modulePlugins:{' + modulePlugins + '}});\nexport const name=p.name,inject=p.inject,Config=p.Config,apply=p.apply;';
-  const serverBuild = await build({metafile:true, stdin: {contents: server, resolveDir: root, sourcefile: 'extras-server-entry.ts', loader: 'ts'}, outfile: join(out, 'lib/index.js'), bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['@deepseek-ai/*', 'yaml'], sourcemap: true, legalComments: 'linked'});
-  await build({entryPoints: [join(root, 'src/migration/index.ts')], outfile: join(out, 'lib/migration.js'), bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['@deepseek-ai/*', 'yaml'], sourcemap: true, legalComments: 'linked'});
-  await build({entryPoints: [join(root, 'src/migration/cli.ts')], outfile: join(out, 'lib/migrate.js'), bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['@deepseek-ai/*', 'yaml'], sourcemap: true, legalComments: 'linked'});
+  const hostBuild = {metafile: true, bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['@deepseek-ai/*', 'yaml'], sourcemap: true, legalComments: 'linked'};
+  const serverBuild = await build({...hostBuild, stdin: {contents: server, resolveDir: root, sourcefile: 'extras-server-entry.ts', loader: 'ts'}, outfile: join(out, 'lib/index.js')});
+  const migrationBuild = await build({...hostBuild, entryPoints: [join(root, 'src/migration/index.ts')], outfile: join(out, 'lib/migration.js')});
+  const cliBuild = await build({...hostBuild, entryPoints: [join(root, 'src/migration/cli.ts')], outfile: join(out, 'lib/migrate.js')});
   const hasChime = modules.includes('chime');
   const hasReasoning = modules.includes('compact-context') || modules.includes('model-policy');
   const hasModelPolicy = modules.includes('model-policy');
@@ -46,17 +48,21 @@ for (const { name, modules } of distributions) {
     + (hasHostTimezone ? 'createHostTimezoneAdapter' : 'undefined') + ');}});';
   await build({stdin: {contents: client, resolveDir: root, sourcefile: 'extras-client-entry.ts', loader: 'ts'}, outfile: join(out, 'lib/client.js'), bundle: true, platform: 'browser', format: 'iife', target: 'es2022', sourcemap: true, legalComments: 'linked'});
   await writeFile(join(out, 'cordis.patch.yml'), '# Generated from the same feature source as every Extras distribution.\n- insert:\n    - id: ' + name + '\n      name: ' + name + '\n      config: {}\n');
-  // Driver ownership detection resolves these dynamically from the installed DSH anchor.
-  const actualHostPackages = Object.values(serverBuild.metafile.outputs).flatMap(output => output.imports)
+  const actualHostPackages = [serverBuild, migrationBuild, cliBuild]
+    .flatMap(build => Object.values(build.metafile.outputs)).flatMap(output => output.imports)
     .filter(item => item.external && item.path.startsWith('@deepseek-ai/'))
     .map(item => item.path.split('/')[1]);
+  const declarationImports = await writeDeclarations(root, out, {name, modules});
+  // Feature-selected services and exact artifact checks that use the native anchor.
   const runtimeSupport = [
-    ...(modules.includes('goalWait') ? ['dsh-goal-round-driver'] : []),
-    ...(modules.includes('compact-context') ? ['dsh-tool-registry-ptc'] : []),
+    ...(modules.includes('goalWait') ? ['dsh-agent', 'dsh-goal', 'dsh-goal-round-driver', 'dsh-jobs'] : []),
+    ...(modules.includes('compact-context') ? ['dsh-agent', 'dsh-compaction', 'dsh-ptc-runtime', 'dsh-system-prompt', 'dsh-token-meter', 'dsh-tool-registry-ptc'] : []),
+    ...(hasModelPolicy ? ['dsh-agent'] : []),
+    ...(hasRetry ? ['dsh-config-editor', 'dsh-settings'] : []),
     ...(modules.some(id => ['compact-context', 'goalWait', 'retry', 'host-timezone'].includes(id)) ? ['dsh'] : []),
     ...(hasHostTimezone ? ['dsh-client-modules'] : []),
   ];
-  const selectedHostPackages = [...new Set([...hostPackages, ...actualHostPackages, ...runtimeSupport])].sort();
+  const selectedHostPackages = [...new Set([...commonHostSupport, ...actualHostPackages, ...declarationImports, ...runtimeSupport])].sort();
   const peers = Object.fromEntries(await Promise.all(selectedHostPackages.map(async pkg => {
     const fullName = '@deepseek-ai/' + pkg;
     const manifest = JSON.parse(await readFile(hostRequire.resolve(fullName + '/package.json'), 'utf8'));
@@ -99,6 +105,5 @@ for (const { name, modules } of distributions) {
       for (const file of ['provenance.json', 'UPSTREAM-LICENSE.txt']) await copyFile(join(driver, file), join(out, 'lib/driver', file));
     }
   }
-  await writeDeclarations(root, out, {name, modules});
   console.log('Built ' + name + '@' + source.version + ' [' + modules.join(', ') + ']');
 }

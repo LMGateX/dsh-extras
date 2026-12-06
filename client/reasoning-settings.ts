@@ -2,23 +2,13 @@ import { bindSection, type ConfigForm } from './forms.ts';
 import {browserSharedCompactionSource,type SharedCompactionSource} from './shared-compaction.ts';
 import {createWorkspaceCatalog,createWorkspaceScopeView,type WorkspaceCatalog} from './workspace-settings.ts';
 import { createReasoningEditor } from './reasoning.ts';
+import { createNativeModelCatalog, type NativeModelCatalogSource } from './model-catalog.ts';
 import { capabilityText, type SettingsStatus } from './settings-core.ts';
 import { useSettingsText, translateSettingsError, type SettingsLocale } from './settings-ui.ts';
 import type { CapabilityStatus } from './status.ts';
 import { MAX_REASONING_RULES, MAX_REASONING_ID_LENGTH, type CompactionReasoningRule } from '../src/modules/compact-context/reasoning-policy.ts';
 
-/** Read-only native metadata; an absent optional remote returns undefined. */
-export interface ReasoningCatalogSource { load(): Promise<unknown> | undefined; }
-
-export function createNativeModelCatalog(ctx: any): ReasoningCatalogSource {
-  let models: { catalog(): Promise<unknown> } | undefined;
-  // Cordis traces each Remote namespace independently of the root `remote` service.
-  ctx.inject(['remote.models'], (scope: any) => {
-    models = scope.get('remote.models');
-    return () => { models = undefined; };
-  });
-  return { load: () => models?.catalog() };
-}
+export type ReasoningCatalogSource = NativeModelCatalogSource;
 interface NativeEffort { id: string; name: string; description?: string; }
 interface NativeCatalogGroup { id: string; models: {id: string; reasoning?: {efforts: NativeEffort[]}}[]; }
 type MetadataNotice = '' | 'unavailable' | 'partial' | 'loaded';

@@ -30,7 +30,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const readme = await readFile(join(packageDir,'README.md'),'utf8');
   assert.ok(readme.includes(`Native npm baseline (Extras ${version})`));
   assert.ok(readme.includes(`https://github.com/LMGateX/dsh-extras/releases/download/v${version}/dsh-extras-${version}.tgz`));
-  assert.ok(readme.includes('841f76d3c51966375ebed9b25512ebce4ac02079'));
+  assert.ok(readme.includes('da0d9842537f4ce472691d53ad9467eaa5a0b0a8'));
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
   assert.equal(pkg.engines.dsh,'0.2.3-alpha.4');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
@@ -168,7 +168,10 @@ for(const {name,modules} of distributions) test('packed installable distribution
     assert.equal(Object.hasOwn(migration.LEGACY_DEFAULTS,id),false);
     assert.equal(Object.hasOwn(migration.LEGACY_PACKAGES,id),false);
   }
-  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-client-modules']),modules.includes('host-timezone'),'artifact service peer only follows selected host adapter');
+  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-client-modules']), modules.includes('host-timezone'), 'artifact service peer only follows the selected host adapter');
+  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-ptc-runtime']), modules.includes('compact-context'), 'PTC timeout runtime peer only follows compact-context');
+  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-goal-round-driver']), modules.includes('goalWait'), 'Goal driver peer only follows Goal Wait');
+  assert.ok(pkg.peerDependencies['@deepseek-ai/dsh-client-connection'], 'host status authentication uses Connection in every split');
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc']),modules.includes('compact-context'),'read-only PTC root proof is an optional peer of compact-context only');
   if (modules.includes('compact-context')) {
     assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.2.3-alpha.4');

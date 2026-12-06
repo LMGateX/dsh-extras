@@ -1,6 +1,6 @@
 import type {ConfigForm,ConfigFormSnapshot,PathOperation} from './forms.ts';
 import {useSettingsText,type SettingsLocale} from './settings-ui.ts';
-import {createNativeModelCatalog,type ReasoningCatalogSource} from './reasoning-settings.ts';
+import {createNativeModelCatalog,type NativeModelCatalogSource} from './model-catalog.ts';
 import {createWorkspaceCatalog,createWorkspaceScopeView,type WorkspaceCatalog} from './workspace-settings.ts';
 import {resolveConfig,validateConfig,type ModelSelection} from '../src/modules/model-policy/policy.ts';
 type Role='root'|'descendants';
@@ -48,7 +48,7 @@ export function createModelPolicyEditor(form:ConfigForm) {
 
 interface NativeGroup {id:string;models:{id:string;reasoning?:{efforts:{id:string;name:string}[]}}[]}
 /** The form is the module section, not the entire distribution envelope. */
-export function createModelPolicySettingsView(React:any,catalog?:ReasoningCatalogSource,locale?:SettingsLocale,workspaces?:WorkspaceCatalog) {
+export function createModelPolicySettingsView(React:any,catalog?:NativeModelCatalogSource,locale?:SettingsLocale,workspaces?:WorkspaceCatalog) {
  const h=React.createElement;const ScopeView=createWorkspaceScopeView(React,locale);
  return function ModelPolicySettings({form,runtime,workspaceId:initialWorkspaceId}:{form:ConfigForm;runtime?:any;workspaceId?:string}) {
   const t=useSettingsText(React,locale);const [editor]=React.useState(()=>createModelPolicyEditor(form));
