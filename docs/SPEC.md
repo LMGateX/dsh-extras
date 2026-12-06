@@ -26,6 +26,8 @@ For Extras 0.8.0, apply the [exact alpha.2 contract](DSH_ALPHA2_080.md). For Ext
 
 For Extras 0.9.0, retain the exact alpha.3 baseline and the seven current distributions. Apply the [root-goal refusal stop and publication amendments](AMENDMENTS.md): the separately enabled, default-off stop is the only exception to the durable goal phase rule below.
 
+For Extras 0.9.1, apply the [exact alpha.4 compatibility and release contract](DSH_ALPHA4_091.md). The stock experimental startup Session Auto Resume has distinct ownership; keep the current six modules and seven artifacts. Production installation remains excluded.
+
 ## Required deliverables
 
 1. One combined installable distribution, dsh-extras, one plugin card and unified settings grouped into four independently enabled modules.

@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-06 — Qualify exact alpha.4 and separate restart recovery from Goal Wait
+
+The [alpha.4 release contract](DSH_ALPHA4_091.md) records the source and npm evidence, new dependency and verification boundaries, and the decision to retain seven artifacts. The official experimental Session Auto Resume starts a new logged followup for interrupted ordinary sessions after restart, not Extras’ current-process Goal/job/descendant admission or terminal request recovery. Do not take ownership of or migrate the official bundle. Run actual disposable native and browser acceptance before push/release; no production install.
+
 ## 2026-12-05 — Qualify and publish the root-goal stop as 0.9.0
 
 The follow-up explicitly requests complete acceptance, push and release, but no installation into the machine’s DSH. Extras 0.9.0 adds the opt-in below; the seven distributions retain the exact DSH 0.2.3-alpha.3 baseline and all applicable [alpha.3 gates](DSH_ALPHA3_081.md). Finish the refusal matrix on both packed variants, full isolated source/typecheck/build and packed/native/browser suites, an upgrade from the verified v0.8.1 archive, and independent Standards and Spec review before publishing. Publish a matching annotated tag and seven tested archives plus `SHA256SUMS` to GitHub, then independently redownload and verify. No Actions, Extras npm publication, live installation, restart, profile mutation, or live GUI tests.
