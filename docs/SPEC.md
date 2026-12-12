@@ -28,6 +28,8 @@ For Extras 0.9.0, retain the exact alpha.3 baseline and the seven current distri
 
 For Extras 0.9.1, apply the [exact alpha.4 compatibility and release contract](DSH_ALPHA4_091.md). The stock experimental startup Session Auto Resume has distinct ownership; keep the current six modules and seven artifacts. Production installation remains excluded.
 
+For Extras 0.10.0, apply the [DSH 0.3.0-alpha.1 and settings release gates](AMENDMENTS.md#2026-12-12--extras-0100-qualify-exact-dsh-030-alpha1-and-improve-settings-layout). Exact-host qualification and a settings presentation change do not authorize changes to existing feature defaults, migration or ownership.
+
 ## Required deliverables
 
 1. One combined installable distribution, dsh-extras, one plugin card and unified settings grouped into four independently enabled modules.

@@ -106,6 +106,8 @@ test('actual emitted and packed clients carry reasoning implementation only in s
         const page = await browser.newPage(); const errors: string[] = [];
         page.on('pageerror', error => errors.push(error.message));
         await page.goto('http://127.0.0.1:' + address.port + '/' + name);
+        const openModule = async () => { if (name === 'dsh-extras') await page.getByRole('button', { name:'Expand all', exact:true }).click(); };
+        await openModule();
         const moduleId=name==='dsh-extras-model-policy'?'model-policy':'compact-context';
         const policy = page.locator('[data-module="'+moduleId+'"]').getByRole('group', {name:'Compaction-request reasoning',exact:true});
         await policy.waitFor();
@@ -124,14 +126,14 @@ test('actual emitted and packed clients carry reasoning implementation only in s
         await page.waitForFunction(async () => (await (await fetch('/fixture/shared-document')).json()).document.defaults.rules[0]?.effort === 'Opaque:MAX/Case');
         assert.deepEqual(await page.evaluate(()=>(window as any).writes),[],'canonical policy save does not mutate module participation or sibling configuration');
         assert.equal(await page.evaluate(() => (window as any).accepted().modules['compact-context'].compactTool), false);
-        await page.reload(); await policy.waitFor();
+        await page.reload(); await openModule(); await policy.waitFor();
         assert.equal(await policy.getByRole('checkbox').isChecked(), true);
         await policy.getByRole('button',{name:'Remove rule',exact:true}).click();
         await policy.getByRole('button',{name:'Save policy',exact:true}).click();
         await page.waitForFunction(async()=>(await(await fetch('/fixture/shared-document')).json()).document.revision===5);
         assert.deepEqual(await page.evaluate(async()=>(await(await fetch('/fixture/shared-document')).json()).document.defaults),{enabled:true,rules:[]},'an explicit empty policy is saved, not replaced by defaults');
         assert.deepEqual(await page.evaluate(()=>(window as any).writes),[],'both canonical saves leave all module configuration untouched');
-        await page.reload();await policy.waitFor();
+        await page.reload();await openModule();await policy.waitFor();
         await policy.getByText('No rules. Saving preserves an explicit empty list (no reasoning override).',{exact:true}).waitFor();
         assert.equal(await policy.getByRole('checkbox').isChecked(),true,'reload/navigation observes accepted canonical policy');
         await page.evaluate(() => {(window as any).pendingCatalog=true;});

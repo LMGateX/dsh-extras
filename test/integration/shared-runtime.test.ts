@@ -1,4 +1,4 @@
-/** Regressions for the shared fixtures against published alpha.4 packages, never a service facsimile. */
+/** Regressions for the shared fixtures against published 0.3.0-alpha.1 packages, never a service facsimile. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { spawnSync } from 'node:child_process';

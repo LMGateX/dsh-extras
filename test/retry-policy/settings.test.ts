@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,piProvider} from './fixture.ts';
-import {mkdir,readFile,writeFile} from 'node:fs/promises';
+import {link,mkdir,readFile,symlink,writeFile} from 'node:fs/promises';
 import {Context} from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection';
 import {mountRetrySettings} from '../../src/modules/retry/settings.ts';
@@ -26,12 +26,12 @@ test('owner can edit actual provider native policy while classifier disabled, wi
   assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:{mode:'normal',maxRetries:5,initialDelayMs:500,maxDelayMs:10000,jitterRatio:0.1}})).code,409);
 });
 
-test('retry inventory never prunes retired bundle selections in the profile manifest', async t => {
+for (const retired of ['@deepseek-ai/dsh-experimental-schedule-bundle','@deepseek-ai/dsh-deepseek-chat-import']) test('retry inventory never prunes retired bundle: '+retired, async t => {
   const f = await fixture(t);
   const target = (await f.request()).json.targets[0];
   const manifestPath = join(f.profile, 'package.json');
   const config = JSON.parse(await readFile(manifestPath, 'utf8'));
-  config.dsh.profile.bundles.push('@deepseek-ai/dsh-experimental-schedule-bundle');
+  config.dsh.profile.bundles.push(retired);
   const bytes = JSON.stringify(config, null, 1) + '\n';
   await writeFile(manifestPath, bytes);
   assert.equal((await f.request()).code, 503, 'unprovable native composition is unavailable');
@@ -157,6 +157,49 @@ test('an ignored higher patch with the wrong module name does not block a writab
   assert.equal(retryBudget(f.ctx.get('llm')!,'openai'),3);
 });
 
+test('a new HOME config override redirects native edit but Extras refuses the shared write', async t => {
+  const f = await fixture(t,{pi:true});
+  const before = await f.request();
+  const target = before.json.targets.find((row:any)=>row.provider==='deepseek-official');
+  const profilePath = join(f.profile,'cordis.patch.yml');
+  const profileBytes = await readFile(profilePath,'utf8');
+  const sharedFile = join(f.root,'externally-managed-home-patch.yml');
+  const sharedBytes = JSON.stringify([{id:target.namespace,config:{retryPolicy:{mode:'normal',maxRetries:4}}}]);
+  await writeFile(sharedFile,sharedBytes);
+  // Interleave the HOME change after route admission but before native edit acquires
+  // the profile+HOME locks. Native code still selects, reconciles and validates the layer.
+  const editor = f.ctx.get('configEditor')!;
+  const prototype = Object.getPrototypeOf(editor);
+  const edit = prototype.edit;
+  const gate = t.mock.method(prototype,'edit',async function(this:any,...args:any[]) {
+    await symlink(sharedFile,join(f.home,'cordis.patch.yml'));
+    return edit.apply(this,args);
+  });
+  const command = {targetId:target.id,expectedRevision:target.revision,policy:normalPolicy};
+  const stale = await f.request('PUT',command);
+  assert.equal(gate.mock.callCount(),1);gate.mock.restore();
+  assert.equal(stale.code,409);
+  assert.equal(retryBudget(f.ctx.get('llm')!,'deepseek-official'),4,'native reconciled HOME but Extras did not edit it');
+  const now = await f.request();
+  assert.deepEqual(now.json.targets.map((row:any)=>row.provider).sort(),['anthropic','openai'],'only the HOME-owned row is unavailable');
+  assert.equal((await f.request('PUT',command)).code,404);
+  assert.equal(await readFile(profilePath,'utf8'),profileBytes);
+  assert.equal(await readFile(sharedFile,'utf8'),sharedBytes);
+});
+
+for (const [kind,makeAlias] of [['symlink',symlink],['hardlink',link]] as const) test('a HOME '+kind+' alias cannot acquire the profile write path',async t=>{
+  const f = await fixture(t);
+  const target = (await f.request()).json.targets[0];
+  const profilePath = join(f.profile,'cordis.patch.yml');
+  const homePatch = join(f.home,'cordis.patch.yml');
+  const bytes = await readFile(profilePath,'utf8');
+  await makeAlias(profilePath,homePatch);
+  assert.equal((await f.request()).code,503);
+  assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy})).code,503);
+  assert.equal(await readFile(homePatch,'utf8'),bytes);
+  assert.equal(await readFile(profilePath,'utf8'),bytes);
+});
+
 test('the exact provider subpath rejects a foreign module that borrowed the native Config and apply', async t => {
   const f=await fixture(t,{foreignPiRow:true,piRows:[{id:'impostor',config:{provider:'openai'}}]});
   assert.ok(f.ctx.get('llm')!.listProviders().some(item=>item.id==='openai'));
@@ -256,12 +299,14 @@ test('a foreign Loader row cannot become a retry target by reusing the native pr
 test('older, unknown, and wrongly named host manifests close native policy access before inventory', async t => {
   const f=await fixture(t);
   for (const [index, [name, version, llmVersion]] of [
-    ['@deepseek-ai/dsh','0.2.2-rc.4','0.2.3-alpha.4'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.1','0.2.3-alpha.4'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.3','0.2.3-alpha.4'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.40','0.2.3-alpha.4'],
-    ['foreign-dsh','0.2.3-alpha.4','0.2.3-alpha.4'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.4','0.2.3-alpha.3'],
+    ['@deepseek-ai/dsh','0.2.2-rc.4','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.1','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.3','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.4','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.40','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.3.0-alpha.10','0.3.0-alpha.1'],
+    ['foreign-dsh','0.3.0-alpha.1','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.3.0-alpha.1','0.2.3-alpha.4'],
   ].entries()) {
     const scope=join(f.root,`synthetic-host-${index}`,'node_modules','@deepseek-ai');
     await mkdir(join(scope,'dsh'),{recursive:true});

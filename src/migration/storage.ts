@@ -10,8 +10,8 @@ const STORAGE_DIR = '.dsh-extras';
 export class MigrationOverlayError extends Error {}
 
 export function launcherOverlayPaths(profile: ProfileFacts): string[] {
-  // Alpha.2 supplies paths in argv order, never a startup patch snapshot.
-  if (Object.hasOwn(profile, 'overlays')) throw new MigrationOverlayError('legacy launcher overlay snapshot is not native alpha.3 profile evidence');
+  // The launcher supplies paths in argv order, never a startup patch snapshot.
+  if (Object.hasOwn(profile, 'overlays')) throw new MigrationOverlayError('legacy launcher overlay snapshot is not native profile evidence');
   const paths: unknown = profile.overlayPaths;
   if (paths === undefined) throw new MigrationOverlayError('launcher overlay evidence unavailable; use a native profile or explicitly supply the invocation overlays');
   if (!Array.isArray(paths) || [...paths].some(path => typeof path !== 'string' || !isAbsolute(path))) {

@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.2.3-alpha.4';
+const nativeVersion = '0.3.0-alpha.1';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -24,6 +24,7 @@ const hostZone = 'Asia/Singapore';
 
 function environment(temp: string, profile: string): NodeJS.ProcessEnv {
   return { PATH: process.env.PATH, HOME: join(temp, 'home'), DSH_HOME: join(temp, 'dsh'), DSH_PROFILE: profile,
+    DSH_PROFILE_DIR: join(temp, 'dsh', 'profiles', profile),
     XDG_CACHE_HOME: join(temp, 'cache'), XDG_CONFIG_HOME: join(temp, 'config'), XDG_DATA_HOME: join(temp, 'data'),
     XDG_STATE_HOME: join(temp, 'state'), TMPDIR: join(temp, 'tmp'), npm_config_cache: join(temp, 'npm-cache'),
     TZ: hostZone, CI: '1', NO_COLOR: '1' };
@@ -142,7 +143,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
   let host = await startHost('0', hostZone);
   const url = host.url;
   const clean = () => host.clean();
-  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact alpha.4 package');
+  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact 0.3.0-alpha.1 package');
   assert.notEqual(new URL(url).port, '3080');
   browser = await chromium.launch({ executablePath: process.env.DSH_EXTRAS_CHROMIUM, headless: true, args: ['--no-sandbox'], env: env as Record<string, string> });
   const page = await browser.newPage({ timezoneId: browserZone }); page.setDefaultTimeout(10000);
@@ -164,10 +165,16 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
       probe: await page.evaluate(() => (globalThis as any).__DSH_BOOT__.entries.filter((entry: any) => entry.id.includes('probe'))) }) + '\n' + clean(), { cause });
   }
   const dismiss = async () => { const dialog = page.getByRole('dialog', { name: 'Get started', exact: true }); if (await dialog.isVisible()) await dialog.getByRole('button', { name: 'Close', exact: true }).click(); };
-  const configure = async () => { await dismiss(); if (await page.locator('[data-package="' + name + '"]').isVisible()) return; await page.getByRole('button', { name: 'Plugins', exact: true }).click();
-    await page.getByRole('button', { name: 'View ' + name, exact: true }).click();
-    await page.getByRole('button', { name: 'Configure ' + name, exact: true }).click();
-    await page.locator('[data-package="' + name + '"]').waitFor();
+  const configure = async () => {
+    await dismiss();
+    const form = page.locator('[data-package="' + name + '"]');
+    if (!await form.isVisible()) {
+      await page.getByRole('button', { name: 'Plugins', exact: true }).click();
+      await page.getByRole('button', { name: 'View ' + name, exact: true }).click();
+      await page.getByRole('button', { name: 'Configure ' + name, exact: true }).click();
+      await form.waitFor();
+    }
+    if (name === 'dsh-extras') await form.getByRole('button', { name: 'Expand all', exact: true }).click();
   };
   const status = () => page.evaluate(async name => (await (await fetch('/extras/' + name + '/status', { credentials: 'same-origin', cache: 'no-store' })).json()), name);
   const restart = async (timeZone: string) => {

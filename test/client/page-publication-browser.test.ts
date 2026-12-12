@@ -23,6 +23,7 @@ test('emitted settings share the native wire fence and keep sibling writes curre
     browser=await chromium.launch({headless:true,executablePath:process.env.DSH_EXTRAS_CHROMIUM,args:['--no-sandbox']});
     const page=await browser.newPage();const errors:string[]=[];page.on('pageerror',error=>errors.push(error.message));
     await page.goto('http://127.0.0.1:'+address.port);
+    await page.getByRole('button',{name:'Expand all',exact:true}).click();
     const policy=page.getByRole('group',{name:'Compaction-request reasoning',exact:true});await policy.waitFor();
     const sibling=page.locator('[data-module="retry"] input[data-field="enabled"]');
     await policy.getByRole('checkbox',{name:'Enable compaction-request reasoning',exact:true}).check();

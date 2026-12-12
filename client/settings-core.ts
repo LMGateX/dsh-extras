@@ -282,7 +282,7 @@ export function createSettingsView(
 
   function ModuleSection({ root, id, runtime, liveRuntime }: { root: ConfigForm; id: ModuleId; runtime?: SettingsStatus; liveRuntime?: SettingsStatus }) {
     const t = useSettingsText(React, locale);
-    const collapse = useCollapse();
+    const collapse = useCollapse(descriptor.moduleIds.length === 1);
     const moduleLabel = t(labels[id].en, labels[id].zh);
     const form = bindSection(root, ['modules', id]);
     const snapshot = useSnapshot(form);
@@ -373,19 +373,20 @@ export function createSettingsView(
       ...(retryEditor ? [group('native-retry', t('Native provider retry', '原生提供方重试'), fields.slice(1))] : []),
     ];
     else fields = [group(id + '-settings', moduleLabel, fields)];
-    return h('section', { key: id, className: 'extras-module', 'data-module': id, 'aria-label': moduleLabel },
+    return h('section', { key: id, className: 'extras-module', 'data-module': id, 'data-expanded': collapse.expanded, 'aria-label': moduleLabel },
       h('h3', null, h('button', collapse.buttonProps, moduleLabel)),
       collapse.summary,
       h('p', { 'data-saved-enable': '', role: 'status' }, t('Saved enable intent: ', '已保存的启用意图：') + ((record(snapshot.value).enabled ?? defaultEnabled) ? t('enabled', '已启用') : t('disabled', '已禁用'))),
-      // The original custom editor already owns the same chime.enabled switch.
-      (id !== 'chime' || !chimeEditor) && flag('enabled', t('Enable ', '启用') + moduleLabel, defaultEnabled),
       h('p', { role: 'status' }, moduleStatus
-        ? [phaseText(moduleStatus.phase ?? 'Status unknown', t), moduleStatus.ready === undefined ? '' : moduleStatus.ready ? t('ready', '已就绪') : t('not ready', '未就绪'),
+        ? t('Runtime: ', '运行状态：') + [phaseText(moduleStatus.phase ?? 'Status unknown', t), moduleStatus.ready === undefined ? '' : moduleStatus.ready ? t('ready', '已就绪') : t('not ready', '未就绪'),
           moduleStatus.enabled === undefined ? '' : moduleStatus.enabled ? t('enabled', '已启用') : t('disabled', '已禁用'), translateSettingsError(moduleStatus.reason ?? '', t)].filter(Boolean).join(' · ')
         : t("Runtime status unavailable; saved configuration alone does not confirm activation.", "运行状态不可用；配置已保存并不代表功能已生效。")),
       snapshot.status !== 'ready' && h('p', { role: 'status' }, snapshot.status === 'loading' ? t("Loading configuration…", "正在加载配置…") : t("Configuration unavailable.", "配置不可用。")),
       snapshot.status === 'ready' && !snapshot.writable && h('p', { role: 'status' }, t("Read-only configuration.", "配置为只读。")),
-      h('div', collapse.bodyProps, ...fields));
+      h('div', collapse.bodyProps,
+        // The original custom editor already owns the same chime.enabled switch.
+        (id !== 'chime' || !chimeEditor) && flag('enabled', t('Enable ', '启用') + moduleLabel, defaultEnabled),
+        ...fields));
   }
 
   function Editor({ root, status: suppliedStatus }: { root: ConfigForm; status?: SettingsStatusStore }) {
@@ -400,8 +401,12 @@ export function createSettingsView(
     return h(CollapseProvider, null, h('div', { 'data-extras-settings': '', 'data-package': descriptor.packageName },
       h('style', null, SETTINGS_CSS),
       h('h2', null, t("Extras settings", "Extras 设置")),
+      h('p', { className: 'extras-layer-note' }, t(
+        'Native module settings update the current profile unless an existing shared home override owns the row.',
+        '原生模块设置会更新当前配置档；若此条目已有共享主目录覆盖，则更新该覆盖。')),
       h(CollapseActions, { t }),
-      ...descriptor.moduleIds.map(id => h(ModuleSection, { key: id, root, id, runtime, liveRuntime: remote })),
+      h('div', { className: 'extras-module-list' },
+        ...descriptor.moduleIds.map(id => h(ModuleSection, { key: id, root, id, runtime, liveRuntime: remote }))),
       report !== undefined && h('details', null, h('summary', null, t("Migration report", "迁移报告")), h('pre', null, JSON.stringify(report, null, 2)))));
   }
   function PageEditor({ form, status }: { form: ConfigPageForm; status?: SettingsStatusStore }) {

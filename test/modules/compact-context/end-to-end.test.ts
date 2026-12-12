@@ -1,9 +1,10 @@
 // @ts-nocheck — regression port from the original JavaScript suite.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { SessionId, buildSessionHeader, checkSessionLog } from '@deepseek-ai/dsh-session';
+import { Context } from '@deepseek-ai/cordis';
+import { SessionId } from '@deepseek-ai/dsh-session';
 import { Session } from '@deepseek-ai/dsh-session-store';
-import { ArraySessionData } from '@deepseek-ai/dsh-session-data';
+import PersistedSessionData from '@deepseek-ai/dsh-session-data-persisted';
 import {
   ToolCallId,
   createAssistantMessage,
@@ -14,9 +15,13 @@ import {
 import BasicCompactionEngine from '@deepseek-ai/dsh-compaction-basic';
 import { apply, Config } from '../../../src/modules/compact-context/index.ts';
 
-function realSession() {
-  const id = SessionId('compact-tool-e2e-test');
-  const session = Session.fromData(new ArraySessionData(checkSessionLog(id, buildSessionHeader(id))), { mode: 'create' });
+async function realSession(t) {
+  const host = new Context();
+  let data;
+  t.after(async () => { try { await data?.close(); } finally { await host.fiber.dispose(); } });
+  await host.plugin(PersistedSessionData).await();
+  data = await host.sessionData.create(SessionId('compact-tool-e2e-test'));
+  const session = Session.fromData(data, { mode: 'create' });
   const user = (text) => session.append(
     'user/message',
     createUserMessage({ content: [{ type: 'text', text }], source: { kind: 'user' } }),
@@ -101,8 +106,8 @@ function engineWithStubSummarizer() {
   return engine;
 }
 
-test('the model-facing tool delegates to the real native pressure policy', async () => {
-  const session = realSession();
+test('the model-facing tool delegates to the real native pressure policy', async t => {
+  const session = await realSession(t);
   session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 1000 } });
   const meter = meterFor();
   const engine = engineWithStubSummarizer();
@@ -137,8 +142,8 @@ test('the model-facing tool delegates to the real native pressure policy', async
   assert.equal(session.eventAt(session.surface.nodes[1]).data.source.kind, 'compact-checkpoint');
 });
 
-test('below the native threshold, uses the native retained-tail selection', async () => {
-  const session = realSession();
+test('below the native threshold, uses the native retained-tail selection', async t => {
+  const session = await realSession(t);
   session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 1000 } });
   const meter = meterFor(300);
   const engine = engineWithStubSummarizer();

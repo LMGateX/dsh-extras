@@ -52,12 +52,13 @@ interface BootModule { id: string; url: string }
 interface BootBatch { entries: string[]; url: string }
 
 test('the packed combined client tolerates native Session status bundle arrival failure', { timeout: 150000 }, async t => {
-  assert.equal(nativePackage.version, '0.2.3-alpha.4');
+  assert.equal(nativePackage.version, '0.3.0-alpha.1');
   const prefix = join(tmpdir(), 'dsh-chime-native-');
   const temp = await mkdtemp(prefix);
   const profile = 'chime-arrival-acceptance';
   const env = {
     PATH: process.env.PATH, HOME: join(temp, 'home'), DSH_HOME: join(temp, 'dsh'), DSH_PROFILE: profile,
+    DSH_PROFILE_DIR: join(temp, 'dsh', 'profiles', profile),
     XDG_CACHE_HOME: join(temp, 'cache'), XDG_CONFIG_HOME: join(temp, 'config'), XDG_DATA_HOME: join(temp, 'data'),
     XDG_STATE_HOME: join(temp, 'state'), XDG_RUNTIME_DIR: join(temp, 'runtime'), TMPDIR: join(temp, 'tmp'),
     npm_config_cache: join(temp, 'npm-cache'), DSH_TELEMETRY_DISABLED: '1', CI: '1', NO_COLOR: '1',
@@ -138,7 +139,7 @@ test('the packed combined client tolerates native Session status bundle arrival 
   await failed.route(new URL(batch.url, url).href, async route => {
     const response = await route.fetch();
     const body = await response.text();
-    assert.equal(body.split(registration).length, 2, 'fault replaces exactly one known alpha.4 registration');
+    assert.equal(body.split(registration).length, 2, 'fault replaces exactly one known native registration');
     await route.fulfill({ response, body: body.replace(registration, 'void ({id:`' + statusId + '`,') });
   });
   await failed.route(new URL(status.url, url).href, route => { failedStatusRequests += 1; return route.abort(); });

@@ -13,7 +13,7 @@ const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
 assert.equal(distributions.length, 7, 'combined plus six independent splits');
-assert.equal(version, '0.9.1');
+assert.equal(version, '0.10.0');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
 for(const {name,modules} of distributions) test('packed installable distribution: '+name,{timeout:120000},async t=>{
@@ -27,13 +27,19 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const packageDir=join(temp,'node_modules',name);
   const pkg=JSON.parse(await readFile(join(packageDir,'package.json'),'utf8'));
   assert.equal(pkg.version,version);assert.equal(pkg.name,name);assert.equal(pkg.private,undefined);
+  assert.deepEqual((await readdir(join(temp,'node_modules/@deepseek-ai'))).sort(), ['cosmokit','schemastery'], 'ordinary installation includes schema support, not a second host runtime');
+  for (const [peer, declared] of Object.entries(pkg.peerDependencies)) {
+    const native = JSON.parse(await readFile(hostRequire.resolve(peer + '/package.json'), 'utf8'));
+    assert.equal(declared, native.version, 'exact same native peer version for ' + peer);
+    assert.equal(pkg.peerDependenciesMeta[peer]?.optional, true, 'host-provided peer: ' + peer);
+  }
   const readme = await readFile(join(packageDir,'README.md'),'utf8');
   assert.ok(readme.includes(`Native npm baseline (Extras ${version})`));
   assert.ok(readme.includes(`https://github.com/LMGateX/dsh-extras/releases/download/v${version}/dsh-extras-${version}.tgz`));
-  assert.ok(readme.includes('da0d9842537f4ce472691d53ad9467eaa5a0b0a8'));
+  assert.ok(readme.includes('741a7ae1a55f760398cf93ae3fd9dbd97cb07e90'));
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
-  assert.equal(pkg.engines.dsh,'0.2.3-alpha.4');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
+  assert.equal(pkg.engines.dsh,'0.3.0-alpha.1');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
   assert.equal(pkg.dsh.client.platforms,undefined);assert.equal(pkg.dsh.bundle.patch,'cordis.patch.yml');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-session-controller'), modules.includes('retry') || modules.includes('chime') || modules.includes('host-timezone'), 'selected session-controller dependency does not depend on chime transitively');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-workspace-controller'), modules.includes('model-policy') || modules.includes('compact-context'), 'native workspace discovery dependency belongs only to workspace settings distributions');
@@ -129,13 +135,13 @@ for(const {name,modules} of distributions) test('packed installable distribution
       const id = '@deepseek-ai/' + hostPackage;
       const manifest = hostRequire.resolve(id + '/package.json');
       const native = JSON.parse(await readFile(manifest, 'utf8'));
-      assert.equal(native.version, '0.2.3-alpha.4');
+      assert.equal(native.version, '0.3.0-alpha.1');
       assert.ok(notice.includes(id + '@' + native.version));
       const raw = await readFile(resolve(manifest, '..', artifact));
       assert.ok(notice.includes(artifact + ' SHA-256:\n  ' + createHash('sha256').update(raw).digest('hex')));
       if (hostPackage === 'dsh-client-connection') {
         const methods = [...raw.toString().matchAll(/async call\(channel,endpoint,payload,signal\)\{assertTarget[^\n]+?return full\.result\}/g)];
-        assert.equal(methods.length, 1, 'the alpha.4 browser artifact has one audited default RPC callable');
+        assert.equal(methods.length, 1, 'the 0.3.0-alpha.1 browser artifact has one audited default RPC callable');
         assert.ok(notice.includes('Emitted callable source SHA-256 (Function.prototype.toString):\n  '
           + createHash('sha256').update(methods[0][0]).digest('hex')));
       }
@@ -174,7 +180,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.ok(pkg.peerDependencies['@deepseek-ai/dsh-client-connection'], 'host status authentication uses Connection in every split');
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc']),modules.includes('compact-context'),'read-only PTC root proof is an optional peer of compact-context only');
   if (modules.includes('compact-context')) {
-    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.2.3-alpha.4');
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-tool-registry-ptc'], '0.3.0-alpha.1');
     assert.equal(pkg.peerDependenciesMeta['@deepseek-ai/dsh-tool-registry-ptc']?.optional, true);
   }
   if (modules.includes('model-policy')) {

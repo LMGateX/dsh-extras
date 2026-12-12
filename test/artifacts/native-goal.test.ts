@@ -48,7 +48,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     // Apply the optional official package's actual published layer, not an Extras dependency or override.
     const manifestPath=requireHost.resolve(autoResumeName+'/package.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    assert.equal(manifest.version,'0.2.3-alpha.4');
+    assert.equal(manifest.version,'0.3.0-alpha.1');
     const patch=parseYaml(await readFile(join(dirname(manifestPath),manifest.dsh.bundle.patch),'utf8'));
     assert.deepEqual(patch,[{insert:[{id:'session-auto-resume',name:autoResumeName}]}]);
     const restart=sessionAutoResume===true?undefined:sessionAutoResume;

@@ -1,4 +1,4 @@
-/** Exact alpha.4 step declarations and prompt assembly with offline adapters. */
+/** Exact 0.3.0-alpha.1 step declarations and prompt assembly with offline adapters. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
@@ -6,7 +6,7 @@ import * as compactContext from '../../../src/modules/compact-context/index.ts';
 import { createRuntime } from '../retry/runtime.ts';
 import { loadHost } from '../../integration/loader-harness.ts';
 
-for (const mode of ['native', 'ptc']) test(`guidance follows the exact alpha.4 ${mode} step and live scope`, async t => {
+for (const mode of ['native', 'ptc']) test(`guidance follows the exact 0.3.0-alpha.1 ${mode} step and live scope`, async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -84,9 +84,12 @@ test('late PTC guidance follows the native SDK and only fills its own placeholde
   await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
   const { agent } = await runtime.createAgent({ sessionId: 'ptc-owned-prompt-section' });
   // Keep the pressure reading deterministic; only its admission is under test.
-  ctx.sessionProjections.cachedSnapshot = (session: {seq: number}) => ({
-    asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
-  });
+  const read = ctx.sessionProjections.getProjections.bind(ctx.sessionProjections);
+  ctx.sessionProjections.getProjections = (session: {seq: number}, keys: string[]) =>
+    keys?.length === 1 && keys[0] === 'contextPressure' ? {
+      asOfSeq: session.seq - 1, meta: { contextPressure: { registered: true, error: false, seq: session.seq - 1 } },
+      values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
+    } : read(session, keys);
   const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
   const root = new PtcToolRegistry(agent.ctx, { name: 'run_code' });
   root.mountRoot();
@@ -130,7 +133,7 @@ test('late PTC guidance follows the native SDK and only fills its own placeholde
   assert.deepEqual(exclusive.sections.map((row: {name: string}) => row.name), ['test:complete']);
 });
 
-test('a selected foreign environment root cannot borrow the native PTC admission proof', async t => {
+test('a selected foreign execution host root cannot borrow the native PTC admission proof', async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -138,9 +141,12 @@ test('a selected foreign environment root cannot borrow the native PTC admission
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
   await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
   const { agent } = await runtime.createAgent({ sessionId: 'ptc-unverified-environment' });
-  ctx.sessionProjections.cachedSnapshot = (session: {seq: number}) => ({
-    asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
-  });
+  const read = ctx.sessionProjections.getProjections.bind(ctx.sessionProjections);
+  ctx.sessionProjections.getProjections = (session: {seq: number}, keys: string[]) =>
+    keys?.length === 1 && keys[0] === 'contextPressure' ? {
+      asOfSeq: session.seq - 1, meta: { contextPressure: { registered: true, error: false, seq: session.seq - 1 } },
+      values: { contextPressure: { projectedTokens: 900, contextWindow: 1000 } },
+    } : read(session, keys);
   const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
   const native = new PtcToolRegistry(agent.ctx, { name: 'run_code' });
   native.mountRoot();
@@ -157,14 +163,14 @@ test('a selected foreign environment root cannot borrow the native PTC admission
   };
   assert.match((await snapshot()).guide, /Context management/);
   let probes = 0;
-  const remove = agent.ctx.tools.setEnvironments({
+  const remove = agent.ctx.tools.setHosts({
     register: () => () => {}, include: () => () => {},
     get: (name: string) => name === derived.name ? derived : undefined, getAll: () => [derived],
     bindings() { probes++; throw new Error('foreign bindings are not admission evidence'); },
     declaredBy() { probes++; return true; },
   });
   const selected = await snapshot();
-  assert.equal(selected.toolStep.declarations[0], derived, 'the real Tools service selected the environment entry');
+  assert.equal(selected.toolStep.declarations[0], derived, 'the real Tools service selected the execution host entry');
   assert.match(selected.sdk, /\bcompact_context\b/, 'native PTC still owns SDK rendering for derived entries');
   assert.equal(selected.guide, '');
   assert.equal(selected.pressure, '');

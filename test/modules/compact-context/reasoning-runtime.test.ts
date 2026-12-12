@@ -56,8 +56,8 @@ function header(session: Session, effort?: string): void {
 
 test('inheritance captures only the exact use-site session durable header before iteration', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LlmRuntime).await(); await ctx.plugin(SessionStore).await();
-  await ctx.plugin(PersistedSessionData).await();
+  await ctx.plugin(LlmRuntime).await(); await ctx.plugin(PersistedSessionData).await();
+  await ctx.plugin(SessionStore).await();
   const scoped = ctx.isolate('sessions'); await scoped.plugin(SessionStore).await();
   async function createSession(scope: Context, id: string) {
     const data = await scope.sessionData.create(SessionId(id));

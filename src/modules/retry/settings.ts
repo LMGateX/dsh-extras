@@ -9,6 +9,7 @@ import { isDeepStrictEqual } from 'node:util';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
+import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
 
 export interface RetryPolicyDraft {
@@ -25,7 +26,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.2.3-alpha.4';
+const HOST_VERSION = '0.3.0-alpha.1';
 const deepseekApiKey = '@deepseek-ai/dsh-llm-deepseek-api-key';
 const deepseekAccount = '@deepseek-ai/dsh-llm-deepseek-account';
 const pi = '@deepseek-ai/dsh-llm-pi-ai';
@@ -56,7 +57,7 @@ async function nativeContract(anchor: string) {
   };
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
-  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.3');
+  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.4');
   const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
   if (typeof llm.resolveRetryPolicy !== 'function' || typeof llm.LlmRuntime !== 'function' ||
       typeof include.applyEntryPatches !== 'function' || !(official.RETIRED_BUNDLES instanceof Set) ||
@@ -80,6 +81,18 @@ type NativeServices = Pick<Context, 'llm' | 'settings' | 'configEditor' | 'profi
 
 function writableProfileRows({boot,include,retiredBundles}: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
   if (!Array.isArray(profile.overlayPaths)) fail(503,unavailable);
+  // documentPath names the profile even when ConfigEditor.edit selects a HOME
+  // override. Disallow ambiguous file identities as well as higher row owners.
+  if (profile.patchPath !== join(profile.dir, boot.PROFILE_PATCH_FILENAME) ||
+      realpathSync(profile.dir) === realpathSync(profile.home)) fail(503,unavailable);
+  const patch = lstatSync(profile.patchPath, {bigint:true, throwIfNoEntry:false});
+  if (patch && (!patch.isFile() || patch.nlink !== 1n)) fail(503,unavailable);
+  const assertSeparate = (path:string) => {
+    const input = statSync(path, {bigint:true, throwIfNoEntry:false});
+    if (input ? patch && input.dev === patch.dev && input.ino === patch.ino : lstatSync(path, {throwIfNoEntry:false})) fail(503,unavailable);
+  };
+  const homePatch = join(profile.home, boot.PROFILE_PATCH_FILENAME);
+  for (const path of [homePatch,...profile.overlayPaths]) assertSeparate(path);
   // Native loadProfileDirectory/readBundlePatches can rewrite retired selections.
   // This inventory is also called for GET; inspect only the read-only primitives.
   const selected = boot.readProfileManifest('dsh', profile.dir).dsh?.profile?.bundles ?? [];
@@ -93,11 +106,14 @@ function writableProfileRows({boot,include,retiredBundles}: NativeContract, prof
     boot.assertBundlePlatform(bundle.platforms, process.platform);
     const issue = boot.evaluatePluginCompatibility(manifest, exemptions);
     if (issue && !issue.exempted) fail(503,unavailable);
-    return boot.bundlePatchPaths(dir, bundle).flatMap(path => boot.loadOverlayPatches('dsh', path));
+    return boot.bundlePatchPaths(dir, bundle).flatMap(path => {
+      assertSeparate(path);
+      return boot.loadOverlayPatches('dsh', path);
+    });
   });
   const lower = [...bundles, ...boot.loadOptionalPatches('dsh', profile.patchPath) ?? []];
   const higher = [
-    ...boot.loadOptionalPatches('dsh', join(profile.home, boot.PROFILE_PATCH_FILENAME)) ?? [],
+    ...boot.loadOptionalPatches('dsh', homePatch) ?? [],
     ...profile.overlayPaths.flatMap(path => boot.loadOverlayPatches('dsh', path)),
   ];
   // Use the same ordered composition as native ConfigEditor. Skipped name guards and
@@ -149,7 +165,7 @@ function retryProfile(config: unknown, path: readonly string[]): Fields | undefi
   return config;
 }
 
-/** Verify the stock alpha.4 pi composition, not merely its publicly constructible adapter class. */
+/** Verify the stock pi composition, not merely its publicly constructible adapter class. */
 function ownsPiRoute(adapter: object, apply: Function, provider: string, adapters: Map<unknown, unknown>): boolean {
   const options: unknown = Object.getOwnPropertyDescriptor(adapter, 'config')?.value;
   if (!plain(options)) return false;
@@ -176,7 +192,7 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
   const {llm,settings,configEditor,profileContext} = services;
   if (configEditor.documentPath !== profileContext.patchPath) fail(503,unavailable);
   // A dormant pi-ai directory entry can coexist with a foreign active adapter of the same name.
-  // The exact alpha.4 runtime's own registration map is read-only evidence on this boundary.
+  // The exact runtime's own registration map is read-only evidence on this boundary.
   const adapters: unknown = Object.getOwnPropertyDescriptor(llm, 'adapters')?.value;
   if (Object.getPrototypeOf(llm) !== contract.llm.LlmRuntime.prototype || !(adapters instanceof Map)) fail(503,unavailable);
   const writable = writableProfileRows(contract, profileContext);
@@ -232,7 +248,7 @@ function updatePolicy(config: Fields, path: readonly string[], policy: RetryPoli
 }
 /** Root-level hook keeps provider settings editable when the classifier is disabled. */
 export function mountRetrySettings(ctx: Context, distribution: string): void {
-  // Connection.admit delegates to the registered alpha.4 authentication service.
+  // Connection.admit delegates to the registered native authentication service.
   ctx.inject(['webServer','connection','connection.authentication','settings','configEditor','profileContext','llm'], routeCtx => {
     const services = routeCtx as any;
     let live = true;

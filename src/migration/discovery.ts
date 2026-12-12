@@ -15,7 +15,7 @@ export interface NativeDiscoveryFacade {
   resolveBundleDir(binName: string, packageName: string, installAnchor: string, profileDir: string): string;
   loadOverlayPatches(binName: string, file: string): unknown[];
   composeEntries(layers: unknown[][], warn?: (message: string) => void): Values[];
-  /** Optional on the injected source-test facade; mandatory in the real alpha.3 helper. */
+  /** Optional on the injected source-test facade; mandatory on the anchored native helper. */
   assertBundlePlatform?(platforms: unknown, platform: NodeJS.Platform): void;
   evaluatePluginCompatibility?(manifest: Values, exemptions: Record<string, string[]>): {exempted?: boolean} | undefined;
   readProfileVersionExemptions?(profileDir: string): Record<string, string[]>;
@@ -149,7 +149,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
   }
   const native = facade;
   if (!host.nativeMigration && (typeof native.bundlePatchPaths !== 'function' || typeof native.assertBundlePlatform !== 'function' || typeof native.evaluatePluginCompatibility !== 'function' || typeof native.readProfileVersionExemptions !== 'function' || typeof native.PROFILE_COMPATIBILITY_FILENAME !== 'string')) {
-    throw new Error('read-only alpha.3 profile package identity helper unavailable');
+    throw new Error('read-only native profile package identity helper unavailable');
   }
   const layer = async (path: string, optional = false): Promise<unknown[]> => {
     await text(path, optional);

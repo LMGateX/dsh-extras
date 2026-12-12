@@ -61,7 +61,7 @@ export async function loaderFixture(t: TestContext, distribution: Distribution, 
     const targetPackage = join(profile, 'node_modules', name);
     await mkdir(targetPackage, { recursive: true });
     await writeFile(join(targetPackage, 'package.json'), JSON.stringify({
-      name, version: '0.9.1', type: 'module', main: 'index.js', engines: { dsh: '0.2.3-alpha.4' },
+      name, version: '0.10.0', type: 'module', main: 'index.js', engines: { dsh: '0.3.0-alpha.1' },
     }));
     await writeFile(join(targetPackage, 'index.js'), 'export function apply() { throw Error("fixture must use the MemoryLoader implementation"); }\n');
   }

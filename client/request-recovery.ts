@@ -24,12 +24,15 @@ export function createRequestRecoverySource(rowId:string,fetcher:typeof fetch=fe
 interface Attempt {key:string;operationId:string;pending?:Promise<RecoveryReceipt>;receipt?:RecoveryReceipt;}
 /** A turn error also represents preparation/tool/hook failures. Only a durable
  * model finish(error) immediately closed by this exact terminal step proves origin.
- * Outline remains the head proof; this contiguous public window proves origin only. */
+ * The outline supplies positive head proof; a newer observed turn disproves it. */
 function terminalModelFailure(window:any,turn:any):boolean {
  const entries=window?.entries;if(!Array.isArray(entries))return false;
  const terminalSeq=turn?.end?.seq;
- const index=entries.findLastIndex((entry:any)=>entry.type==='event'&&entry.event?.type==='turn/end'&&entry.event.seq===terminalSeq&&entry.event.data?.turn===turn?.turn);
- if(index<0)return false;
+ // A stopped native projection may retain an old outline. Do not query or act
+ // on it when the event window already shows a later turn, even a still-open one.
+ const index=entries.findLastIndex((entry:any)=>entry.type==='event'&&(entry.event?.type==='turn/start'||entry.event?.type==='turn/end'));
+ const last=entries[index]?.event;
+ if(last?.type!=='turn/end'||last.seq!==terminalSeq||last.data?.turn!==turn?.turn)return false;
  let seq=terminalSeq-1;let step:number|undefined;let failure:any;
  for(let i=index-1;i>=0;i--){
   const entry=entries[i];const event=entry?.event;

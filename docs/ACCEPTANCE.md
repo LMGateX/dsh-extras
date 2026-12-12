@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.10.0 run the [0.3.0-alpha.1 release gates](AMENDMENTS.md#2026-12-12--extras-0100-qualify-exact-dsh-030-alpha1-and-improve-settings-layout), including UI-2 on the revised combined and split forms, and an isolated native upgrade from published 0.9.1. No production installation.
+
 For Extras 0.9.1, apply A4-S/D/P/R/SAFE from the [exact alpha.4 contract](DSH_ALPHA4_091.md) in addition to applicable earlier feature, migration and safety gates. Do not reuse historical host/browser observations as alpha.4 passes.
 
 For Extras 0.9.0, execute the [root-goal refusal and publication gates](AMENDMENTS.md) in addition to applicable alpha.3 gates below. Verify both combined and standalone Goal-wait archives and an isolated upgrade from v0.8.1. No production installation.

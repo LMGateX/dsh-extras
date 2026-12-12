@@ -20,76 +20,34 @@ export interface BreakdownReading {
   readonly messageTokens: number;
 }
 
-/** The projection service face this plugin reads; optional in a composition. */
-interface ProjectionReader {
-  snapshot(session: Session, keys?: readonly string[]): {
-    readonly values?: {
-      readonly contextPressure?: {
-        readonly projectedTokens?: number;
-        readonly pressureTokens?: number;
-        readonly contextWindow?: number;
-      };
-      readonly contextBreakdown?: {
-        readonly systemTokens?: number;
-        readonly toolsTokens?: number;
-        readonly messageTokens?: number;
-      };
-    };
-  };
-  cachedSnapshot?(session: Session, keys?: readonly string[]): {
-    readonly asOfSeq: number;
-    readonly values?: {
-      readonly contextPressure?: {
-        readonly projectedTokens?: number;
-        readonly pressureTokens?: number;
-        readonly contextWindow?: number;
-      };
-    };
-  } | undefined;
+/** Read only the selected hot State Map cell. A stopped unit still exposes its
+ * accepted prefix, not a current reading, even when the outer cut is current. */
+function currentProjection<K extends 'contextPressure' | 'contextBreakdown'>(ctx: Context, session: Session, key: K) {
+  const cut = ctx.get('sessionProjections')?.getProjections(session, [key]);
+  const meta = cut?.meta[key];
+  if (!cut || !meta?.registered || meta.error || meta.seq !== cut.asOfSeq || cut.asOfSeq !== session.seq - 1) return undefined;
+  return cut.values[key];
 }
 
-/**
- * Read the newest next-request prompt estimate and route capacity.
- * Prefers the token meter's projection (O(1), provider-anchored), falls back
- * to a full measurement when projections are unavailable, and degrades to an
- * empty reading rather than breaking prompt assembly. The optional pressure
- * line passes `measure: false` so a hidden line never pays an O(surface) scan
- * on every prompt assembly.
- *
- * With `cached`, prefer the registry's already-driven client view when it has
- * consumed the whole log, and materialize history only when the cell is absent
- * or trailing. Prompt assembly uses it because that line is a hint; exact tool
- * readings keep the snapshot path. The registry drives cells synchronously
- * from `session/event`, so a current cell costs a few map reads instead of a
- * full materialization pass over every projection unit.
- */
+/** The optional hint reads only the selected projection, never the whole surface.
+ * Explicit tool reads may fall back to a native measurement without route capacity. */
 export function readPressure(
   ctx: Context,
   session: Session,
-  options: { readonly measure?: boolean; readonly cached?: boolean } = {},
+  options: { readonly measure?: boolean } = {},
 ): PressureReading {
-  const projections = ctx.get('sessionProjections') as ProjectionReader | undefined;
-  if (projections !== undefined && projections !== null) {
-    try {
-      const cached = options.cached === true && typeof projections.cachedSnapshot === 'function'
-        ? projections.cachedSnapshot(session, ['contextPressure'])
-        : undefined;
-      // The cursor before the next event: a current cell has consumed it.
-      const snapshot = cached !== undefined && cached.asOfSeq === session.seq - 1
-        ? cached
-        : projections.snapshot(session, ['contextPressure']);
-      const value = snapshot?.values?.contextPressure;
-      const tokens = value?.projectedTokens ?? value?.pressureTokens;
-      const window = value?.contextWindow;
-      if (typeof tokens === 'number' && tokens >= 0 && typeof window === 'number' && window > 0) {
-        return { tokens, window, source: 'provider' };
-      }
-      if (typeof tokens === 'number' && tokens >= 0) {
-        return { tokens, source: 'provider' };
-      }
-    } catch {
-      // The projection may not be registered or materialized yet; measure instead.
+  try {
+    const value = currentProjection(ctx, session, 'contextPressure');
+    const tokens = value?.projectedTokens ?? value?.pressureTokens;
+    const window = value?.contextWindow;
+    if (typeof tokens === 'number' && tokens >= 0 && typeof window === 'number' && window > 0) {
+      return { tokens, window, source: 'provider' };
     }
+    if (typeof tokens === 'number' && tokens >= 0) {
+      return { tokens, source: 'provider' };
+    }
+  } catch {
+    // Missing or failed projection service; explicit callers may still measure.
   }
   if (options.measure === false) return { source: 'unknown' };
   try {
@@ -107,11 +65,8 @@ export function readPressure(
  * registers that projection. This is an estimate, not a billing record.
  */
 export function readBreakdown(ctx: Context, session: Session): BreakdownReading | undefined {
-  const projections = ctx.get('sessionProjections') as ProjectionReader | undefined;
-  if (projections === undefined || projections === null) return undefined;
   try {
-    const snapshot = projections.snapshot(session, ['contextBreakdown']);
-    const value = snapshot?.values?.contextBreakdown;
+    const value = currentProjection(ctx, session, 'contextBreakdown');
     if (value === undefined) return undefined;
     return {
       systemTokens: typeof value.systemTokens === 'number' ? value.systemTokens : 0,

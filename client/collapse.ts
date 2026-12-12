@@ -10,11 +10,11 @@ export function createSettingsCollapse(React: any, locale?: SettingsLocale) {
     const [registry] = React.useState(() => new Set<(next: boolean) => void>());
     return h(context().Provider, { value: registry }, children);
   }
-  function useCollapse() {
+  function useCollapse(initiallyExpanded = true) {
     const registry = React.useContext(context());
     const t = useSettingsText(React, locale);
     const [summary, setSummary] = React.useState({ dirty: false, errors: 0 });
-    const [expanded, setExpanded] = React.useState(true);
+    const [expanded, setExpanded] = React.useState(initiallyExpanded);
     const body = React.useRef(null);
     const button = React.useRef(null);
     const id = React.useId();
@@ -44,7 +44,7 @@ export function createSettingsCollapse(React: any, locale?: SettingsLocale) {
     }, []);
     return {
       expanded,
-      summary: h('span', { 'data-collapse-summary': '', role: 'status' },
+      summary: h('span', { 'data-collapse-summary': summary.errors ? 'error' : summary.dirty ? 'draft' : 'clean', role: 'status' },
         [summary.dirty ? t('Unsaved changes', '有未保存的更改') : t('No pending draft', '无待保存草稿'),
           summary.errors ? t('Errors: ', '错误：') + summary.errors : ''].filter(Boolean).join(' · ')),
       buttonProps: { ref: button, type: 'button', 'aria-expanded': expanded, 'aria-controls': id, onClick: () => change(!expanded) },

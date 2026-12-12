@@ -1,4 +1,4 @@
-/** Native 0.2.3-alpha.4 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.3.0-alpha.1 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -23,6 +23,7 @@ class CaptureAdapter extends llm.LlmAdapter {
   calls: any[] = [];
   windows: Record<string, number> = {};
   overflowNext = false;
+  inputTokens?: number;
   toolNext: string | undefined;
   defaultEffort: string | undefined;
   async resolveModel(provider: string, model: string) {
@@ -49,12 +50,13 @@ class CaptureAdapter extends llm.LlmAdapter {
     yield { type: 'block-start', index: 0, blockType: 'text' };
     yield { type: 'text-delta', index: 0, text };
     yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+    if (this.inputTokens !== undefined) yield { type: 'usage', usage: { inputTokens: this.inputTokens, outputTokens: 8 } };
     yield { type: 'finish', reason: { kind: 'stop' } };
   }
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.2.3-alpha.4');
+  assert.equal(runtimeVersion, '0.3.0-alpha.1');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -94,6 +96,22 @@ function assertTransaction(f: any, afterSeq: number, generation: number) {
   assert.ok(f.agent.session.surface.replaceGeneration > generation);
   return { start: starts[0], summary: summaries[0], end: ends[0] };
 }
+
+test('native context_status and prompt hint report a current projected sample without issuing a request', async t => {
+  const f = await fixture(t, { plugin: { compactTool: true, statusTool: true, pressureContext: true } });
+  const status = () => f.ctx.tools.get('context_status', f.agent).execute({ include_policy: false, include_breakdown: true },
+    { agent: f.agent, signal: signal() });
+  assert.equal((await status()).source, 'surface', 'no provider usage yet');
+  f.adapter.inputTokens = 900000;
+  await runTurn(f.turns, 'A synthetic usage sample.');
+  const current = await status();
+  assert.equal(current.source, 'provider'); assert.equal(current.window, 1000000);
+  assert.ok(current.tokens >= 900000); assert.equal(current.percent, 90);
+  assert.ok(current.messageTokens > 0);
+  const prompt = await f.ctx.systemPrompt.assemble({ scope: f.agent, agent: f.agent });
+  assert.match(prompt.contexts.find((row: {name: string}) => row.name === 'tool-compact-context:pressure')?.text ?? '', /~90%/);
+  assert.equal(f.adapter.calls.length, 1); assert.equal(f.summaries().length, 0);
+});
 
 test('native prompt admission retires compact guidance after unload without rewriting history', async t => {
   const f = await fixture(t, { plugin: { compactTool: true, guidance: true } });

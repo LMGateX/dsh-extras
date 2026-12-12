@@ -240,6 +240,7 @@ test('all seven actual packed settings localize, retain drafts and use native th
           try {
             await page.goto(origin+'/'+name+'?locale='+locale);
             await page.locator('[data-package]').waitFor();
+            if (ids.length > 1) await page.getByRole('button',{name:locale==='en'?'Expand all':'全部展开',exact:true}).click();
             await run(page);
             assert.deepEqual(await page.evaluate(()=>(window as any).unload()),{form:0,locale:0},'unload releases form and locale subscriptions');
             assert.deepEqual(errors,[],name+': no browser errors');

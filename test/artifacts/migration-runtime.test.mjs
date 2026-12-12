@@ -72,7 +72,7 @@ async function consumer() {
     // A consumer-visible package must never replace the explicit host's Cordis.
     const shadow=join(process.cwd(),'node_modules','@deepseek-ai','cordis');
     await mkdir(shadow,{recursive:true});
-    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.2.0-alpha.3',type:'module',exports:'./index.js'}));
+    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.2.0-alpha.4',type:'module',exports:'./index.js'}));
     await writeFile(join(shadow,'index.js'),"throw new Error('consumer shadow Cordis must not execute');");
     assert.equal(local.resolve('@deepseek-ai/cordis'),join(shadow,'index.js'));
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:true});
@@ -90,27 +90,27 @@ async function consumer() {
     // intentionally missing/incompatible anchors; no replacement owner internals.
     host.nativeMigration=native;
     const savedAnchor=host.profileContext.installAnchor;
-    for(const kind of ['missing','unsupported-version','prior-cordis','unsupported-root','unsupported-isolate','foreign-context']) {
+    for(const kind of ['missing','unsupported-version','prior-cordis','prior-cordis-alpha.3','unsupported-root','unsupported-isolate','foreign-context']) {
       const out=join(process.cwd(),'anchors',kind); await mkdir(out,{recursive:true});
       const fakeAnchor=join(out,'package.json'); await writeFile(fakeAnchor,JSON.stringify({name:'incompatible-host',type:'module'}));
       const scope=join(out,'node_modules','@deepseek-ai'); await mkdir(scope,{recursive:true});
       await symlink(dirname(hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver/package.json')),join(scope,'dsh-goal-round-driver'),'dir');
       if(kind!=='missing') {
         const cordis=join(scope,'cordis');await mkdir(cordis,{recursive:true});
-        await writeFile(join(cordis,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:kind==='unsupported-version'?'99.0.0':kind==='prior-cordis'?'4.2.0-alpha.2':'4.2.0-alpha.3',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+        await writeFile(join(cordis,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:kind==='unsupported-version'?'99.0.0':kind==='prior-cordis'?'4.2.0-alpha.2':kind==='prior-cordis-alpha.3'?'4.2.0-alpha.3':'4.2.0-alpha.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
         const root=kind==='unsupported-root'?'undefined':'Symbol.for("cordis.root")';
         const isolate=kind==='unsupported-isolate'?'undefined':'Symbol.for("cordis.isolate")';
         await writeFile(join(cordis,'index.js'),`export class Context {static root=${root};static isolate=${isolate}}`);
       }
       host.profileContext.installAnchor=fakeAnchor;
-      await refusal(kind==='missing' ? /anchored Cordis runtime unavailable/ : kind==='unsupported-version'||kind==='prior-cordis' ? /unsupported anchored Cordis version/ : /anchored Cordis Context\/root shape/);
+      await refusal(kind==='missing' ? /anchored Cordis runtime unavailable/ : kind==='unsupported-version'||kind.startsWith('prior-cordis') ? /unsupported anchored Cordis version/ : /anchored Cordis Context\/root shape/);
     }
     host.profileContext.installAnchor=savedAnchor; delete host.nativeMigration;
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:true});
     console.log('PASS missing, unsupported version/isolate, and foreign anchored Context refused');
 
     host.nativeMigration=native;
-    for(const kind of ['driver-version','driver-previous-rc','driver-previous-alpha','driver-bytes','loader-version','loader-prior','loader-missing','loader-foreign']) {
+    for(const kind of ['driver-version','driver-previous-rc','driver-previous-alpha','driver-previous-alpha.4','driver-bytes','loader-version','loader-prior','loader-prior-alpha.3','loader-missing','loader-foreign']) {
       const out=join(process.cwd(),'anchors',kind), scope=join(out,'node_modules','@deepseek-ai');
       await mkdir(scope,{recursive:true});
       const fakeAnchor=join(out,'package.json');await writeFile(fakeAnchor,JSON.stringify({name:'unverified-artifact-host',type:'module'}));
@@ -119,7 +119,7 @@ async function consumer() {
       if(kind.startsWith('driver-')) {
         await symlink(dirname(hostRequire.resolve('@deepseek-ai/cordis-plugin-loader/package.json')),join(scope,'cordis-plugin-loader'),'dir');
         const dir=join(scope,'dsh-goal-round-driver');await mkdir(dir);
-        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.3':'0.2.3-alpha.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.3':kind==='driver-previous-alpha.4'?'0.2.3-alpha.4':'0.3.0-alpha.1',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
         const path=hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver');
         await writeFile(join(dir,'index.js'),wrongDriverVersion ? await readFile(path) :
           'globalThis[Symbol.for("unverified-packed-driver-evaluated")]=true;export * from '+JSON.stringify(pathToFileURL(path).href)+';');
@@ -127,7 +127,7 @@ async function consumer() {
         await symlink(dirname(hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver/package.json')),join(scope,'dsh-goal-round-driver'),'dir');
         if(kind!=='loader-missing') {
           const dir=join(scope,'cordis-plugin-loader');await mkdir(dir);
-          await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis-plugin-loader',version:kind==='loader-version'?'99.0.0':kind==='loader-prior'?'1.2.0-alpha.2':'1.2.0-alpha.3',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+          await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis-plugin-loader',version:kind==='loader-version'?'99.0.0':kind==='loader-prior'?'1.2.0-alpha.2':kind==='loader-prior-alpha.3'?'1.2.0-alpha.3':'1.2.0-alpha.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
           await writeFile(join(dir,'index.js'),kind==='loader-foreign'?'export default class Loader {}':'export {default} from '+JSON.stringify(pathToFileURL(hostRequire.resolve('@deepseek-ai/cordis-plugin-loader')).href)+';');
         }
       }
@@ -178,7 +178,7 @@ for(const {name} of distributions) test('packed public anchored runtime ownershi
   const temp=await mkdtemp(join(tmpdir(),'ex-migration-runtime-'));
   t.after(async()=>{assert.ok(temp.startsWith(join(tmpdir(),'ex-migration-runtime-')));await rm(temp,{recursive:true,force:true});});
   for(const part of ['home','dsh','profile','cache','config','data','tmp'])await mkdir(join(temp,part),{recursive:true});
-  const env={PATH:process.env.PATH,HOME:join(temp,'home'),DSH_HOME:join(temp,'dsh'),DSH_PROFILE_DIR:join(temp,'profile'),XDG_CONFIG_HOME:join(temp,'config'),XDG_DATA_HOME:join(temp,'data'),XDG_CACHE_HOME:join(temp,'cache'),npm_config_cache:join(temp,'cache','npm'),TMPDIR:join(temp,'tmp')};
+  const env={PATH:process.env.PATH,HOME:join(temp,'home'),DSH_HOME:join(temp,'dsh'),DSH_PROFILE:'extras-test',DSH_PROFILE_DIR:join(temp,'profile'),XDG_CONFIG_HOME:join(temp,'config'),XDG_DATA_HOME:join(temp,'data'),XDG_CACHE_HOME:join(temp,'cache'),npm_config_cache:join(temp,'cache','npm'),TMPDIR:join(temp,'tmp')};
   await writeFile(join(temp,'package.json'),JSON.stringify({name:'runtime-consumer',private:true,type:'module'}));
   const archive=join(artifacts,name+'-'+version+'.tgz');
   execFileSync('npm',['install','--ignore-scripts','--omit=optional','--legacy-peer-deps','--no-audit','--no-fund',archive],{cwd:temp,env,stdio:'pipe',timeout:90000});

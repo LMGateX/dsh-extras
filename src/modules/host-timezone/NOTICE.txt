@@ -2,21 +2,21 @@ Host time-zone privacy adapter — original DSH Extras implementation.
 Copyright (c) 2026 LMGateX. MIT License; see the distribution LICENSE.
 
 The exact-version adapter includes minimal function anchors and replacement
-forms derived from DeepSeek Harness 0.2.3-alpha.4 session-controller and schedule
+forms derived from DeepSeek Harness 0.3.0-alpha.1 session-controller and schedule
 client artifacts, plus an exact callable-source compatibility expectation from
 client-connection. Native installation files are read only and are not rewritten.
-Source: https://github.com/deepseek-ai/deepseek-harness/tree/da0d9842537f4ce472691d53ad9467eaa5a0b0a8
+Source: https://github.com/deepseek-ai/deepseek-harness/tree/741a7ae1a55f760398cf93ae3fd9dbd97cb07e90
 
-Audited npm package: @deepseek-ai/dsh-api-session-controller@0.2.3-alpha.4
+Audited npm package: @deepseek-ai/dsh-api-session-controller@0.3.0-alpha.1
   Source function: src/client/time-zone.ts resolvedClientTimeZone().
   lib/client.js SHA-256:
-  874f685a322c7b38870ee895027ac9d4bd88ee03bb20a0028a396c6093abce80
-Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.2.3-alpha.4
+  342d90e4843ff89d91e6fba1d7ad9749f102bb375480667a6197025466230054
+Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.3.0-alpha.1
   Source function: src/client/editor-timing.ts defaultTiming(); replacement uses
   its existing startInZone() formatter and preserves explicit/stored rules.
   lib/client.js SHA-256:
   c76488af806f3792aff4ae518a9a042be3b85fb45c55a594c10164732cb4483f
-Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.2.3-alpha.4
+Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.3.0-alpha.1
   Source callable: src/client/rpc.ts createWebConnectionRpc().call, the default
   installed by src/client/index.ts installConnection(). The selected client
   adapter checks its exact emitted source; the raw browser pin covers its closure.

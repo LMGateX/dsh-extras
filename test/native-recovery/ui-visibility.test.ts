@@ -98,6 +98,10 @@ for(const distribution of ['dsh-extras-retry','dsh-extras'])test('real native Tu
  state={...state,events:turn(1,1,'error'),turnOutline:[{turn:1,seq:10,prompt:'',response:''},{turn:3,seq:70,prompt:'',response:''}]};
  await refresh();await expect(page.locator('[data-turn-tail]')).toHaveCount(1);await expect(page.locator('[data-request-recovery]')).toHaveCount(0);
  state={...state,turnOutline:[]};await refresh();await expect(page.locator('[data-request-recovery]')).toHaveCount(0);
+ for(const later of [[event('turn/start',30,{turn:2})],turn(2,3)]){
+  state={...state,events:[...turn(1,1,'error'),...later],turnOutline:[{turn:1,seq:10,prompt:'',response:''}]};
+  await refresh();await expect(page.locator('[data-request-recovery]'),'a stopped outline contradicting newer history is not head evidence').toHaveCount(0);
+ }
  assert.equal(reads,0,'unknown head and cancelled/historical turns stay silent');
  state={...state,events:[...turn(1,1,'error'),...turn(2,3,'error')],turnOutline:undefined};await refresh();
  await expect.poll(()=>reads).toBe(1);

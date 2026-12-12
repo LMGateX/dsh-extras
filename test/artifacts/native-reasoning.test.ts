@@ -10,6 +10,7 @@ import { createRuntime, runTurn, llm } from '../modules/retry/runtime.ts';
 import { loadHost, loaderFixture, response, until } from '../integration/loader-harness.ts';
 
 const root = resolve(import.meta.dirname, '../..');
+const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const version = JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 const unpack = promisify(execFile);
 
@@ -20,7 +21,7 @@ test('packed ' + packageName + ' policy changes native summary effort with agent
     assert.equal(dirname(temp), root); assert.ok(basename(temp).startsWith('.sandbox-packed-reasoning-'));
     await rm(temp, { recursive: true, force: true });
   });
-  await unpack('tar', ['-xzf', join(root, 'artifacts', packageName + '-' + version + '.tgz'), '-C', temp]);
+  await unpack('tar', ['-xzf', join(artifacts, packageName + '-' + version + '.tgz'), '-C', temp]);
   const entry = await import(pathToFileURL(join(temp, 'package/lib/index.js')).href) as FeaturePlugin;
   const runtime = await createRuntime({ product: false, retry: false }); t.after(() => runtime.dispose());
   const ctx = runtime.ctx;

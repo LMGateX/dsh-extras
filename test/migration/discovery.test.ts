@@ -7,7 +7,7 @@ import { tmpdir } from 'node:os';
 import { pathToFileURL } from 'node:url';
 import test, { type TestContext } from 'node:test';
 import { inspectMigration, type NativeDiscoveryFacade } from '../../src/migration/discovery.ts';
-import { rollbackMigration, runMigration } from '../../src/migration/engine.ts';
+import { dryRunMigration, rollbackMigration, runMigration } from '../../src/migration/engine.ts';
 import { profilePaths } from '../../src/migration/storage.ts';
 import type { Distribution, LoaderEntry, NativeMigrationHost, Values } from '../../src/migration/types.ts';
 
@@ -268,6 +268,45 @@ test('verified npm aliases retain actual bundle/module identities and startup su
 });
 
 const nativeBoot = () => import(pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-app-boot')).href);
+
+test('prior exact-version split cannot mount on the new host, but a live prior owner still blocks handover', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const retryTarget: Distribution = {...target, moduleIds: ['retry']};
+  const split = { id: 'old-split-row', name: 'dsh-extras-retry' };
+  await f.pkg('dsh-extras', '0.10.0', [], {declares:{engines:{dsh:'0.3.0-alpha.1'}}});
+  await f.pkg(split.name, '0.9.1', [], {declares:{engines:{dsh:'0.2.3-alpha.4'}}});
+  await f.patch([{insert:[targetRow, split]}]);
+  const before = await snapshot(f.root);
+  assert.equal((await dryRunMigration(f.host, retryTarget)).decisions[0]?.phase, 'fresh');
+  f.host.loader.entries = () => [{id: split.id, options: split, fiber: {state: 2}}];
+  const blocked = (await dryRunMigration(f.host, retryTarget)).decisions[0];
+  assert.equal(blocked?.phase, 'conflict');
+  assert.match(blocked?.reason ?? '', /another Extras distribution/);
+  assert.deepEqual(await snapshot(f.root), before);
+});
+
+test('offline preflight leaves the retired chat-import selection for native boot to normalize', async t => {
+  const f = await fixture(t);
+  f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
+  delete f.host.nativeMigration;
+  const retired = '@deepseek-ai/dsh-deepseek-chat-import';
+  (f.manifest.dsh as {profile: {bundles: string[]}}).profile.bundles.push(retired);
+  await f.save();
+  const before = await snapshot(f.root);
+  const retryTarget: Distribution = {...target, moduleIds: ['retry']};
+  const plan = await dryRunMigration(f.host, retryTarget);
+  assert.equal(plan.decisions[0]?.phase, 'conflict');
+  assert.ok(plan.problems.some(problem => problem.includes(retired)));
+  assert.deepEqual(await snapshot(f.root), before);
+  // Only the native launcher is allowed to normalize even an obsolete selection.
+  const boot = await nativeBoot();
+  boot.loadProfileDirectory('test', f.dir, f.host.profileContext.installAnchor);
+  const after = JSON.parse(await readFile(join(f.dir, 'package.json'), 'utf8'));
+  assert.deepEqual(after.dsh.profile.bundles, []);
+  assert.equal((await dryRunMigration(f.host, retryTarget)).decisions[0]?.phase, 'fresh');
+});
 
 test('first declared bundle insertion fixes the version and immutable inputs of every bare row', async t => {
   const f = await fixture(t);

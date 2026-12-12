@@ -13,7 +13,8 @@ const root = resolve(import.meta.dirname, '../..');
 const version = process.env.DSH_EXTRAS_ARTIFACT_VERSION ?? JSON.parse(await readFile(join(root, 'package.json'), 'utf8')).version;
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 function environment(temp) {
-  return {PATH:process.env.PATH, HOME:join(temp,'home'), DSH_HOME:join(temp,'dsh-home'), TMPDIR:join(temp,'tmp'), XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), npm_config_cache:join(temp,'npm-cache'), CI:'1', NO_COLOR:'1'};
+  const dshHome=join(temp,'dsh-home');
+  return {PATH:process.env.PATH, HOME:join(temp,'home'), DSH_HOME:dshHome, DSH_PROFILE:'standalone', DSH_PROFILE_DIR:join(dshHome,'profiles','standalone'), TMPDIR:join(temp,'tmp'), XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), npm_config_cache:join(temp,'npm-cache'), CI:'1', NO_COLOR:'1'};
 }
 function run(temp, command, args) {
   const result = spawnSync(command,args,{cwd:temp,env:environment(temp),encoding:'utf8',timeout:120000,maxBuffer:8*1024*1024});
@@ -133,6 +134,8 @@ for(const {name,modules} of distributions) test('standalone public import, guard
 test('native pnpm peer-auto-install-disabled profile launches standalone installed CLI',{timeout:240000},async t=>{
   const temp=await disposable(t);
   const hostManifest=JSON.parse(await readFile(anchor,'utf8'));
+  assert.equal(hostManifest.name,'@deepseek-ai/dsh');
+  assert.equal(hostManifest.version,'0.3.0-alpha.1');
   const cli=resolve(anchor,'..',hostManifest.bin.dsh);
   const initialized=succeeds(run(temp,process.execPath,[cli,'--profile','standalone','--from-default-profile','web','--dump-config']),'initialize actual native profile');
   assert.match(initialized,/web-app/);
@@ -168,7 +171,7 @@ test('packed overlay inputs follow launcher order and fence every recovery invoc
   const name='dsh-extras-retry'; const {temp,bin}=await consumer(t,name);
   await migrationProfile(temp,name);
   // Launcher composition must prove the peer package exists; an uninstalled
-  // same-name row does not own any module under alpha.3's package routing.
+  // same-name row does not own any module under native package routing.
   const peerDir=join(temp,'node_modules','dsh-extras');
   await mkdir(peerDir,{recursive:true});
   const peerManifest=execFileSync('tar',['-xOf',join(artifacts,'dsh-extras-'+version+'.tgz'),'package/package.json']);

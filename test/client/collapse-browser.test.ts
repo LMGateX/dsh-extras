@@ -80,6 +80,20 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
       const pageErrors: string[] = []; page.on('pageerror', error => pageErrors.push(error.message));
       for(const {name} of distributions){
         await page.goto(origin+'/'+name+'?locale=en');await page.locator('[data-package]').waitFor();
+        const headings = page.locator('[data-module] > h3 button');
+        if (name === 'dsh-extras') {
+          assert.deepEqual(await headings.evaluateAll(nodes => nodes.map(node => node.getAttribute('aria-expanded'))),
+            Array(await headings.count()).fill('false'), 'combined settings open as an overview');
+          const firstPair = () => headings.evaluateAll(nodes => nodes.slice(0, 2).map(node => node.getBoundingClientRect().top));
+          const narrow = await firstPair(); assert.ok(narrow[1]! > narrow[0]!, 'narrow panes stack module cards');
+          await page.setViewportSize({width:960,height:800});
+          const wide = await firstPair(); assert.equal(wide[1], wide[0], 'wide panes show two modules per row');
+          // A split pane can be narrow even when the native shell is wide.
+          await page.locator('#root').evaluate(root => { root.style.width = '340px'; });
+          const pane = await firstPair(); assert.ok(pane[1]! > pane[0]!);
+          assert.ok(await page.locator('#root').evaluate(root => root.scrollWidth <= root.clientWidth + 1));
+          await page.getByRole('button',{name:'Expand all',exact:true}).click();
+        } else assert.equal(await headings.getAttribute('aria-expanded'), 'true', 'standalone opens its selected module');
         const section=page.locator('[data-module="retry"]');
         const control=section.locator('[data-field="providers"] textarea');await control.fill('UNSAVED/Exact');
         const identity=await control.elementHandle();
@@ -143,6 +157,7 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
       }
       if(delivery==='emitted') {
         await page.goto(origin+'/slot-fixture?locale=en');
+        await page.getByRole('button',{name:'Expand all',exact:true}).click();
         await page.locator('[data-editor-slot="model"]').waitFor();
         await page.locator('[data-editor-slot="retry"]').waitFor();
         const model=page.locator('[data-module="model-policy"]');

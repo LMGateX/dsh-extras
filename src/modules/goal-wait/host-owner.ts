@@ -202,7 +202,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // stock/foreign fiber. Detach before dispose to avoid Loader's self-disable
     // commit. Never registry.delete(callback): foreign fibers may share it.
     if (!restoreTicket || fiber !== restoreTicket.candidate || !live(fiber) || fiber.state !== 0) return;
-    // Loader 1.2.0-alpha.3 lib/index.js:1049-1065 otherwise reattaches entry during dispose.
+    // Loader 1.2.0-alpha.4 lib/index.js:1049-1065 otherwise reattaches entry during dispose.
     // Isolate only this candidate's public parent metadata; the original context
     // and every active/foreign fiber remain untouched.
     fiber.parent = fiber.parent.extend({ [Entry.key]: undefined });
@@ -225,9 +225,9 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // Prefer the native profile's installation anchor, not a possibly shadowed peer tree.
     const profile = ctx.get('profileContext') as { installAnchor?: string } | undefined;
     const requireHost = createRequire(profile?.installAnchor ?? requireExtras.resolve('@deepseek-ai/dsh/package.json'));
-    if (requireHost(nativeName + '/package.json').version !== '0.2.3-alpha.4'
-      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.0-alpha.3'
-      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.0-alpha.3'
+    if (requireHost(nativeName + '/package.json').version !== '0.3.0-alpha.1'
+      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.0-alpha.4'
+      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.0-alpha.4'
       || createHash('sha256').update(readFileSync(requireHost.resolve(nativeName))).digest('hex') !== driverDigest) {
       throw new Error('Unavailable: unverified native driver/Cordis artifact');
     }

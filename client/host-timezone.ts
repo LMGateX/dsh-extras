@@ -1,4 +1,4 @@
-/** Exact served-web alpha.4 page admission. No browser-zone sampling or payload rewriting. */
+/** Exact served-web 0.3.0-alpha.1 page admission. No browser-zone sampling or payload rewriting. */
 import { disposeHandle } from './scope.ts';
 import { useSettingsText, type SettingsLocale } from './settings-ui.ts';
 
@@ -20,11 +20,11 @@ interface PageLatch {
 const PROTOCOL = 'dsh-extras.host-timezone.v1';
 const PAGE = '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__';
 const LATCH = '__DSH_EXTRAS_HOST_TIMEZONE_GUARD_V1__';
-const NATIVE_VERSION = '0.2.3-alpha.4';
+const NATIVE_VERSION = '0.3.0-alpha.1';
 const CONNECTION = '@deepseek-ai/dsh-client-connection';
 const TARGETS = ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-schedule'];
 const FAILURE = 'host-timezone: reload this page before sending time-bearing requests';
-// alpha.4 published browser artifact 46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc.
+// 0.3.0-alpha.1 published browser artifact 46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc.
 // Actual installConnection callable SHA-256 cdc2f2cf439765f8fb5e6d100d54a4cd9cdf2d34fc174801d39800f05e244b55.
 // Exact native callable source, not a name/arity assertion or a caller-owned toString method.
 const STOCK_CALL = "async call(channel,endpoint,payload,signal){assertTarget(channel,endpoint);const rpcId=brandString(randomUuid());const message={type:`client-request`,rpcId,method:endpoint,payload};const response=await send(`${channel}/${endpoint}`.slice(1),{method:`POST`,headers:{\"content-type\":`application/json`},body:JSON.stringify(message),...signal===void 0?{}:{signal}});if(!response.ok)throw new Error(`transport failure for ${channel}/${endpoint}: HTTP ${response.status}`);const full=response.headers.get(`content-type`)?.split(`;`,1)[0]?.trim().toLowerCase()===`multipart/form-data`?await parseBinaryResponse(response):parseConnectionResponse(await response.json());signal?.throwIfAborted();if(full.rpcId!==rpcId)throw new Error(`rpcId mismatch for ${endpoint}: sent ${rpcId}, got ${full.rpcId}`);return full.result}";
@@ -75,7 +75,7 @@ function installRefusal(connection: any, rpc: any): boolean {
     }
     const owner = Object.getOwnPropertyDescriptor(connection, 'rpc');
     if (!owner || !('value' in owner) || owner.value !== rpc || !owner.writable && !owner.configurable) return false;
-    // Native alpha.4 Connection owns a replaceable data field. Do not mutate frozen foreign RPCs.
+    // Native 0.3.0-alpha.1 Connection owns a replaceable data field. Do not mutate frozen foreign RPCs.
     const descriptors = Object.getOwnPropertyDescriptors(rpc);
     descriptors.call = { value: refusal, enumerable: descriptor?.enumerable ?? true, configurable: false, writable: false };
     shadow = Object.create(Object.getPrototypeOf(rpc), descriptors);

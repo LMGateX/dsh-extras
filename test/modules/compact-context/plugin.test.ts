@@ -122,8 +122,10 @@ function makeHarness({
     get(service) {
       if (service !== 'sessionProjections') return undefined;
       return {
-        snapshot() {
+        getProjections(session, [key]) {
           return {
+            asOfSeq: session.seq - 1,
+            meta: { [key]: { registered: true, error: false, seq: session.seq - 1 } },
             values: {
               contextPressure: {
                 projectedTokens: current.projected,
@@ -438,99 +440,46 @@ test('the status tool still measures when the projection is unavailable', async 
   assert.equal(counted.count, 1);
 });
 
-test('the pressure line reads the already-driven projection instead of materializing', () => {
-  const harness = makeHarness({ projected: 800, window: 1000, pressureContext: true });
-  let cached = 0;
-  let snapshots = 0;
-  harness.ctx.get = (service) => (service === 'sessionProjections'
-    ? {
-        cachedSnapshot(session) {
-          cached += 1;
-          return { asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 800, contextWindow: 1000 } } };
-        },
-        snapshot() {
-          snapshots += 1;
-          return { values: {} };
-        },
-      }
-    : undefined);
-  const text = harness.contexts[0].text({ agent: { session: harness.session } });
-  assert.match(text, /~80% of the window/);
-  assert.equal(cached, 1);
-  assert.equal(snapshots, 0);
-});
-
-test('the pressure line re-materializes a trailing cached cell', () => {
-  const harness = makeHarness({ projected: 800, window: 1000, pressureContext: true });
-  let cached = 0;
-  let snapshots = 0;
-  harness.ctx.get = (service) => (service === 'sessionProjections'
-    ? {
-        cachedSnapshot(session) {
-          cached += 1;
-          return { asOfSeq: session.seq - 2, values: { contextPressure: { projectedTokens: 800, contextWindow: 1000 } } };
-        },
-        snapshot() {
-          snapshots += 1;
-          return { values: { contextPressure: { projectedTokens: 800, contextWindow: 1000 } } };
-        },
-      }
-    : undefined);
-  const text = harness.contexts[0].text({ agent: { session: harness.session } });
-  assert.match(text, /~80% of the window/);
-  assert.equal(cached, 1);
-  assert.equal(snapshots, 1);
-});
-
-test('the pressure line materializes once when no driven cell exists yet', () => {
-  const harness = makeHarness({ projected: 800, window: 1000, pressureContext: true });
-  let cached = 0;
-  let snapshots = 0;
-  harness.ctx.get = (service) => (service === 'sessionProjections'
-    ? {
-        cachedSnapshot() {
-          cached += 1;
-          return undefined;
-        },
-        snapshot() {
-          snapshots += 1;
-          return { values: { contextPressure: { projectedTokens: 800, contextWindow: 1000 } } };
-        },
-      }
-    : undefined);
-  const text = harness.contexts[0].text({ agent: { session: harness.session } });
-  assert.match(text, /~80% of the window/);
-  assert.equal(cached, 1);
-  assert.equal(snapshots, 1);
-});
-
-test('the status tool keeps the exact snapshot when a cached view also exists', async () => {
-  const harness = makeHarness({ projected: 80000, window: 200000 });
-  let cached = 0;
-  let snapshots = 0;
-  harness.ctx.get = (service) => (service === 'sessionProjections'
-    ? {
-        cachedSnapshot(session) {
-          cached += 1;
-          return { asOfSeq: session.seq - 1, values: { contextPressure: { projectedTokens: 200, contextWindow: 200000 } } };
-        },
-        snapshot() {
-          snapshots += 1;
-          return { values: { contextPressure: { projectedTokens: 80000, contextWindow: 200000 } } };
-        },
-      }
-    : undefined);
-  const result = await harness.tool('context_status').execute(
-    { include_policy: false },
-    {
-      agent: { session: harness.session, options: { provider: 'test', model: 'test' } },
-      signal: new AbortController().signal,
+test('prompt pressure reads only the selected hot unit and never the persisted header cache', () => {
+  const harness = makeHarness({ pressureContext: true });
+  const measured = countMeasures(harness);
+  let reads = 0;
+  harness.ctx.get = service => service !== 'sessionProjections' ? undefined : {
+    getProjections(session, keys) {
+      reads++; assert.equal(session, harness.session);
+      assert.deepEqual(keys, ['contextPressure']);
+      return { asOfSeq: session.seq - 1, meta: { contextPressure: { registered: true, error: false, seq: session.seq - 1 } },
+        values: { contextPressure: { projectedTokens: 800, contextWindow: 1000 } } };
     },
-  );
-  assert.equal(result.ok, true);
-  assert.equal(result.tokens, 80000);
-  assert.equal(cached, 0);
-  assert.equal(snapshots, 1);
+    getProjectionsFromCache() { assert.fail('a header-only cache cannot prove live pressure'); },
+  };
+  assert.match(harness.contexts[0].text({ agent: { session: harness.session } }), /~80% of the window/);
+  assert.equal(reads, 1); assert.equal(measured.count, 0);
+});
+
+for (const fault of ['missing', 'stopped', 'released', 'trailing-key', 'trailing-cut']) test('pressure and breakdown reject ' + fault + ' projection data', async () => {
+  const harness = makeHarness({ pressureContext: true });
+  const measured = countMeasures(harness);
+  const reads = [];
+  harness.ctx.get = service => service !== 'sessionProjections' ? undefined : {
+    getProjections(session, [key]) {
+      reads.push(key);
+      const seq = session.seq - 1;
+      return { asOfSeq: fault === 'trailing-cut' ? seq - 1 : seq,
+        meta: fault === 'missing' ? {} : { [key]: { registered: fault !== 'released', error: fault === 'stopped', seq: fault === 'trailing-key' ? seq - 1 : seq } },
+        values: { contextPressure: { projectedTokens: 980, contextWindow: 1000 },
+          contextBreakdown: { systemTokens: 20, toolsTokens: 40, messageTokens: 920 } } };
+    },
+  };
+  const agent = { session: harness.session, options: {} };
+  assert.equal(harness.contexts[0].text({ agent }), '');
+  assert.equal(measured.count, 0);
+  const status = await harness.tool('context_status').execute({ include_policy: false, include_breakdown: true },
+    { agent, signal: new AbortController().signal });
+  assert.equal(status.source, 'surface'); assert.equal(status.tokens, 800);
+  assert.equal(status.window, undefined); assert.equal(status.systemTokens, undefined);
+  assert.equal(measured.count, 1);
+  assert.deepEqual(reads, ['contextPressure', 'contextPressure', 'contextBreakdown']);
 });
 
 test('rejects arguments because the native policy owns selection', async () => {
@@ -748,7 +697,7 @@ test('the optional pressure line does not measure the whole surface when project
   const harness = makeHarness({ pressureContext: true });
   let measured = 0;
   harness.ctx.get = (service) => (service === 'sessionProjections'
-    ? { snapshot() { return { values: {} }; } }
+    ? { getProjections() { return { meta: {}, values: {} }; } }
     : undefined);
   harness.ctx.tokenMeter.measure = () => {
     measured += 1;

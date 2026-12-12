@@ -21,8 +21,8 @@ const cli = join(dirname(dshManifest), dshPackage.bin.dsh);
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 
-function environment(temp: string): NodeJS.ProcessEnv {
-  return { PATH: process.env.PATH, HOME:temp, DSH_HOME:join(temp,'dsh-home'), TMPDIR:process.env.TMPDIR, XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), XDG_STATE_HOME:join(temp,'state'), npm_config_cache:join(temp,'npm-cache'), DSH_TELEMETRY_DISABLED:'1', CI:'1', NO_COLOR:'1' };
+function environment(temp: string, profile = 'acceptance'): NodeJS.ProcessEnv {
+  return { PATH: process.env.PATH, HOME:temp, DSH_HOME:join(temp,'dsh-home'), DSH_PROFILE:profile, DSH_PROFILE_DIR:join(temp,'dsh-home','profiles',profile), TMPDIR:process.env.TMPDIR, XDG_CACHE_HOME:join(temp,'cache'), XDG_CONFIG_HOME:join(temp,'config'), XDG_DATA_HOME:join(temp,'data'), XDG_STATE_HOME:join(temp,'state'), npm_config_cache:join(temp,'npm-cache'), DSH_TELEMETRY_DISABLED:'1', CI:'1', NO_COLOR:'1' };
 }
 
 const catalogFixture = {
@@ -50,7 +50,7 @@ async function refreshNativeCatalog(page: import('@playwright/test').Page, edito
   ]);
   assert.equal(response.status(), 200);
   const { result } = await response.json();
-  assert.equal(result?.ok, true, 'native alpha.4 must admit models/catalog');
+  assert.equal(result?.ok, true, 'native 0.3.0-alpha.1 must admit models/catalog');
   assert.ok(Array.isArray(result.value?.groups), 'native catalog must contain provider groups');
   const model = result.value.groups.find((group: { id: string }) => group.id === catalogFixture.provider)
     ?.models.find((entry: { id: string }) => entry.id === catalogFixture.model);
@@ -65,7 +65,7 @@ async function chooseAdvertisedEffort(selector: import('@playwright/test').Locat
   await expect(exactInput).toHaveValue(id);
 }
 
-async function native(temp: string, args: string[], env = environment(temp)) {
+async function native(temp: string, args: string[], env = environment(temp, args[args.indexOf('--profile')+1])) {
   try { return (await run(process.execPath, [cli, ...args], { cwd:temp, env, timeout:120000, maxBuffer:8*1024*1024 })).stdout; }
   catch (error: any) { throw new Error('Native DSH failed: ' + args.join(' ') + '\n' + String(error.stdout ?? '') + String(error.stderr ?? ''), {cause:error}); }
 }
@@ -102,7 +102,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   page.on('console',message=>{if(message.type()==='error')errors.push((message.location().url ? new URL(message.location().url).pathname + ': ' : '') + message.text().split('\n')[0]!.slice(0,500));});
   await page.goto(url);await page.waitForFunction(()=>Boolean((globalThis as any).__DSH_BOOT__));
   const boot = await page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { release: { version: string }; entries: { id: string; immediately?: boolean; inject: string[]; url: string }[] });
-  assert.equal(boot.release.version, '0.2.3-alpha.4');
+  assert.equal(boot.release.version, '0.3.0-alpha.1');
   for (const id of ['ui-slots', 'ui-primitives', 'ui-dockkit']) {
     assert.equal(boot.entries.find(entry => entry.id === '@deepseek-ai/dsh-client-' + id)?.immediately, true, id + ' is a native dynamic client plugin');
   }
@@ -130,6 +130,27 @@ test('native CLI installs packed combined distribution into isolated web profile
   assert.equal(moduleStatus.body.modules['model-policy'].phase,'disabled');
   assert.equal(moduleStatus.body.modules['host-timezone'].enabled,false);
   assert.equal(moduleStatus.body.modules['host-timezone'].phase,'disabled');
+  const overview = page.locator('[data-plugin-row-detail="dsh-extras#dsh-extras"] [data-extras-settings]');
+  await expect(overview).toBeVisible();
+  await expect(overview.locator('h3 > button[aria-expanded="false"]')).toHaveCount(6);
+  const screenshots = process.env.DSH_EXTRAS_NATIVE_UI_SCREENSHOTS;
+  if (screenshots) await mkdir(screenshots, {recursive:true});
+  for (const [size, width, height] of [['desktop',1280,900],['narrow',390,844]] as const) {
+    await page.setViewportSize({width,height});
+    await expect(overview).toBeVisible();
+    const first = overview.locator('[data-module]').first();
+    if (size === 'narrow') await first.locator('h3 button').press('Enter');
+    await overview.getByRole('heading',{name:'Extras settings',exact:true}).evaluate(el => el.scrollIntoView({block:'start'}));
+    const layout = await overview.evaluate(el => {
+      const bounds = el.getBoundingClientRect();
+      return {width:el.clientWidth, scroll:el.scrollWidth, left:bounds.left, right:bounds.right, viewport:innerWidth};
+    });
+    assert.ok(layout.width > 0 && layout.scroll <= layout.width + 1 && layout.left >= -1 && layout.right <= layout.viewport+1,
+      'native '+size+' settings must fit their pane: '+JSON.stringify(layout));
+    if (screenshots) await page.screenshot({path:join(screenshots,'manager-'+size+'.png')});
+    if (size === 'narrow') await first.locator('h3 button').press('Enter');
+  }
+  await page.setViewportSize({width:1280,height:900});
   await page.getByRole('button',{name:'Expand all',exact:true}).click();
   console.log('Native module phases:',Object.fromEntries(Object.entries(moduleStatus.body.modules).map(([id,value])=>[id,(value as any).phase])));
   const patchFile=join(environment(temp).DSH_HOME!,'profiles',profile,'cordis.patch.yml');
@@ -323,7 +344,7 @@ async function splitWebFixture(t: TestContext, suffix: string, moduleId: string)
   // including the caller's explicit disposable TMPDIR.
   const temp = await mkdtemp(join(tmpdir(), 'sw-'));
   const profile = 'isolated';
-  const env: NodeJS.ProcessEnv = { ...environment(temp), TMPDIR: join(temp, 'tmp'), XDG_STATE_HOME: join(temp, 'state'), DSH_PROFILE: profile };
+  const env: NodeJS.ProcessEnv = { ...environment(temp, profile), TMPDIR: join(temp, 'tmp'), XDG_STATE_HOME: join(temp, 'state'), DSH_PROFILE: profile };
   await mkdir(env.TMPDIR!, { recursive: true });
   const name = 'dsh-extras-' + suffix;
   let browser: Awaited<ReturnType<typeof chromium.launch>> | undefined;

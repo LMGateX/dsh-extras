@@ -545,7 +545,7 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
           const agent = context.agent;
           if (agent === undefined || agent === null) return '';
           if (!admission.allows(context, compact)) return '';
-          return pressureText(readPressure(contextForAgent(ctx, agent), agent.session, { measure: false, cached: true }), {
+          return pressureText(readPressure(contextForAgent(ctx, agent), agent.session, { measure: false }), {
             notifyAtRatio: next.notifyAtRatio,
             pressureStep: next.pressureStep,
           }, next.compactTool);

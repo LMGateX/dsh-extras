@@ -73,7 +73,7 @@ globalThis.fetch = (async () => { throw new Error('Integration tests forbid netw
 interface CoreModules { Context: new () => any; llm: any }
 const [cordis, llmModule] = await Promise.all([load<any>('cordis'), load<any>('dsh-llm')]);
 const core = await Promise.all([
-  'dsh-system-prompt', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection',
+  'dsh-system-prompt', 'dsh-session-data-persisted', 'dsh-session-store', 'dsh-session-projection',
   'dsh-agent', 'dsh-llm', 'dsh-tools', 'dsh-agent-loop',
 ].map((name) => load<any>(name)));
 const officialRetry = await load<any>('dsh-llm-retry');

@@ -7,10 +7,10 @@ import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-pro
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 
-const VERSION = '0.2.3-alpha.4';
+const VERSION = '0.3.0-alpha.1';
 const fingerprints = {
-  'dsh-tools': '3b8f1eb4419406390707d41177561ec316ffab0c6d6accca8e7b074f8e1a3296',
-  'dsh-tool-registry-ptc': 'd7322b007ee1614e382ef04cb1d696264e8abe81c6403f9418b8e5c216fee139',
+  'dsh-tools': '836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2',
+  'dsh-tool-registry-ptc': 'db4acbe7220ab4b9dbff6b7ecf1865b70a6ea78221a23edb01cb46db00667f4c',
 } as const;
 type Scope = AssembleContext['scope'];
 type Step = AssembleContext['toolStep'];
