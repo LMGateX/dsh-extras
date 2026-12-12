@@ -44,10 +44,10 @@ export function createSettingsCollapse(React: any, locale?: SettingsLocale) {
     }, []);
     return {
       expanded,
-      summary: h('span', { 'data-collapse-summary': summary.errors ? 'error' : summary.dirty ? 'draft' : 'clean', role: 'status' },
+      summary: h('span', { id: id + '-summary', 'data-collapse-summary': summary.errors ? 'error' : summary.dirty ? 'draft' : 'clean', role: 'status' },
         [summary.dirty ? t('Unsaved changes', '有未保存的更改') : t('No pending draft', '无待保存草稿'),
           summary.errors ? t('Errors: ', '错误：') + summary.errors : ''].filter(Boolean).join(' · ')),
-      buttonProps: { ref: button, type: 'button', 'aria-expanded': expanded, 'aria-controls': id, onClick: () => change(!expanded) },
+      buttonProps: { ref: button, type: 'button', 'aria-expanded': expanded, 'aria-controls': id, 'aria-describedby': summary.dirty || summary.errors ? id + '-summary' : undefined, onClick: () => change(!expanded) },
       bodyProps: { ref: body, id, hidden: !expanded, 'data-collapse-body': '' },
     };
   }

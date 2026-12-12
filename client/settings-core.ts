@@ -224,14 +224,14 @@ export function createSettingsView(
         h('button', { type: 'button', disabled: disabled || draft.conflict, onClick: () => { void editor.reset(); } }, t("Reset to inherited", "恢复继承值"))));
   }
 
-  function Switch({ form, field, label, fallback = false }: { form: ConfigForm; field: string; label: string; fallback?: boolean }) {
+  function Switch({ form, field, label, fallback = false, header = false }: { form: ConfigForm; field: string; label: string; fallback?: boolean; header?: boolean }) {
     const t = useSettingsText(React, locale);
     const snapshot = useSnapshot(form);
     const [busy, setBusy] = React.useState(false);
     const [error, setError] = React.useState('');
     const value = record(snapshot.value)[field];
-    return h('div', null,
-      h('label', null, h('input', {
+    return h('div', {className: header ? 'extras-enable-control' : undefined},
+      h('label', {title: header ? label : undefined}, h('input', {
         type: 'checkbox', 'data-field': field, checked: typeof value === 'boolean' ? value : fallback,
         disabled: busy || snapshot.status !== 'ready' || !snapshot.writable || snapshot.revision === undefined,
         onChange: async (event: any) => {
@@ -244,7 +244,7 @@ export function createSettingsView(
           } catch { setError('Could not save. Check the connection and retry.'); }
           finally { setBusy(false); }
         },
-      }), ' ', label),
+      }), ' ', h('span', {className: header ? 'extras-sr-only' : undefined}, label)),
       error && h('p', { role: 'alert' }, translateSettingsError(error, t)));
   }
 
@@ -288,6 +288,18 @@ export function createSettingsView(
     const snapshot = useSnapshot(form);
     const moduleStatus = runtime?.modules?.[id];
     const defaultEnabled = id !== 'model-policy' && id !== 'host-timezone';
+    const enabled = record(snapshot.value).enabled;
+    const onOff = (on: boolean) => on ? t('enabled', '已启用') : t('disabled', '已禁用');
+    const preference = snapshot.status !== 'ready' || (enabled !== undefined && typeof enabled !== 'boolean')
+      ? t('Configuration: unknown', '配置：未知')
+      : enabled === undefined ? t('Default: ', '默认值：') + onOff(defaultEnabled)
+      : t('Configuration: ', '配置：') + onOff(enabled);
+    const ordinary = moduleStatus?.phase === 'active' && moduleStatus.enabled === true && moduleStatus.ready === true
+      || moduleStatus?.phase === 'disabled' && moduleStatus.enabled === false && moduleStatus.ready === false;
+    const evidence = moduleStatus && [phaseText(moduleStatus.phase ?? 'Status unknown', t),
+      !ordinary && moduleStatus.ready !== undefined && (moduleStatus.ready ? t('ready', '已就绪') : t('not ready', '未就绪')),
+      !ordinary && moduleStatus.enabled !== undefined && onOff(moduleStatus.enabled),
+      translateSettingsError(moduleStatus.reason ?? '', t)].filter(Boolean).join(' · ');
     const hostTimezone = liveRuntime?.modules?.[id]?.details?.hostTimezone;
     const hostDisabled = liveRuntime?.modules?.[id]?.phase === 'disabled';
     const text = (field: TextField, label: string, hint?: string) => h(TextControl, { key: field, form, field, label, hint });
@@ -375,18 +387,16 @@ export function createSettingsView(
     else fields = [group(id + '-settings', moduleLabel, fields)];
     return h('section', { key: id, className: 'extras-module', 'data-module': id, 'data-expanded': collapse.expanded, 'aria-label': moduleLabel },
       h('h3', null, h('button', collapse.buttonProps, moduleLabel)),
+      // Chime retains its single custom editor switch; other module switches remain reachable when collapsed.
+      (id !== 'chime' || !chimeEditor) && h(Switch, {form, field:'enabled', label:t('Enable ', '启用') + moduleLabel, fallback:defaultEnabled, header:true}),
       collapse.summary,
-      h('p', { 'data-saved-enable': '', role: 'status' }, t('Saved enable intent: ', '已保存的启用意图：') + ((record(snapshot.value).enabled ?? defaultEnabled) ? t('enabled', '已启用') : t('disabled', '已禁用'))),
-      h('p', { role: 'status' }, moduleStatus
-        ? t('Runtime: ', '运行状态：') + [phaseText(moduleStatus.phase ?? 'Status unknown', t), moduleStatus.ready === undefined ? '' : moduleStatus.ready ? t('ready', '已就绪') : t('not ready', '未就绪'),
-          moduleStatus.enabled === undefined ? '' : moduleStatus.enabled ? t('enabled', '已启用') : t('disabled', '已禁用'), translateSettingsError(moduleStatus.reason ?? '', t)].filter(Boolean).join(' · ')
+      h('p', { 'data-saved-enable': '', role: 'status' }, preference),
+      h('p', { role: 'status' }, evidence
+        ? (liveRuntime ? t('Runtime: ', '运行状态：') : t('Recorded status (not live): ', '记录的状态（非实时）：')) + evidence
         : t("Runtime status unavailable; saved configuration alone does not confirm activation.", "运行状态不可用；配置已保存并不代表功能已生效。")),
       snapshot.status !== 'ready' && h('p', { role: 'status' }, snapshot.status === 'loading' ? t("Loading configuration…", "正在加载配置…") : t("Configuration unavailable.", "配置不可用。")),
       snapshot.status === 'ready' && !snapshot.writable && h('p', { role: 'status' }, t("Read-only configuration.", "配置为只读。")),
-      h('div', collapse.bodyProps,
-        // The original custom editor already owns the same chime.enabled switch.
-        (id !== 'chime' || !chimeEditor) && flag('enabled', t('Enable ', '启用') + moduleLabel, defaultEnabled),
-        ...fields));
+      h('div', collapse.bodyProps, ...fields));
   }
 
   function Editor({ root, status: suppliedStatus }: { root: ConfigForm; status?: SettingsStatusStore }) {

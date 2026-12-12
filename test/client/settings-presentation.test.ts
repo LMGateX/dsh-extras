@@ -24,7 +24,7 @@ test('host timezone has a default-off switch and explicit full-page reload limit
   assert.match(html, /请求时区跟随 DSH 本机/);
   assert.match(html, /完整重新加载页面/);
   assert.match(html, /已打开的页面/);
-  assert.match(html, /已保存的启用意图：已禁用/);
+  assert.match(html, /默认值：已禁用/);
   // React 19 emits stylesheet text raw; count actual inputs, not CSS attribute selectors.
   const checkboxes = html.match(/<input\b[^>]*\stype="checkbox"[^>]*>/gu) ?? [];
   assert.equal(checkboxes.length,1);

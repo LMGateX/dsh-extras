@@ -60,9 +60,11 @@ function ok(exe, args) {
 }
 const argsForAdd = (host, archive) => [host.cli,'plugin','--profile',profile,'add',archive,
   '--ignore-scripts','--no-optional','--config.auto-install-peers=false'];
+function parseRows(host, output) {
+  return host.parse(String(output), {customTags:[{tag:'tag:yaml.org,2002:js',resolve: value => value}]});
+}
 function dump(host, ...args) {
-  return host.parse(String(ok(process.execPath, [host.cli, '--profile', profile, ...args, '--dump-config'])),
-    {customTags:[{tag:'tag:yaml.org,2002:js',resolve: value => value}]});
+  return parseRows(host, ok(process.execPath, [host.cli, '--profile', profile, ...args, '--dump-config']));
 }
 const settings = {
   goalWait: {strategy:'replacement', stopOnCyberPolicy:true, waitForJobs:false, waitForSubagents:false, maxHoldMs:173},
@@ -104,7 +106,7 @@ function checkSkipped(host, installed) {
   assert.equal(result.status, 0, String(result.stderr));
   assert.ok(String(result.stderr).includes(`skipping profile bundle "${name}"`));
   checkIncompatible(host, installed, String(result.stderr));
-  const rows = host.parse(String(result.stdout), {customTags:[{tag:'tag:yaml.org,2002:js',resolve: value => value}]});
+  const rows = parseRows(host, result.stdout);
   assert.ok(!rows.some(row => row.id === name || row.name === name));
 }
 async function checkRefusal(host, other) {

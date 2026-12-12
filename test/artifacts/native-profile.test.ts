@@ -141,13 +141,21 @@ test('native CLI installs packed combined distribution into isolated web profile
     const first = overview.locator('[data-module]').first();
     if (size === 'narrow') await first.locator('h3 button').press('Enter');
     await overview.getByRole('heading',{name:'Extras settings',exact:true}).evaluate(el => el.scrollIntoView({block:'start'}));
+    // Wait for the shell's finite pane transitions, without arbitrary delays or changing shell CSS.
+    await page.evaluate(() => Promise.allSettled(document.getAnimations()
+      .filter(animation => animation.playState === 'running' && Number.isFinite(animation.effect?.getComputedTiming().endTime))
+      .map(animation => animation.finished)).then(() => undefined));
     const layout = await overview.evaluate(el => {
       const bounds = el.getBoundingClientRect();
       return {width:el.clientWidth, scroll:el.scrollWidth, left:bounds.left, right:bounds.right, viewport:innerWidth};
     });
     assert.ok(layout.width > 0 && layout.scroll <= layout.width + 1 && layout.left >= -1 && layout.right <= layout.viewport+1,
       'native '+size+' settings must fit their pane: '+JSON.stringify(layout));
-    if (screenshots) await page.screenshot({path:join(screenshots,'manager-'+size+'.png')});
+    await expect.poll(() => first.locator('h3 button').evaluate(button => {
+      const b = button.getBoundingClientRect();
+      return button.contains(document.elementFromPoint(b.left + 2, b.top + b.height/2));
+    })).toBe(true); // native sidebar must no longer cover the disclosure
+    if (screenshots) await page.screenshot({path:join(screenshots,'manager-'+size+'.png'),animations:'disabled'});
     if (size === 'narrow') await first.locator('h3 button').press('Enter');
   }
   await page.setViewportSize({width:1280,height:900});
@@ -165,6 +173,11 @@ test('native CLI installs packed combined distribution into isolated web profile
   const delay=timeoutGroup.locator('[data-field="retryDelayMs"]');
   const beforeTimeoutDraft=await readFile(patchFile,'utf8');
   await delay.locator('input').fill('3.5');
+  const disclosure = page.locator('[data-module="compact-context"] > h3 button');
+  await disclosure.press('Space');
+  await expect(delay.locator('input')).toBeHidden();
+  await expect(disclosure).toHaveAccessibleDescription(/Unsaved changes/);
+  await disclosure.press('Enter'); await expect(delay.locator('input')).toHaveValue('3.5');
   await timeoutGroup.locator('[data-field="retryAttempts"] input').fill('0');
   await timeoutGroup.locator('[data-field="ptcTimeoutMs"] input').fill('300');
   assert.equal(await readFile(patchFile,'utf8'),beforeTimeoutDraft,'group draft does not write before Save');

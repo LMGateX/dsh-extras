@@ -502,6 +502,20 @@ test('status store overrides metadata and reports missing runtime status honestl
   render.cleanup();
 });
 
+test('overview distinguishes accepted preferences, unknown forms and recorded status from live evidence', () => {
+  for (const state of ['ready','loading','unavailable'] as const) {
+    const root = rootForm({modules:{retry:{enabled:false}}, metadata:{status:{modules:{retry:{phase:'active',ready:true}}}}});
+    root.update({status:state});
+    const render = renderer();
+    const tree = createSettingsView(render.React,{rowId:'retry',packageName:'retry',moduleIds:['retry']})({configForm:root.form});
+    const summary = contents(tree);
+    assert.match(summary, state === 'ready' ? /Configuration: disabled/ : /Configuration: unknown/);
+    assert.match(summary,/Recorded status [(]not live[)]: active/);
+    assert.doesNotMatch(summary,/Runtime: active/);
+    render.cleanup();
+  }
+});
+
 test('package fallback preserves native form receivers and stable React store callbacks', () => {
   const listeners = new Set<() => void>();
   const native: ConfigForm & { state: ConfigFormSnapshot } = {

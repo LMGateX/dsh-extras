@@ -60,7 +60,18 @@ async function fixture(t: TestContext, options: Record<string, any> = {}) {
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
-  await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
+  // Inject a single transition failure at the public registration boundary. The stock
+  // token meter still owns its definition, and native SessionData folds and reports the stop.
+  const registry = ctx.sessionProjections;
+  const register = registry.register;
+  const fault = options.stopPressure ? t.mock.method(registry, 'register', function (this: unknown, unit: any) {
+    return Reflect.apply(register, this, [unit.key !== 'contextPressure' ? unit : { ...unit, apply(state: unknown, event: any) {
+      if (options.stopPressure(event)) throw new Error('synthetic pressure transition failure');
+      return unit.apply(state, event);
+    } }]);
+  }) : undefined;
+  try { await ctx.plugin((await loadHost('dsh-token-meter')).default).await(); }
+  finally { fault?.mock.restore(); }
   await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { ...nativePolicy, ...options.native }).await();
   await ctx.plugin((await loadHost('dsh-commands')).default).await();
   await ctx.plugin(await loadHost('dsh-command-compact')).await();
@@ -111,6 +122,55 @@ test('native context_status and prompt hint report a current projected sample wi
   const prompt = await f.ctx.systemPrompt.assemble({ scope: f.agent, agent: f.agent });
   assert.match(prompt.contexts.find((row: {name: string}) => row.name === 'tool-compact-context:pressure')?.text ?? '', /~90%/);
   assert.equal(f.adapter.calls.length, 1); assert.equal(f.summaries().length, 0);
+});
+
+for (const fault of ['stopped', 'torn'] as const) test('native prompt and status reject a ' + fault + ' pressure cut', async t => {
+  const f = await fixture(t, { plugin: { compactTool: true, statusTool: true, pressureContext: true },
+    stopPressure: fault === 'stopped' ? (event: {type: string}) => event.type === 'test/pressure-fault' : undefined });
+  const { ctx, agent } = f; const session = agent.session;
+  f.adapter.inputTokens = 900000;
+  await runTurn(f.turns, 'A synthetic high-usage sample.');
+  const hint = async () => (await ctx.systemPrompt.assemble({ agent, scope: agent })).contexts
+    .find((row: {name: string}) => row.name === 'tool-compact-context:pressure')?.text ?? '';
+  assert.match(await hint(), /~90%/);
+  const registry = ctx.sessionProjections;
+  const hot = registry.getProjections;
+  const tick = () => session.append('test/pressure-fault', {});
+  const tears: { asOfSeq: number; keySeq: number; error: boolean; tokens: number; before: number; after: number }[] = [];
+  if (fault === 'stopped') {
+    const before = session.seq - 1; tick(); tick();
+    const cut = registry.getProjections(session, ['contextPressure', 'contextBreakdown']);
+    assert.equal(cut.meta.contextPressure.seq, before); assert.equal(cut.meta.contextPressure.error, true);
+    assert.match(String(cut.error), /synthetic pressure transition failure/);
+    assert.ok(cut.values.contextPressure.projectedTokens >= 900000, 'native reads still serve the accepted prefix');
+    assert.equal(cut.asOfSeq, session.seq - 1); assert.equal(cut.meta.contextBreakdown.seq, cut.asOfSeq);
+  } else {
+    // The stock synchronous getter normally returns a consistent cut. Deliver its exact
+    // response across one injected append: neither metadata nor values are fabricated.
+    t.mock.method(registry, 'getProjections', function (this: unknown, subject: any, keys?: string[]) {
+      const cut = Reflect.apply(hot, this, [subject, keys]) as any;
+      if (subject === session && keys?.length === 1 && keys[0] === 'contextPressure') {
+        const before = session.seq - 1; tick();
+        tears.push({ asOfSeq: cut.asOfSeq, keySeq: cut.meta.contextPressure.seq, error: cut.meta.contextPressure.error,
+          tokens: cut.values.contextPressure.projectedTokens, before, after: session.seq - 1 });
+      }
+      return cut;
+    });
+  }
+  const measure = t.mock.method(ctx.tokenMeter, 'measure');
+  assert.equal(await hint(), '', 'the rejected pressure cut is not advertised');
+  assert.equal(measure.mock.callCount(), 0, 'prompt assembly does not scan the surface on refusal');
+  const status = await ctx.tools.get('context_status', agent).execute({ include_policy: false, include_breakdown: true }, { agent, signal: signal() });
+  assert.equal(status.source, 'surface'); assert.equal(status.window, undefined); assert.equal(measure.mock.callCount(), 1);
+  assert.ok(status.messageTokens > 0); assert.equal(f.adapter.calls.length, 1);
+  if (fault === 'torn') {
+    assert.equal(tears.length, 2);
+    for (const read of tears) {
+      assert.equal(read.error, false); assert.ok(read.tokens >= 900000);
+      assert.equal(read.keySeq, read.asOfSeq); assert.equal(read.asOfSeq, read.before);
+      assert.equal(read.after, read.asOfSeq + 1);
+    }
+  }
 });
 
 test('native prompt admission retires compact guidance after unload without rewriting history', async t => {

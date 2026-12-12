@@ -92,6 +92,13 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
           await page.locator('#root').evaluate(root => { root.style.width = '340px'; });
           const pane = await firstPair(); assert.ok(pane[1]! > pane[0]!);
           assert.ok(await page.locator('#root').evaluate(root => root.scrollWidth <= root.clientWidth + 1));
+          const retry = page.locator('[data-module=retry]');
+          const checkbox = retry.getByRole('checkbox',{name:'Enable Stream and empty-response retry',exact:true});
+          await checkbox.press('Space');
+          await retry.locator('[data-saved-enable]').filter({hasText:'Configuration: disabled'}).waitFor();
+          assert.equal(await retry.locator('h3 > button').getAttribute('aria-expanded'),'false');
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes),[{revision:7,ops:[{op:'set',path:['modules','retry','enabled'],value:false}]}]);
+          await page.reload(); // independent draft/conflict scenario below
           await page.getByRole('button',{name:'Expand all',exact:true}).click();
         } else assert.equal(await headings.getAttribute('aria-expanded'), 'true', 'standalone opens its selected module');
         const section=page.locator('[data-module="retry"]');
@@ -100,7 +107,10 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
         const subscribers=await page.evaluate(()=>[(window as any).formSubscriberCount(),(window as any).localeSubscriberCount()]);
         const summary=section.locator(':scope > [data-collapse-summary]');
         await summary.filter({hasText:'Unsaved changes'}).waitFor();
+        assert.equal(await summary.evaluate(node=>getComputedStyle(node).color),'rgb(31, 41, 55)','draft text uses the primary label, not a low-contrast warning color');
         const toggle=section.locator(':scope > h3 button');
+        assert.ok(await summary.getAttribute('id'));
+        assert.equal(await toggle.getAttribute('aria-describedby'),await summary.getAttribute('id'),'focused header describes its dirty draft');
         await toggle.click();assert.equal(await control.isVisible(),false);
         assert.equal(await toggle.getAttribute('aria-expanded'),'false');
         assert.match(await summary.innerText(),/Unsaved changes/);
@@ -130,6 +140,7 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
           assert.ok(style.border>=1 && style.radius>=4,'collapse controls must use native themed button styling');
           assert.equal(style.background,theme==='light'?'rgb(255, 255, 255)':'rgb(15, 23, 42)');
           assert.equal(style.color,theme==='light'?'rgb(31, 41, 55)':'rgb(226, 232, 240)');
+          assert.equal(await summary.evaluate(node=>getComputedStyle(node).color),style.color,'error summary text remains readable in each theme');
           assert.ok(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1),'narrow collapse controls do not overflow');
         }
         assert.equal(await control.inputValue(),'UNSAVED/Exact');
@@ -164,7 +175,9 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
         assert.equal(await model.locator('input[data-field="enabled"]').isChecked(),false,'new module stays default-off');
         assert.equal(await model.locator('[data-editor-slot="shared"]').getAttribute('data-target-module'),'model-policy');
         assert.equal(await model.locator('[data-collapse-group]').count(),2);
-        await model.locator(':scope > [data-collapse-summary]').filter({hasText:'No pending draft'}).waitFor();
+        const cleanSummary = model.locator(':scope > [data-collapse-summary]');
+        assert.equal(await cleanSummary.textContent(), 'No pending draft');
+        assert.equal(await cleanSummary.isVisible(), false, 'clean editors do not repeat a no-op status line');
         assert.equal(await page.locator('[data-module="retry"] [data-collapse-group]').count(),2);
         assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         assert.deepEqual(await page.evaluate(()=>(window as any).unload()),{form:0,locale:0});

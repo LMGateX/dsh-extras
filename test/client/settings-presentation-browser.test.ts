@@ -130,7 +130,7 @@ async function presentation(page: Page, theme:'light'|'dark') {
       const s=getComputedStyle(element);
       return {tag:element.tagName,text:(element.textContent ?? '').slice(0,60),border:parseFloat(s.borderTopWidth),borderStyle:s.borderTopStyle,
         radius:parseFloat(s.borderTopLeftRadius),padding:parseFloat(s.paddingLeft),vertical:parseFloat(s.paddingTop),
-        background:s.backgroundColor,color:s.color,boxSizing:s.boxSizing};
+        background:s.backgroundColor,color:s.color,boxSizing:s.boxSizing,disclosure:element.matches('[data-module] > h3 > button')};
     };
     return {
       cards:[...document.querySelectorAll('[data-module]:not([data-module="chime"]), [data-module="chime"] form > section')].map(style),
@@ -155,6 +155,11 @@ async function presentation(page: Page, theme:'light'|'dark') {
     assert.equal(card.color,palette.text,JSON.stringify({theme,card}));
   }
   for (const control of measured.controls) {
+    if (control.disclosure) {
+      assert.equal(control.border,0,'module disclosure is part of the card rather than a second framed surface');
+      assert.equal(control.background,'rgba(0, 0, 0, 0)'); assert.equal(control.color,palette.text);
+      continue;
+    }
     assert.ok(control.border>=1 && control.borderStyle!=='none',JSON.stringify({theme,control}));
     assert.ok(control.radius>=4 && control.padding>=6 && control.vertical>=4,JSON.stringify({theme,control}));
     assert.ok(palette.backgrounds.includes(control.background),JSON.stringify({theme,control}));
