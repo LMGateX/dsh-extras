@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-12 — Extras 0.10.0: qualify exact DSH 0.3.0-alpha.1 and improve settings layout
+
+The requested [upstream tag](https://github.com/deepseek-ai/deepseek-harness/tree/741a7ae1a55f760398cf93ae3fd9dbd97cb07e90) and published npm CLI identify 0.3.0-alpha.1; the previous seven distributions admit only 0.2.3-alpha.4. Audit consumed changes and exact native bytes before updating guards, preserve separate official and Extras authority and fail closed on unknown hosts. Improve the shared combined/split settings hierarchy and responsive layout without changing defaults, active/draft state, native save or migration semantics. Verify keyboard, narrow screens, themes and actual packed native settings; retain source/type/build, all native/browser/packed, previous-archive upgrade, independent review and remote checksum gates. Publish seven synchronized archives and SHA256SUMS on GitHub only after acceptance, with no Actions, npm publication, personal profile, local production installation or live GUI access.
+
 ## 2026-12-06 — Qualify exact alpha.4 and separate restart recovery from Goal Wait
 
 The [alpha.4 release contract](DSH_ALPHA4_091.md) records the source and npm evidence, new dependency and verification boundaries, and the decision to retain seven artifacts. The official experimental Session Auto Resume starts a new logged followup for interrupted ordinary sessions after restart, not Extras’ current-process Goal/job/descendant admission or terminal request recovery. Do not take ownership of or migrate the official bundle. Run actual disposable native and browser acceptance before push/release; no production install.
