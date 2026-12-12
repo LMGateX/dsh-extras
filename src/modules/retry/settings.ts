@@ -1,5 +1,5 @@
 /** Provider-owned native settings bridge. This module never dispatches model requests. */
-import type { Context } from '@deepseek-ai/cordis';
+import { symbols, type Context } from '@deepseek-ai/cordis';
 import type { LlmConfigurableProvider, ResolvedRetryPolicy, RetryPolicyConfig } from '@deepseek-ai/dsh-llm';
 import type {} from '@deepseek-ai/dsh-settings';
 import type {} from '@deepseek-ai/dsh-config-editor';
@@ -11,6 +11,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
+import { qualifyEditor } from './config-editor.ts';
 
 export interface RetryPolicyDraft {
   mode: 'normal' | 'always'; maxRetries?: number;
@@ -59,6 +60,9 @@ async function nativeContract(anchor: string) {
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
   const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.4');
   const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
+  const editorName = '@deepseek-ai/dsh-config-editor';
+  const scopedEditor = await qualifyEditor(requireHost.resolve(editorName),(await load(editorName)).ConfigEditor);
+  const settingsModule:typeof import('@deepseek-ai/dsh-settings') = await load('@deepseek-ai/dsh-settings');
   if (typeof llm.resolveRetryPolicy !== 'function' || typeof llm.LlmRuntime !== 'function' ||
       typeof include.applyEntryPatches !== 'function' || !(official.RETIRED_BUNDLES instanceof Set) ||
       [boot.readProfileManifest, boot.resolveBundleDir, boot.assertBundlePlatform, boot.bundlePatchPaths,
@@ -74,12 +78,18 @@ async function nativeContract(anchor: string) {
   }
   const piModule = providerModules.get(pi) as {PiAiAdapter?: {prototype: object}} | undefined;
   const seek = await load('@deepseek-ai/dsh-llm-deepseek').catch(() => undefined);
-  return {llm,boot,include,retiredBundles:official.RETIRED_BUNDLES,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
+  return {llm,boot,include,scopedEditor,settingsPrototype:settingsModule.SettingsForms.prototype,retiredBundles:official.RETIRED_BUNDLES,providerModules,piAdapter:piModule?.PiAiAdapter?.prototype,deepseekAdapter:seek?.DeepSeekAdapter?.prototype as object | undefined};
 }
 type NativeContract = Awaited<ReturnType<typeof nativeContract>>;
 type NativeServices = Pick<Context, 'llm' | 'settings' | 'configEditor' | 'profileContext'>;
 
-function writableProfileRows({boot,include,retiredBundles}: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
+function selectedBundles({boot,retiredBundles}:NativeContract, profile:Context['profileContext']) {
+  const selected = boot.readProfileManifest('dsh', profile.dir).dsh?.profile?.bundles ?? [];
+  if (!Array.isArray(selected) || selected.some(name => typeof name !== 'string' || retiredBundles.has(name))) fail(503,unavailable);
+  return selected;
+}
+function writableProfileRows(contract: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
+  const {boot,include} = contract;
   if (!Array.isArray(profile.overlayPaths)) fail(503,unavailable);
   // documentPath names the profile even when ConfigEditor.edit selects a HOME
   // override. Disallow ambiguous file identities as well as higher row owners.
@@ -95,8 +105,7 @@ function writableProfileRows({boot,include,retiredBundles}: NativeContract, prof
   for (const path of [homePatch,...profile.overlayPaths]) assertSeparate(path);
   // Native loadProfileDirectory/readBundlePatches can rewrite retired selections.
   // This inventory is also called for GET; inspect only the read-only primitives.
-  const selected = boot.readProfileManifest('dsh', profile.dir).dsh?.profile?.bundles ?? [];
-  if (!Array.isArray(selected) || selected.some(name => typeof name !== 'string' || retiredBundles.has(name))) fail(503,unavailable);
+  const selected = selectedBundles(contract,profile);
   const exemptions = selected.length ? boot.readProfileVersionExemptions(profile.dir) : {};
   const bundles = selected.flatMap(name => {
     const dir = boot.resolveBundleDir('dsh', name, profile.installAnchor, profile.dir);
@@ -196,6 +205,12 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
   const adapters: unknown = Object.getOwnPropertyDescriptor(llm, 'adapters')?.value;
   if (Object.getPrototypeOf(llm) !== contract.llm.LlmRuntime.prototype || !(adapters instanceof Map)) fail(503,unavailable);
   const writable = writableProfileRows(contract, profileContext);
+  // Settings.describe reads its own ConfigEditor. A separately scoped service
+  // must not load a different profile under the lock of this one.
+  const settingsEditor = Object.getOwnPropertyDescriptor(settings,'ownerContext')?.value?.configEditor;
+  if (Object.getPrototypeOf(settings) !== contract.settingsPrototype || Object.hasOwn(settings,'describe') ||
+      !settingsEditor || (Reflect.get(settingsEditor,symbols.original) ?? settingsEditor) !==
+      (Reflect.get(configEditor,symbols.original) ?? configEditor)) fail(503,unavailable);
   const descriptors = settings.describe({redactSecrets:true});
   const entries = configEditor.entries();
   const piModule = contract.providerModules.get(pi);
@@ -267,7 +282,13 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
         const snapshot = ():RetrySettingsSnapshot => ({writable:routeCtx.settings.writable===true,
           targets:inventory(routeCtx,native).map(({path,entry,...target})=>target),recovery});
         if (!live) fail(503,'retry-settings-disposed');
-        if (req.method==='GET') {json(200,snapshot());return;}
+        const editor = native.scopedEditor(routeCtx.configEditor,routeCtx.profileContext,()=>{
+          if (!live) fail(503,'retry-settings-disposed');
+          selectedBundles(native,routeCtx.profileContext);
+        });
+        // Settings.describe() calls ConfigEditor.configuration(), which also loads the
+        // profile. Qualify snapshots under the native locks, not just mutations.
+        if (req.method==='GET') {json(200,await editor.read(snapshot));return;}
         if (services.settings.writable!==true) fail(403,'retry-settings-readonly');
         if (String(req.headers['content-type']??'').split(';')[0]!.trim().toLowerCase()!=='application/json') fail(415,'retry-settings-content-type');
         const declared=Number(req.headers['content-length']);
@@ -283,7 +304,7 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
             (mode!=='normal' && mode!=='always') || (mode==='always' && Object.hasOwn(p,'maxRetries')) ||
             (mode==='normal' && (typeof maxRetries!=='number' || !Number.isSafeInteger(maxRetries) || maxRetries<0)) ||
             !finite(initialDelayMs) || !finite(maxDelayMs) || !finite(jitterRatio)) fail(400,'invalid-retry-policy');
-        const target=inventory(routeCtx,native).find(t=>t.id===targetId);
+        const target=await editor.read(()=>inventory(routeCtx,native).find(t=>t.id===targetId));
         if (!target) fail(404,'retry-target-unavailable');
         const backoff={initialDelayMs,maxDelayMs,jitterRatio};
         const policy: RetryPolicyConfig = mode==='normal' ? {mode,maxRetries:maxRetries as number,backoff} : {mode,backoff};
@@ -292,7 +313,7 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
         if (!live) fail(503,'retry-settings-disposed');
         // The namespace CAS alone cannot see another row take over this route. Native edit
         // reconciles the composition under its lock before invoking this change callback.
-        await routeCtx.configEditor.edit(target.entry, current => {
+        await editor.edit(target.entry, current => {
           if (!live) fail(503,'retry-settings-disposed');
           if (routeCtx.settings.writable!==true) fail(403,'retry-settings-readonly');
           const fresh=inventory(routeCtx,native).find(t=>t.id===targetId);
@@ -300,7 +321,7 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
           // Edit only the known retry leaves; keep credentials, retryableCodes, unknown fields and siblings.
           return updatePolicy(current,fresh.path,draft(next));
         });
-        const saved = snapshot();
+        const saved = await editor.read(snapshot);
         const active = saved.targets.find(candidate => candidate.id === targetId);
         if (!active || !isDeepStrictEqual(active.policy, draft(next))) fail(409,'retry-settings-conflict');
         json(200,saved);

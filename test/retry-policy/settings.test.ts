@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {fixture,piProvider} from './fixture.ts';
-import {link,mkdir,readFile,symlink,writeFile} from 'node:fs/promises';
+import {link,mkdir,readFile,rename,symlink,writeFile} from 'node:fs/promises';
 import {Context} from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-client-connection';
 import {mountRetrySettings} from '../../src/modules/retry/settings.ts';
@@ -168,16 +168,8 @@ test('a new HOME config override redirects native edit but Extras refuses the sh
   await writeFile(sharedFile,sharedBytes);
   // Interleave the HOME change after route admission but before native edit acquires
   // the profile+HOME locks. Native code still selects, reconciles and validates the layer.
-  const editor = f.ctx.get('configEditor')!;
-  const prototype = Object.getPrototypeOf(editor);
-  const edit = prototype.edit;
-  const gate = t.mock.method(prototype,'edit',async function(this:any,...args:any[]) {
-    await symlink(sharedFile,join(f.home,'cordis.patch.yml'));
-    return edit.apply(this,args);
-  });
   const command = {targetId:target.id,expectedRevision:target.revision,policy:normalPolicy};
-  const stale = await f.request('PUT',command);
-  assert.equal(gate.mock.callCount(),1);gate.mock.restore();
+  const stale = await interleaveWriter(f,2,()=>f.request('PUT',command),()=>symlink(sharedFile,join(f.home,'cordis.patch.yml')));
   assert.equal(stale.code,409);
   assert.equal(retryBudget(f.ctx.get('llm')!,'deepseek-official'),4,'native reconciled HOME but Extras did not edit it');
   const now = await f.request();
@@ -185,6 +177,67 @@ test('a new HOME config override redirects native edit but Extras refuses the sh
   assert.equal((await f.request('PUT',command)).code,404);
   assert.equal(await readFile(profilePath,'utf8'),profileBytes);
   assert.equal(await readFile(sharedFile,'utf8'),sharedBytes);
+});
+
+/** Schedule a cooperating writer between the PUT inventory and edit locks. The
+ * test HMR scheduler forwards native jobs without replacing any editor method. */
+async function interleaveWriter(f:Awaited<ReturnType<typeof fixture>>,boundary:number,request:()=>ReturnType<typeof f.request>,write:()=>Promise<void>) {
+  const {withFileLock} = await loadHost('dsh-atomic-write');
+  let n=0;
+  f.ctx.reflect.provide('hmr',{async runExclusive<T>(run:()=>Promise<T>){
+    if (++n===boundary) {
+      let pending!:Promise<T>;
+      await withFileLock(join(f.profile,'package.json'),async()=>{pending=run();await write();});
+      return pending;
+    }
+    return run();
+  }} as never);
+  const result = await request();
+  assert.ok(n >= boundary,'request entered the native lock boundary');
+  return result;
+}
+
+for(const [phase,boundary] of [['snapshot',1],['edit',2]] as const) test('a retired bundle committed while '+phase+' waits for the manifest lock is not normalized',async t=>{
+  const f = await fixture(t);
+  const target = (await f.request()).json.targets[0];
+  const file = join(f.profile,'package.json');
+  const profilePatch = join(f.profile,'cordis.patch.yml');
+  const patchBytes = await readFile(profilePatch,'utf8');
+  const manifest = JSON.parse(await readFile(file,'utf8'));
+  manifest.dsh.profile.bundles.push('@deepseek-ai/dsh-deepseek-chat-import');
+  const bytes = JSON.stringify(manifest,null,1)+'\n';
+  const request = () => phase==='snapshot'? f.request() : f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy});
+  const res = await interleaveWriter(f,boundary,request,()=>writeFile(file,bytes));
+  assert.equal(await readFile(file,'utf8'),bytes,'the separate writer owns its manifest change');
+  assert.equal(await readFile(profilePatch,'utf8'),patchBytes);
+  assert.equal(retryBudget(f.ctx.get('llm')!,'deepseek-official'),target.policy.maxRetries);
+  assert.equal(res.code,503);
+});
+
+for (const [kind,alias] of [['symlink',symlink],['hardlink',link]] as const) test('native inventory refuses a '+kind+' profile manifest lock alias',async t=>{
+  const f = await fixture(t);
+  const target = (await f.request()).json.targets[0];
+  const manifest = join(f.profile,'package.json');
+  const actual = join(f.root,'other-manifest.json');
+  await rename(manifest,actual);
+  await alias(actual,manifest);
+  const bytes = await readFile(actual,'utf8');
+  assert.equal((await f.request()).code,503);
+  assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy})).code,503);
+  assert.equal(await readFile(actual,'utf8'),bytes);
+});
+
+test('an editor with a shadowed lock method cannot serve native retry settings',async t=>{
+  const f = await fixture(t);
+  const target = (await f.request()).json.targets[0];
+  const editor = f.ctx.get('configEditor')!;
+  let called = false;
+  Object.defineProperty(editor,'exclusive',{configurable:true,value:()=>{called=true;}});
+  try {
+    assert.equal((await f.request()).code,503);
+    assert.equal((await f.request('PUT',{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy})).code,503);
+    assert.equal(called,false,'never call the unverified replacement');
+  } finally {Reflect.deleteProperty(editor,'exclusive');}
 });
 
 for (const [kind,makeAlias] of [['symlink',symlink],['hardlink',link]] as const) test('a HOME '+kind+' alias cannot acquire the profile write path',async t=>{
