@@ -11,7 +11,7 @@ import { createRequire } from 'node:module';
 import { pathToFileURL } from 'node:url';
 import { lstatSync, realpathSync, statSync } from 'node:fs';
 import { readFile } from 'node:fs/promises';
-import { qualifyEditor } from './config-editor.ts';
+import { assertSeparateLockInputs, qualifyEditor } from './config-editor.ts';
 
 export interface RetryPolicyDraft {
   mode: 'normal' | 'always'; maxRetries?: number;
@@ -88,6 +88,22 @@ function selectedBundles({boot,retiredBundles}:NativeContract, profile:Context['
   if (!Array.isArray(selected) || selected.some(name => typeof name !== 'string' || retiredBundles.has(name))) fail(503,unavailable);
   return selected;
 }
+/** Read only bundle manifests here: native profile loading can normalize them. */
+function bundlePatches(contract:NativeContract, profile:Context['profileContext']) {
+  const {boot} = contract;
+  const selected = selectedBundles(contract,profile);
+  const exemptions = selected.length ? boot.readProfileVersionExemptions(profile.dir) : {};
+  return selected.flatMap(name => {
+    const dir = boot.resolveBundleDir('dsh', name, profile.installAnchor, profile.dir);
+    const manifest = boot.readProfileManifest('dsh', dir);
+    const bundle = manifest.dsh?.bundle;
+    if (!bundle) fail(503,unavailable);
+    boot.assertBundlePlatform(bundle.platforms, process.platform);
+    const issue = boot.evaluatePluginCompatibility(manifest, exemptions);
+    if (issue && !issue.exempted) fail(503,unavailable);
+    return boot.bundlePatchPaths(dir, bundle);
+  });
+}
 function writableProfileRows(contract: NativeContract, profile: Context['profileContext']): (entry: Entry) => boolean {
   const {boot,include} = contract;
   if (!Array.isArray(profile.overlayPaths)) fail(503,unavailable);
@@ -105,20 +121,9 @@ function writableProfileRows(contract: NativeContract, profile: Context['profile
   for (const path of [homePatch,...profile.overlayPaths]) assertSeparate(path);
   // Native loadProfileDirectory/readBundlePatches can rewrite retired selections.
   // This inventory is also called for GET; inspect only the read-only primitives.
-  const selected = selectedBundles(contract,profile);
-  const exemptions = selected.length ? boot.readProfileVersionExemptions(profile.dir) : {};
-  const bundles = selected.flatMap(name => {
-    const dir = boot.resolveBundleDir('dsh', name, profile.installAnchor, profile.dir);
-    const manifest = boot.readProfileManifest('dsh', dir);
-    const bundle = manifest.dsh?.bundle;
-    if (!bundle) fail(503,unavailable);
-    boot.assertBundlePlatform(bundle.platforms, process.platform);
-    const issue = boot.evaluatePluginCompatibility(manifest, exemptions);
-    if (issue && !issue.exempted) fail(503,unavailable);
-    return boot.bundlePatchPaths(dir, bundle).flatMap(path => {
-      assertSeparate(path);
-      return boot.loadOverlayPatches('dsh', path);
-    });
+  const bundles = bundlePatches(contract,profile).flatMap(path => {
+    assertSeparate(path);
+    return boot.loadOverlayPatches('dsh', path);
   });
   const lower = [...bundles, ...boot.loadOptionalPatches('dsh', profile.patchPath) ?? []];
   const higher = [
@@ -284,7 +289,9 @@ export function mountRetrySettings(ctx: Context, distribution: string): void {
         if (!live) fail(503,'retry-settings-disposed');
         const editor = native.scopedEditor(routeCtx.configEditor,routeCtx.profileContext,()=>{
           if (!live) fail(503,'retry-settings-disposed');
-          selectedBundles(native,routeCtx.profileContext);
+          const profile = routeCtx.profileContext;
+          assertSeparateLockInputs(profile,[profile.patchPath,join(profile.home,native.boot.PROFILE_PATCH_FILENAME),
+            ...profile.overlayPaths,...bundlePatches(native,profile)]);
         });
         // Settings.describe() calls ConfigEditor.configuration(), which also loads the
         // profile. Qualify snapshots under the native locks, not just mutations.

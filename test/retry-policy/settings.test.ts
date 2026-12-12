@@ -240,6 +240,37 @@ test('an editor with a shadowed lock method cannot serve native retry settings',
   } finally {Reflect.deleteProperty(editor,'exclusive');}
 });
 
+for (const [location,kind] of [['profile','direct'],['home','direct'],['home','symlink'],['profile','hardlink'],['profile','claim'],['home','claim hardlink'],['home','absent claim via parent']] as const) {
+  test('retry never acquires the '+location+' native lock over a launcher input: '+kind,async t=>{
+    const f = await fixture(t);
+    const target = (await f.request()).json.targets[0];
+    const directory = location==='profile' ? f.profile : f.home;
+    const filename = (location==='profile' ? 'package.json.lock' : 'cordis.patch.yml.lock')+(kind.includes('claim') ? '.takeover-placeholder' : '');
+    const reserved = join(directory,filename);
+    const bytes = kind.includes('claim') ? '[]\n' : '2147483647\n';
+    let overlay=reserved;
+    if (kind==='absent claim via parent') {
+      const alias=join(f.root,'alias-directory'); await symlink(directory,alias); overlay=join(alias,filename);
+    } else {
+      await writeFile(reserved,bytes);
+      if (kind.includes('link')) {
+        overlay=join(f.root,'launcher-overlay.yml');
+        await (kind==='symlink'?symlink:link)(reserved,overlay);
+      }
+    }
+    (f.ctx.get('profileContext')!.overlayPaths as string[]).push(overlay);
+    const manifest=join(f.profile,'package.json'),profilePatch=join(f.profile,'cordis.patch.yml');
+    const original=await Promise.all([manifest,profilePatch].map(path=>readFile(path,'utf8')));
+    for (const method of ['GET','PUT']) {
+      const res=await f.request(method,method==='GET'?undefined:{targetId:target.id,expectedRevision:target.revision,policy:normalPolicy});
+      if (kind==='absent claim via parent') await assert.rejects(readFile(reserved),{code:'ENOENT'});
+      else {assert.equal(await readFile(reserved,'utf8'),bytes);assert.equal(await readFile(overlay,'utf8'),bytes);}
+      assert.equal(res.code,503);
+    }
+    assert.deepEqual(await Promise.all([manifest,profilePatch].map(path=>readFile(path,'utf8'))),original);
+  });
+}
+
 for (const [kind,makeAlias] of [['symlink',symlink],['hardlink',link]] as const) test('a HOME '+kind+' alias cannot acquire the profile write path',async t=>{
   const f = await fixture(t);
   const target = (await f.request()).json.targets[0];
