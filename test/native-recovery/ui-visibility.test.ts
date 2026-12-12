@@ -141,12 +141,21 @@ for(const distribution of ['dsh-extras-retry','dsh-extras'])test('real native Tu
  await expect(page.getByRole('button',{name:'Retrying…',exact:true})).toBeDisabled();
  await expect.poll(()=>commands.length).toBe(1);releasePost!();holdPost=false;
  await expect(page.getByRole('alert')).toContainText('Recovery transport unavailable');
+ // A successful POST triggers a refresh while this Session is still eligible.
+ // The accepted notice can render before that GET reaches the server. Join the
+ // response before taking a baseline for transitions that must not make a read.
+ const recoveryResponse = (method:string) => page.waitForResponse(r=>r.request().method()===method&&new URL(r.url()).pathname==='/extras/'+distribution+'/request-recovery'&&r.ok());
+ const acceptedRefresh = recoveryResponse('POST').then(()=>recoveryResponse('GET'));
  await retry.click();await expect(page.getByRole('status')).toContainText('Recovery accepted; native execution started (not completed).');
+ await (await acceptedRefresh).finished();
  assert.equal(commands.length,2);assert.equal(commands[0].operationId,commands[1].operationId,'lost response keeps operation identity');
  assert.deepEqual(Object.keys(commands[0]).sort(),['checkpointId','expectedRevision','operationId','sessionId'],'no prompt or synthetic message payload');
  await expect(retry).toHaveCount(0);
  const readsBeforeIneligible=reads;
- for(const patch of [{running:true},{running:false,openState:'loading'},{openState:'open',removed:true},{removed:false,events:[...state.events,event('turn/start',50,{turn:3})]}]){state={...state,...patch};await refresh();await expect(page.locator('[data-request-recovery]')).toHaveCount(0);}
+ for(const patch of [{running:true},{running:false,openState:'loading'},{openState:'open',removed:true},{removed:false,events:[...state.events,event('turn/start',50,{turn:3})]}]){
+  state={...state,...patch};await refresh();await expect(page.locator('[data-request-recovery]')).toHaveCount(0);
+  assert.equal(reads,readsBeforeIneligible,'this ineligible state must not read recovery');
+ }
  assert.equal(reads,readsBeforeIneligible,'running/unopened/removed/new-turn states cannot read recovery');
  const exhausted=[...failed.slice(0,3),event('request/failure',33,{turn:2,step:1,attemptSeq:32,attemptId:'native-attempt',checkpointId:'native-checkpoint',disposition:'budget-exhausted',retries:5,maxRetries:5}),event('step/end',34,{turn:2,step:1}),event('turn/end',35,failed.at(-1)!.data)];
  recovery=unavailable;state={...state,events:exhausted};await refresh();await expect(page.locator('[data-request-recovery]'),'a prior accepted action diagnostic is not absent-protocol noise').toHaveCount(1);await expect(retry,'native failure metadata cannot grant a retry action').toHaveCount(0);
