@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.10.1 apply the [exact DSH 0.3.0-rc.1 amendment](AMENDMENTS.md#2026-12-13--extras-0101-exact-dsh-030-rc1) and retain all applicable earlier gates.
+
 For Extras 0.10.0 run the [0.3.0-alpha.1 release gates](AMENDMENTS.md#2026-12-12--extras-0100-qualify-exact-dsh-030-alpha1-and-improve-settings-layout), including UI-2 on the revised combined and split forms, and an isolated native upgrade from published 0.9.1. No production installation.
 
 For Extras 0.9.1, apply A4-S/D/P/R/SAFE from the [exact alpha.4 contract](DSH_ALPHA4_091.md) in addition to applicable earlier feature, migration and safety gates. Do not reuse historical host/browser observations as alpha.4 passes.

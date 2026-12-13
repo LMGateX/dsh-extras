@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.10.1 apply the [exact DSH 0.3.0-rc.1 amendment](AMENDMENTS.md#2026-12-13--extras-0101-exact-dsh-030-rc1) and retain all applicable earlier gates.
+
 Status: implementation contract fixed before development. Date: 2026-11-05. Target: 0.1.0. Repository: LMGateX/dsh-extras, public. Audited host baseline: DSH 0.2.2-alpha.3; Node >=24.9. Later versions require validation before broad compatibility claims.
 
 For 0.2.0, preserve this baseline and apply the approved [amendments](AMENDMENTS.md) and [compaction reasoning contract](COMPACTION_REASONING.md). The canonical module id is now `compact-context` with no old-id compatibility. The only added summary control is the independently enabled, default-off request reasoning policy; native retention, summary routing, transaction and retry authority remain native. The direct user prohibition of GitHub Actions supersedes the original CI reference below.
