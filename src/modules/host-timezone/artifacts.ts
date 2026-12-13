@@ -1,4 +1,4 @@
-/** Exact 0.3.0-alpha.1 served-artifact adapter. Native files and global browser APIs stay untouched. */
+/** Exact 0.3.0-rc.1 served-artifact adapter. Native files and global browser APIs stay untouched. */
 import { createHash } from 'node:crypto';
 
 export const HOST_TIMEZONE_TARGET_IDS = [
@@ -39,7 +39,7 @@ function requireHostTimeZone(timeZone: string): void {
 
 /** Prepare only an audited native artifact using a host-derived zone, never a user fixed-zone setting. */
 export function prepareArtifact(id: string, source: string, version: string, timeZone: string, sourceEpoch: string): PreparedArtifact {
-  if (version !== '0.3.0-alpha.1') throw new Error('host-timezone: unsupported native version');
+  if (version !== '0.3.0-rc.1') throw new Error('host-timezone: unsupported native version');
   const isSession = id === HOST_TIMEZONE_TARGET_IDS[0];
   if (!isSession && id !== HOST_TIMEZONE_TARGET_IDS[1]) throw new Error('host-timezone: unsupported native artifact');
   const fingerprint = isSession

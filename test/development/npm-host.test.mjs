@@ -70,7 +70,7 @@ test('actual clean npm graph accepts read-only reruns and borrowed whole graphs 
     }
     const before = await snapshot(paths);
     const direct = accepted(invoke(root));
-    assert.equal(direct.nativeVersion, '0.3.0-alpha.1'); assert.equal(direct.cordisVersion, '4.2.0-alpha.4'); assert.equal(direct.driverSha256, driverHash);
+    assert.equal(direct.nativeVersion, '0.3.0-rc.1'); assert.equal(direct.cordisVersion, '4.2.0'); assert.equal(direct.driverSha256, driverHash);
     assert.equal(direct.owner, owner); assert.equal(direct.anchor, join(modules, '@deepseek-ai/dsh/package.json'));
     assert.deepEqual(accepted(invoke(root)), direct);
     await borrow(cwd);
@@ -119,11 +119,18 @@ test('copied published metadata refuses wrong versions, missing entries, unknown
       const snapshotBefore = await snapshot([path]); refused(invoke(), /Wrong native version/); assert.deepEqual(await snapshot([path]), snapshotBefore);
       await writeFile(path, before);
     });
-    for (const previous of ['0.2.2-rc.4', '0.2.3-alpha.4']) await t.test(previous + ' with unchanged Goal bytes and matching lock still refuses', async () => {
-      const path = join(scope, 'dsh-goal-round-driver/package.json'), before = await readFile(path);
+    for (const [pkg, previous] of [
+      ['dsh-goal-round-driver', '0.2.2-rc.4'],
+      ['dsh-goal-round-driver', '0.2.3-alpha.4'],
+      ['dsh-goal-round-driver', '0.3.0-alpha.1'],
+      ['cordis', '4.2.0-alpha.4'],
+      ['cordis-plugin-loader', '1.2.0-alpha.4'],
+      ['cordis-plugin-include', '1.2.0-alpha.4'],
+    ]) await t.test(pkg + '@' + previous + ' with unchanged bytes and matching lock still refuses', async () => {
+      const path = join(scope, pkg, 'package.json'), before = await readFile(path);
       const lockPath = join(cwd, 'package-lock.json'), lockBefore = await readFile(lockPath);
       const manifest = JSON.parse(before), lock = JSON.parse(lockBefore);
-      manifest.version = previous; lock.packages['node_modules/@deepseek-ai/dsh-goal-round-driver'].version = previous;
+      manifest.version = previous; lock.packages['node_modules/@deepseek-ai/' + pkg].version = previous;
       await writeFile(path, JSON.stringify(manifest)); await writeFile(lockPath, JSON.stringify(lock));
       const snapshotBefore = await snapshot([path, lockPath]);
       refused(invoke(), /Wrong native version/); assert.deepEqual(await snapshot([path, lockPath]), snapshotBefore);

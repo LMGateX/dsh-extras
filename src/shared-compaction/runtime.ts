@@ -13,8 +13,8 @@ class CompatibilityError extends Error {
 }
 function unsupported(reason: string): never { throw new CompatibilityError(reason); }
 function baseline(ctx: Context): void {
-    if (requireHost('@deepseek-ai/dsh-llm/package.json').version !== '0.3.0-alpha.1'
-        || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.0-alpha.4')
+    if (requireHost('@deepseek-ai/dsh-llm/package.json').version !== '0.3.0-rc.1'
+        || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.0')
         unsupported('unverified host version');
     if (!(ctx instanceof Context) || !ctx[Context.root]?.reflect?.store || typeof ctx.on !== 'function')
         unsupported('unverified Cordis reflection shape');

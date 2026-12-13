@@ -1,5 +1,5 @@
 // Derived from @deepseek-ai/dsh-goal-round-driver historical published bundles
-// and the audited 0.3.0-alpha.1 artifact (byte-identical to 0.2.3-alpha.4)
+// and the audited 0.3.0-rc.1 artifact (byte-identical to 0.3.0-alpha.1)
 // published npm artifacts. Copyright (c) 2026 DeepSeek. MIT; see
 // UPSTREAM-LICENSE.txt and provenance.json.
 import { isDeepStrictEqual } from 'node:util';

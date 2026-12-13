@@ -27,7 +27,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.3.0-alpha.1';
+const HOST_VERSION = '0.3.0-rc.1';
 const deepseekApiKey = '@deepseek-ai/dsh-llm-deepseek-api-key';
 const deepseekAccount = '@deepseek-ai/dsh-llm-deepseek-account';
 const pi = '@deepseek-ai/dsh-llm-pi-ai';
@@ -58,7 +58,7 @@ async function nativeContract(anchor: string) {
   };
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
-  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0-alpha.4');
+  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.2.0');
   const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
   const editorName = '@deepseek-ai/dsh-config-editor';
   const scopedEditor = await qualifyEditor(requireHost.resolve(editorName),(await load(editorName)).ConfigEditor);

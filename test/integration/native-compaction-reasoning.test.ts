@@ -1,4 +1,4 @@
-/** Native 0.3.0-alpha.1 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.3.0-rc.1 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -56,7 +56,7 @@ class CaptureAdapter extends llm.LlmAdapter {
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.3.0-alpha.1');
+  assert.equal(runtimeVersion, '0.3.0-rc.1');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;

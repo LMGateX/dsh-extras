@@ -275,8 +275,8 @@ test('prior exact-version split cannot mount on the new host, but a live prior o
   delete f.host.nativeMigration;
   const retryTarget: Distribution = {...target, moduleIds: ['retry']};
   const split = { id: 'old-split-row', name: 'dsh-extras-retry' };
-  await f.pkg('dsh-extras', '0.10.0', [], {declares:{engines:{dsh:'0.3.0-alpha.1'}}});
-  await f.pkg(split.name, '0.9.1', [], {declares:{engines:{dsh:'0.2.3-alpha.4'}}});
+  await f.pkg('dsh-extras', '0.10.1', [], {declares:{engines:{dsh:'0.3.0-rc.1'}}});
+  await f.pkg(split.name, '0.10.0', [], {declares:{engines:{dsh:'0.3.0-alpha.1'}}});
   await f.patch([{insert:[targetRow, split]}]);
   const before = await snapshot(f.root);
   assert.equal((await dryRunMigration(f.host, retryTarget)).decisions[0]?.phase, 'fresh');
