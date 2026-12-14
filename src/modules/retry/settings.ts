@@ -27,7 +27,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.3.0-rc.1';
+const HOST_VERSION = '0.3.0-rc.2';
 const deepseekApiKey = '@deepseek-ai/dsh-llm-deepseek-api-key';
 const deepseekAccount = '@deepseek-ai/dsh-llm-deepseek-account';
 const pi = '@deepseek-ai/dsh-llm-pi-ai';

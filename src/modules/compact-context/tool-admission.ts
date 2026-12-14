@@ -7,7 +7,7 @@ import type { AssembleContext, PromptSection } from '@deepseek-ai/dsh-system-pro
 import type { ToolDefinition } from '@deepseek-ai/dsh-tools';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
 
-const VERSION = '0.3.0-rc.1';
+const VERSION = '0.3.0-rc.2';
 const fingerprints = {
   'dsh-tools': '836457f3df579106bf98dd8ce63771e0648531f2a55a03803b79841a60d7b1b2',
   'dsh-tool-registry-ptc': 'db4acbe7220ab4b9dbff6b7ecf1865b70a6ea78221a23edb01cb46db00667f4c',

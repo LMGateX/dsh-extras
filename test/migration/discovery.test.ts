@@ -82,6 +82,48 @@ async function fixture(t: TestContext) {
   await patch([{ insert: [targetRow] }]);
   return { root, home, dshHome, dir, host, manifest, save, patch, pkg };
 }
+test('rc.2 Web ignores only an absent platform-disabled optional CUA binding', async t => {
+  const f = await fixture(t);
+  const [id, platform] = process.platform === 'darwin' ? ['cua-windows', 'win32'] : ['cua-macos', 'darwin'];
+  const name = `@deepseek-ai/dsh-${id}`;
+  const disabled = { __jsExpr: `process.platform !== '${platform}'` };
+  const driver = { id, name, disabled };
+  const group = { id: 'cua-runtime', name: '@deepseek-ai/dsh-cua/runtime-group', group: true, config: [driver] };
+  const web = '@deepseek-ai/dsh-web-app';
+  await writeFile(f.host.profileContext.installAnchor, JSON.stringify({name: 'fixture-dsh', dependencies: { [web]: '0.3.0-rc.2' } }));
+  await f.pkg(web, '0.3.0-rc.2', [{ insert: [group] }], { selected: true, installation: true,
+    declares: { optionalDependencies: { [name]: '0.3.0-rc.2' } } });
+  const problems = async () => (await inspectMigration(f.host, target)).problems;
+  assert.deepEqual(await problems(), []);
+  const conflict = 'cannot verify package identity for profile row: ' + id;
+  for (const value of [false, { __jsExpr: 'true' }]) {
+    await f.patch([{ insert: [targetRow] }, { id, disabled: value }]);
+    assert.ok((await problems()).includes(conflict));
+  }
+  await f.patch([{ insert: [targetRow] }]);
+  f.host.loader.entries = () => [{id, options: driver, fiber: {state: 2}}];
+  assert.ok((await problems()).includes(conflict));
+  f.host.loader.entries = () => [];
+  f.host.get = () => ({ packageOf: () => ({dir: f.dir, name}) });
+  assert.ok((await problems()).includes(conflict));
+  f.host.get = () => ({ packageOf() { throw new Error('resolution failure'); } });
+  assert.ok((await problems()).includes(conflict));
+  delete f.host.get;
+  await f.pkg(web, '0.3.0-rc.2', [{ insert: [group] }], { installation: true,
+    declares: { optionalDependencies: { [name]: '0.3.0-rc.1' } } });
+  assert.ok((await problems()).includes(conflict));
+});
+
+test('a profile-local Web lookalike cannot waive optional row identity', async t => {
+  const f = await fixture(t);
+  const [id, platform] = process.platform === 'darwin' ? ['cua-windows', 'win32'] : ['cua-macos', 'darwin'];
+  const name = `@deepseek-ai/dsh-${id}`;
+  const group = { id: 'cua-runtime', name: '@deepseek-ai/dsh-cua/runtime-group', group: true,
+    config: [{ id, name, disabled: { __jsExpr: `process.platform !== '${platform}'` } }] };
+  await f.pkg('@deepseek-ai/dsh-web-app', '0.3.0-rc.2', [{ insert: [group] }], { selected: true,
+    declares: { optionalDependencies: { [name]: '0.3.0-rc.2' } } });
+  assert.ok((await inspectMigration(f.host, target)).problems.includes('cannot verify package identity for profile row: ' + id));
+});
 test('new model-policy peer is off by omission and explicit enable creates a conflict', async t => {
   const f = await fixture(t);
   const modelTarget: Distribution = {rowId:'dsh-extras-model-policy',packageName:'dsh-extras-model-policy',moduleIds:['model-policy']};
@@ -275,8 +317,8 @@ test('prior exact-version split cannot mount on the new host, but a live prior o
   delete f.host.nativeMigration;
   const retryTarget: Distribution = {...target, moduleIds: ['retry']};
   const split = { id: 'old-split-row', name: 'dsh-extras-retry' };
-  await f.pkg('dsh-extras', '0.10.1', [], {declares:{engines:{dsh:'0.3.0-rc.1'}}});
-  await f.pkg(split.name, '0.10.0', [], {declares:{engines:{dsh:'0.3.0-alpha.1'}}});
+  await f.pkg('dsh-extras', '0.10.2', [], {declares:{engines:{dsh:'0.3.0-rc.2'}}});
+  await f.pkg(split.name, '0.10.1', [], {declares:{engines:{dsh:'0.3.0-rc.1'}}});
   await f.patch([{insert:[targetRow, split]}]);
   const before = await snapshot(f.root);
   assert.equal((await dryRunMigration(f.host, retryTarget)).decisions[0]?.phase, 'fresh');

@@ -283,12 +283,13 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
     }
     return diskPackage(searches, name);
   };
-  type RowPackage = { info?: Package; ambiguous: boolean; admissionDenied: boolean };
+  type RowPackage = { missingWebProvider?: boolean; info?: Package; ambiguous: boolean; admissionDenied: boolean };
   const rowCache = new Map<string, RowPackage>();
   const rowMetadata = async (name: string): Promise<RowPackage> => {
     const cached = rowCache.get(name); if (cached) return cached;
     let info: Package | undefined;
     let ambiguous = false;
+    let missingWebProvider = false;
     try {
       // Package imports can resolve through the live interception. No read-only
       // API resolves that alias against the proposed native package graph.
@@ -307,12 +308,23 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
       } else {
         const binding = bindings.get(bare);
         info = await rawRowPackage(bare, binding);
-        if (binding && !info) ambiguous = true;
         if (packageService?.packageOf) {
           const runtime = packageService.packageOf(specifier!, parentUrl);
           // Never substitute either the disk or runtime identity when they
           // disagree: the current host may have a stale resolution generation.
           if (runtime ? await realpath(runtime.dir) !== info?.dir || runtime.name !== info?.manifest.name || runtime.version !== info?.manifest.version : !!info) ambiguous = true;
+        }
+        if (binding && !info) {
+          // rc.2 Web binds both optional CUA drivers even on unsupported platforms.
+          // A failed lookup or live/disk mismatch must never count as proven absence.
+          const webName = '@deepseek-ai/dsh-web-app';
+          const web = packageCache.get(webName);
+          const installed = entries.get(webName);
+          missingWebProvider = !ambiguous && installed?.scope === 'installation' && !!web
+            && web.dir === await realpath(installed.packageDir) && web.dir === await realpath(binding)
+            && web.manifest.name === webName && web.manifest.version === '0.3.0-rc.2'
+            && own(web.manifest.optionalDependencies, bare) === '0.3.0-rc.2';
+          ambiguous = true;
         }
       }
       if (info && typeof info.manifest.name !== 'string') ambiguous = true;
@@ -322,7 +334,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
       const issue = info && native.evaluatePluginCompatibility?.(info.manifest, exemptions);
       admissionDenied = !!issue && !issue.exempted;
     } catch { admissionDenied = true; }
-    const result = { info, ambiguous, admissionDenied };
+    const result = { info, ambiguous, admissionDenied, missingWebProvider };
     rowCache.set(name, result); return result;
   };
   const profilePatches = await layer(profile.patchPath, true);
@@ -366,7 +378,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
   for (const row of flat) {
     const name = row.value.name;
     if (typeof name !== 'string' || isGroup(row.value)) continue;
-    const {info, ambiguous, admissionDenied} = await rowMetadata(name);
+    const {info, ambiguous, admissionDenied, missingWebProvider} = await rowMetadata(name);
     const identity = info?.manifest.name;
     const requestedLegacy = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === barePackageName(name));
     const moduleId = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === identity) ?? (!info ? requestedLegacy : undefined);
@@ -375,6 +387,10 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
     const distribution = typeof identity === 'string' && Object.hasOwn(DISTRIBUTIONS, identity) ? DISTRIBUTIONS[identity] : undefined;
     if (requestedLegacy && info && moduleId !== requestedLegacy) addProblem([requestedLegacy], 'legacy row package has a different identity');
     if (ambiguous && !moduleId && rowId !== target.rowId) {
+      const platform = rowId === 'cua-macos' ? 'darwin' : rowId === 'cua-windows' ? 'win32' : undefined;
+      if (missingWebProvider && platform && process.platform !== platform && name === `@deepseek-ai/dsh-${rowId}`
+          && row.ancestors.at(-1) === 'cua-runtime' && !active(rowId, name)
+          && own(row.value.disabled, '__jsExpr') === `process.platform !== '${platform}'`) continue;
       // An unknown alias can still be a legacy or peer distribution; never
       // use an unresolved composed row as proof of unique ownership.
       problems.push('cannot verify package identity for profile row: ' + (rowId ?? name));

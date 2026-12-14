@@ -110,7 +110,7 @@ async function consumer() {
     console.log('PASS missing, unsupported version/isolate, and foreign anchored Context refused');
 
     host.nativeMigration=native;
-    for(const kind of ['driver-version','driver-previous-rc','driver-previous-alpha','driver-previous-alpha.4','driver-previous-030-alpha.1','driver-bytes','loader-version','loader-prior','loader-prior-alpha.3','loader-prior-alpha.4','loader-missing','loader-foreign']) {
+    for(const kind of ['driver-version','driver-previous-rc','driver-previous-alpha','driver-previous-alpha.4','driver-previous-030-alpha.1', 'driver-previous-030-rc.1','driver-bytes','loader-version','loader-prior','loader-prior-alpha.3','loader-prior-alpha.4','loader-missing','loader-foreign']) {
       const out=join(process.cwd(),'anchors',kind), scope=join(out,'node_modules','@deepseek-ai');
       await mkdir(scope,{recursive:true});
       const fakeAnchor=join(out,'package.json');await writeFile(fakeAnchor,JSON.stringify({name:'unverified-artifact-host',type:'module'}));
@@ -119,7 +119,7 @@ async function consumer() {
       if(kind.startsWith('driver-')) {
         await symlink(dirname(hostRequire.resolve('@deepseek-ai/cordis-plugin-loader/package.json')),join(scope,'cordis-plugin-loader'),'dir');
         const dir=join(scope,'dsh-goal-round-driver');await mkdir(dir);
-        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.3':kind==='driver-previous-alpha.4'?'0.2.3-alpha.4':kind==='driver-previous-030-alpha.1'?'0.3.0-alpha.1':'0.3.0-rc.1',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+        await writeFile(join(dir,'package.json'),JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind==='driver-version'?'99.0.0':kind==='driver-previous-rc'?'0.2.2-rc.4':kind==='driver-previous-alpha'?'0.2.3-alpha.3':kind==='driver-previous-alpha.4'?'0.2.3-alpha.4':kind==='driver-previous-030-alpha.1'?'0.3.0-alpha.1': kind==='driver-previous-030-rc.1'?'0.3.0-rc.1':'0.3.0-rc.2',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
         const path=hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver');
         await writeFile(join(dir,'index.js'),wrongDriverVersion ? await readFile(path) :
           'globalThis[Symbol.for("unverified-packed-driver-evaluated")]=true;export * from '+JSON.stringify(pathToFileURL(path).href)+';');

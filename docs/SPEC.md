@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.10.2 apply the [exact DSH 0.3.0-rc.2 amendment](AMENDMENTS.md#2026-12-14--extras-0102-exact-dsh-030-rc2) and retain all applicable earlier gates.
+
 For Extras 0.10.1 apply the [exact DSH 0.3.0-rc.1 amendment](AMENDMENTS.md#2026-12-13--extras-0101-exact-dsh-030-rc1) and retain all applicable earlier gates.
 
 Status: implementation contract fixed before development. Date: 2026-11-05. Target: 0.1.0. Repository: LMGateX/dsh-extras, public. Audited host baseline: DSH 0.2.2-alpha.3; Node >=24.9. Later versions require validation before broad compatibility claims.

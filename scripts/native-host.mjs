@@ -5,7 +5,7 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 
-const VERSION = '0.3.0-rc.1';
+const VERSION = '0.3.0-rc.2';
 const CORDIS = '4.2.0';
 const LOADER = '1.2.0';
 const INCLUDE = '1.2.0';

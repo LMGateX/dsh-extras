@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.3.0-rc.1';
+const nativeVersion = '0.3.0-rc.2';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -143,7 +143,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
   let host = await startHost('0', hostZone);
   const url = host.url;
   const clean = () => host.clean();
-  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact 0.3.0-rc.1 package');
+  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact 0.3.0-rc.2 package');
   assert.notEqual(new URL(url).port, '3080');
   browser = await chromium.launch({ executablePath: process.env.DSH_EXTRAS_CHROMIUM, headless: true, args: ['--no-sandbox'], env: env as Record<string, string> });
   const page = await browser.newPage({ timezoneId: browserZone }); page.setDefaultTimeout(10000);
