@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-14 — Extras 0.10.2: exact DSH 0.3.0-rc.2
+
+The requested [tag](https://github.com/deepseek-ai/deepseek-harness/tree/3c8592f5417a5cb74e52832ac656260f3a3b58ee) and published CLI are outside 0.10.1’s exact rc.1 admission. The published Goal driver retains the audited digest, not a license to accept arbitrary hosts. Requalify all six features on the exact rc.2 graph, preserving defaults, ownership, migration and byte checks. Retain the 0.10.1 gates including mixed and previous host refusal, packed native and browser tests, independent review, offline upgrade from published 0.10.1 and remote byte comparison. Annotated tag and GitHub Release only; no npm publication, Actions, live GUI or local profile installation.
+
 ## 2026-12-13 — Extras 0.10.1: exact DSH 0.3.0-rc.1
 
 The requested [tag](https://github.com/deepseek-ai/deepseek-harness/tree/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87) and published CLI are 0.3.0-rc.1, outside 0.10.0’s exact alpha.1 admission. The [only upgrade guide](https://github.com/deepseek-ai/deepseek-harness/blob/bb6cdc38265d7e445b9ae6e18ff025cc918a9b87/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.md) removes the optional Rewind bundle. Extras does not consume it or own those profile entries. Do not migrate or delete them. Requalify the same six features and seven archives against the tagged source and published npm graph, retaining exact version, byte and ownership checks, defaults and migration semantics. Require previous-host and mixed-graph refusal, full source, packed native and browser gates, an isolated upgrade from published 0.10.0, independent review and remote byte comparison. Publish an annotated tag and GitHub Release only; no Actions, npm publication, personal profile, live GUI or production install.
