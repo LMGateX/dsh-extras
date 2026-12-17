@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-18 — Extras 0.10.3: exact DSH 0.3.0-rc.4
+
+The requested [rc.4 tag](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3) and official npm CLI fall outside 0.10.2’s exact rc.2 admission. The [rc.2→rc.4 source comparison](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.3.0-rc.2...dsh-v0.3.0-rc.4) adds a native tool allowlist to Chat, changes platform Computer Use defaults and makes Bash descriptions optional. Extras must not bypass the native Chat allowlist or import, reconfigure, or take ownership of Computer Use. Keep feature behavior, defaults and existing ownership rules; verify Standard/native and PTC behavior and add a stock Chat regression that proves Extras does not advertise its excluded tool.
+
+The independently downloaded npm entries for the Goal driver, Tools/PTC, ConfigEditor and all three timezone client artifacts match the previously pinned bytes. The official CLI now declares Cordis `~4.2.1` and Loader/Include `~1.2.1`; the audited entry files for those three dependencies also remain byte-identical. Keep the fingerprints and exact version gates, qualifying the matching rc.4 dependency graph rather than widening admission. Requalify all six features and seven synchronized packages. Keep previous/adjacent and mixed-graph refusal, packed native and browser gates, isolated upgrade from verified v0.10.2, independent review and remote byte comparison. Publish an annotated tag and GitHub Release only; no Actions, npm publication, real profile installation, or live GUI access.
+
 ## 2026-12-14 — Extras 0.10.2: exact DSH 0.3.0-rc.2
 
 The requested [tag](https://github.com/deepseek-ai/deepseek-harness/tree/3c8592f5417a5cb74e52832ac656260f3a3b58ee) and published CLI are outside 0.10.1’s exact rc.1 admission. The published Goal driver retains the audited digest, not a license to accept arbitrary hosts. Requalify all six features on the exact rc.2 graph, preserving defaults, ownership, migration and byte checks. Retain the 0.10.1 gates including mixed and previous host refusal, packed native and browser tests, independent review, offline upgrade from published 0.10.1 and remote byte comparison. Annotated tag and GitHub Release only; no npm publication, Actions, live GUI or local profile installation.

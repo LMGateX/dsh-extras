@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.10.3 apply the [exact DSH 0.3.0-rc.4 amendment](AMENDMENTS.md#2026-12-18--extras-0103-exact-dsh-030-rc4) and retain all applicable earlier gates.
+
 For Extras 0.10.2 apply the [exact DSH 0.3.0-rc.2 amendment](AMENDMENTS.md#2026-12-14--extras-0102-exact-dsh-030-rc2) and retain all applicable earlier gates.
 
 For Extras 0.10.1 apply the [exact DSH 0.3.0-rc.1 amendment](AMENDMENTS.md#2026-12-13--extras-0101-exact-dsh-030-rc1) and retain all applicable earlier gates.
