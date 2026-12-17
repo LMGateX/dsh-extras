@@ -383,18 +383,21 @@ test('a foreign Loader row cannot become a retry target by reusing the native pr
 test('older, unknown, and wrongly named host manifests close native policy access before inventory', async t => {
   const f=await fixture(t);
   for (const [index, [name, version, llmVersion]] of [
-    ['@deepseek-ai/dsh','0.2.2-rc.4','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.1','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.3','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.4','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.40','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.3.0-rc.20','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.3.0-alpha.1','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.3.0-rc.1','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.3.0-rc.2','0.3.0-alpha.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.2','0.3.0-rc.1'],
-    ['foreign-dsh','0.3.0-rc.2','0.3.0-rc.2'],
-    ['@deepseek-ai/dsh','0.3.0-rc.2','0.2.3-alpha.4'],
+    ['@deepseek-ai/dsh','0.2.2-rc.4','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.1','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.3','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.4','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.2.3-alpha.40','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.20','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-alpha.1','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.1','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.2','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.3','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.4','0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.3.0-rc.4','0.3.0-rc.1'],
+    ['@deepseek-ai/dsh','0.3.0-rc.4','0.3.0-rc.3'],
+    ['foreign-dsh','0.3.0-rc.4','0.3.0-rc.4'],
+    ['@deepseek-ai/dsh','0.3.0-rc.4','0.2.3-alpha.4'],
   ].entries()) {
     const scope=join(f.root,`synthetic-host-${index}`,'node_modules','@deepseek-ai');
     await mkdir(join(scope,'dsh'),{recursive:true});

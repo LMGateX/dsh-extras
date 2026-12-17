@@ -50,7 +50,7 @@ async function refreshNativeCatalog(page: import('@playwright/test').Page, edito
   ]);
   assert.equal(response.status(), 200);
   const { result } = await response.json();
-  assert.equal(result?.ok, true, 'native 0.3.0-rc.2 must admit models/catalog');
+  assert.equal(result?.ok, true, 'native 0.3.0-rc.4 must admit models/catalog');
   assert.ok(Array.isArray(result.value?.groups), 'native catalog must contain provider groups');
   const model = result.value.groups.find((group: { id: string }) => group.id === catalogFixture.provider)
     ?.models.find((entry: { id: string }) => entry.id === catalogFixture.model);
@@ -102,7 +102,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   page.on('console',message=>{if(message.type()==='error')errors.push((message.location().url ? new URL(message.location().url).pathname + ': ' : '') + message.text().split('\n')[0]!.slice(0,500));});
   await page.goto(url);await page.waitForFunction(()=>Boolean((globalThis as any).__DSH_BOOT__));
   const boot = await page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { release: { version: string }; entries: { id: string; immediately?: boolean; inject: string[]; url: string }[] });
-  assert.equal(boot.release.version, '0.3.0-rc.2');
+  assert.equal(boot.release.version, '0.3.0-rc.4');
   for (const id of ['ui-slots', 'ui-primitives', 'ui-dockkit']) {
     assert.equal(boot.entries.find(entry => entry.id === '@deepseek-ai/dsh-client-' + id)?.immediately, true, id + ' is a native dynamic client plugin');
   }

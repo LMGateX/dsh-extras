@@ -1,0 +1,131 @@
+/** Stock npm Web profile, native Agent steps, and an offline model adapter. */
+import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { mkdir, mkdtemp, readFile, realpath, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join } from 'node:path';
+import test from 'node:test';
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import type {} from '@deepseek-ai/dsh-agent-preset-registry';
+import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm';
+import type { SessionId } from '@deepseek-ai/dsh-session';
+
+const worker = '--isolated-stock-profile';
+const compact = 'compact_context';
+const status = 'context_status';
+const guidance = 'Offline fixture: compact_context guidance is visible only when the native root admits it.';
+
+async function checkStockProfile() {
+  const root = await realpath(process.cwd());
+  assert.ok(basename(root).startsWith('extras-stock-profile-'));
+  assert.equal(process.env.TMPDIR, root);
+  assert.equal(process.env.HOME, join(root, 'home'));
+  assert.equal(process.env.DSH_HOME, join(root, 'dsh'));
+  // Refuse a manually invoked or repeated worker targeting an existing DSH home.
+  await mkdir(process.env.DSH_HOME);
+  globalThis.fetch = async () => { throw new Error('Stock profile test forbids network fetch'); };
+  const { INSTALL_ANCHOR, runProfile } = await import('@deepseek-ai/dsh/profile-boot');
+  const { createLaunchEnvironmentSnapshot } = await import('@deepseek-ai/dsh-launch-environment');
+  const { createUserMessage, LlmAdapter } = await import('@deepseek-ai/dsh-llm');
+  const compactContext = await import('../../src/modules/compact-context/index.ts');
+  assert.equal(await realpath(INSTALL_ANCHOR), await realpath(new URL('../../node_modules/@deepseek-ai/dsh/package.json', import.meta.url)));
+  assert.equal(JSON.parse(await readFile(INSTALL_ANCHOR, 'utf8')).version, '0.3.0-rc.4');
+  const { ctx } = await runProfile({ profile: 'web', patchFiles: [],
+    environment: createLaunchEnvironmentSnapshot([]), args: ['--host', '127.0.0.1', '--port', '0', '--no-open'] });
+  try {
+    await ctx.plugin(compactContext, { compactTool: true, statusTool: true, guidance: true, guidanceText: guidance }).await();
+    assert.ok(ctx.tools.get(compact), 'Extras is registered in the host native root');
+    const captures = new Map<SessionId, GenerateOptions[]>();
+    const provider = 'extras-offline-chat-test';
+    class OfflineModel extends LlmAdapter {
+      async resolveModel(provider: string, model: string) {
+        return { provider, id: model, name: model, context: { contextWindow: 1_000_000 }, defaultMaxTokens: 100 };
+      }
+      async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
+        assert.ok(options.sessionId);
+        const calls = captures.get(options.sessionId);
+        assert.ok(calls, 'only the two fixture Agents may call the model');
+        assert.equal(options.purpose, undefined, 'first-turn history does not warrant a summary');
+        calls.push(options);
+        if (calls.length === 1) {
+          // Try the same name even if the server did not declare it to the model.
+          const block = { type: 'tool-call', name: compact, arguments: '{}', id: 'compact-probe' as ToolCallId } as const;
+          yield { type: 'block-start', index: 0, blockType: 'tool-call' };
+          yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments };
+          yield { type: 'block-end', index: 0, block };
+          yield { type: 'finish', reason: { kind: 'tool-calls' } };
+        } else {
+          const text = 'Synthetic reply.';
+          yield { type: 'block-start', index: 0, blockType: 'text' };
+          yield { type: 'text-delta', index: 0, text };
+          yield { type: 'block-end', index: 0, block: { type: 'text', text } };
+          yield { type: 'finish', reason: { kind: 'stop' } };
+        }
+      }
+    }
+    ctx.llm.registerAdapter([provider], new OfflineModel());
+    for (const preset of ['chat', 'standard'] as const) {
+      const sessionId = `native-admission-${preset}` as SessionId;
+      const calls: GenerateOptions[] = [];
+      captures.set(sessionId, calls);
+      const handle = await ctx.agents.create({ sessionId, meta: { cwd: process.cwd(), agentPreset: preset },
+        agentOptions: { provider, model: 'fixture' },
+        setup: async (scope) => assert.equal((await ctx.agentPresets.mount(scope, preset)).id, preset) });
+      try {
+        const { agent } = handle;
+        const isChat = preset === 'chat';
+        assert.equal(Boolean(ctx.tools.get(compact, agent)), !isChat, `${preset} native tool lookup`);
+        agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Synthetic admission probe.' }], source: { kind: 'user' } }));
+        await agent.whenIdle();
+        assert.equal(calls.length, 2, `${preset} reached the provider and followed up after the tool result`);
+        const request = calls[0]!;
+        const names = request.tools?.map((tool) => tool.name) ?? [];
+        if (isChat) {
+          assert.ok(names.includes('web_fetch'), 'the stock Chat root declares an enabled tool');
+          assert.ok(names.every((name) => name === 'web_fetch' || name === 'web_search'), 'only native allowlisted tools are visible');
+        } else {
+          for (const name of [compact, status]) assert.ok(names.includes(name), `Standard declares ${name}`);
+        }
+        const system = JSON.stringify(request.messages.filter((message) => message.role === 'system'));
+        assert.equal(system.includes(guidance), !isChat, `${preset} prompt guidance`);
+        if (isChat) assert.doesNotMatch(system, /compact_context|context_status/);
+        const results = agent.session.snapshotEvents().filter((event) => event.type === 'tool/result');
+        assert.equal(results.length, 1, `${preset} recorded one native tool result`);
+        const { error, message } = results[0]!.data;
+        assert.equal(message.toolCallId, 'compact-probe');
+        if (isChat) assert.equal(error?.code, 'UNKNOWN_TOOL');
+        else {
+          assert.equal(message.isError, false);
+          assert.match(JSON.stringify(message.content), /neither the native pressure policy nor the native retained-tail selector produced a safe compaction/);
+        }
+      } finally { await handle.dispose(); }
+    }
+  } finally { await ctx.fiber.dispose(); }
+}
+
+if (process.argv[2] === worker) {
+  await checkStockProfile();
+} else {
+  test('stock Chat neither advertises nor executes Extras compaction, unlike Standard', async () => {
+    // The boot process must not inherit a live profile, credentials, or launcher options.
+    const root = await mkdtemp(join(await realpath(tmpdir()), 'extras-stock-profile-'));
+    const home = join(root, 'home');
+    try {
+      await mkdir(home);
+      await promisify(execFile)(process.execPath, ['--expose-internals', fileURLToPath(import.meta.url), worker], {
+        cwd: root, timeout: 30_000, env: { PATH: process.env.PATH, HOME: home, USERPROFILE: home,
+          DSH_HOME: join(root, 'dsh'), DSH_TELEMETRY_DISABLED: '1', TMPDIR: root, TMP: root, TEMP: root,
+          XDG_CONFIG_HOME: join(root, 'config'), XDG_DATA_HOME: join(root, 'data'),
+          XDG_CACHE_HOME: join(root, 'cache'), XDG_STATE_HOME: join(root, 'state') },
+      }).catch((error) => {
+        // Native Web startup prints the disposable entry token to stdout; never echo it.
+        throw new Error(`Stock profile worker failed (${error.code ?? error.signal}): ${error.stderr ?? ''}`);
+      });
+    } finally {
+      assert.equal(dirname(root), await realpath(tmpdir()));
+      assert.ok(basename(root).startsWith('extras-stock-profile-'));
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+}

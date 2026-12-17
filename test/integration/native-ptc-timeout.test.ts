@@ -24,7 +24,7 @@ after(async () => {
 });
 
 async function fixture(t: TestContext, config: Record<string, unknown> = {}, loader = false) {
-  assert.equal(runtimeVersion, '0.3.0-rc.2');
+  assert.equal(runtimeVersion, '0.3.0-rc.4');
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;

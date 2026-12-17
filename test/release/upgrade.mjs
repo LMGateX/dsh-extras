@@ -1,6 +1,6 @@
 // Release gate (not a live Host upgrade): run with isolated HOME/TMPDIR and provisioned
 // npm ci graphs. No DSH executable from PATH, inherited profile, server, or exemption.
-// Provision OLD_GRAPH with v0.10.1's package.json and package-lock.json (not a fresh
+// Provision OLD_GRAPH with v0.10.2's package.json and package-lock.json (not a fresh
 // npm install of the CLI: its transitive Cordis range also admits newer alphas).
 // node test/release/upgrade.mjs OLD_GRAPH NEW_GRAPH OLD_COMBINED_TGZ NEW_COMBINED_TGZ
 import assert from 'node:assert/strict';
@@ -16,7 +16,7 @@ const [oldGraph, newGraph, oldArchive, newArchive] = process.argv.slice(2).map(p
 const hash = data => createHash('sha256').update(data).digest('hex');
 const json = async p => JSON.parse(await readFile(p, 'utf8'));
 const name = 'dsh-extras';
-const historical = '48bca3bb6a1278074ee2ad9b51b68bb570715d7321df4f469ed9a5289cb1756a'; // v0.10.1 release SHA256SUMS
+const historical = '7cbafb82a280474816521e690f5082b161e16da896ce8ae3a56e4cc5fffcdeb2'; // v0.10.2 release SHA256SUMS
 
 async function release(graph, archive, extras, version, cordis) {
   const modules = await realpath(join(graph, 'node_modules'));
@@ -33,8 +33,8 @@ async function release(graph, archive, extras, version, cordis) {
   const digest = hash(await readFile(archive));
   return { cli: join(dirname(manifest), cli.bin.dsh), archive, extras, version, digest, parse: require('yaml').parse };
 }
-const before = await release(oldGraph, oldArchive, '0.10.1', '0.3.0-rc.1', '4.2.0');
-const after = await release(newGraph, newArchive, '0.10.2', '0.3.0-rc.2', '4.2.0');
+const before = await release(oldGraph, oldArchive, '0.10.2', '0.3.0-rc.2', '4.2.0');
+const after = await release(newGraph, newArchive, '0.10.3', '0.3.0-rc.4', '4.2.1');
 assert.equal(before.digest, historical, 'not the published old combined archive');
 
 const parent = await realpath(tmpdir());

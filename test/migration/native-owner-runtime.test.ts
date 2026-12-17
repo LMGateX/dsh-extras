@@ -66,9 +66,9 @@ for (const version of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '
   assert.equal(f.stock.options.disabled,undefined);
 });
 
-test('public inspection rejects changed 0.3.0-rc.2 driver bytes before evaluating an identity-preserving replacement module', async t => {
+test('public inspection rejects changed 0.3.0-rc.4 driver bytes before evaluating an identity-preserving replacement module', async t => {
   const f = await nativeProofFixture(t);
-  await writeFile(join(f.driverDir,'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:'0.3.0-rc.2',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+  await writeFile(join(f.driverDir,'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:'0.3.0-rc.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
   const marker = Symbol.for('dsh-extras.test.unverified-driver-evaluated');
   const globals = globalThis as unknown as Record<symbol, unknown>;
   delete globals[marker]; t.after(() => {delete globals[marker];});
@@ -82,7 +82,7 @@ test('public inspection rejects changed 0.3.0-rc.2 driver bytes before evaluatin
 });
 
 test('public inspection refuses missing, historical or foreign anchored Loader proof despite an exact native tuple', async t => {
-  for (const proof of [{}, {version:'1.1.0'}, {version:'1.2.0-alpha.1'}, {version:'1.2.0-alpha.2'}, {version:'1.2.0-alpha.3'}, {version:'99.0.0'}, {version:'1.2.0-alpha.4'}, {version:'1.2.0',foreignClass:true}]) await t.test(JSON.stringify(proof), async t => {
+  for (const proof of [{}, {version:'1.1.0'}, {version:'1.2.0-alpha.1'}, {version:'1.2.0-alpha.2'}, {version:'1.2.0-alpha.3'}, {version:'99.0.0'}, {version:'1.2.0-alpha.4'}, {version:'1.2.1',foreignClass:true}]) await t.test(JSON.stringify(proof), async t => {
     const f = await nativeProofFixture(t,proof);
     f.host.profileContext.installAnchor = f.fakeAnchor;
     const denied = (await f.inspect()).goalOwner;
@@ -93,8 +93,8 @@ test('public inspection refuses missing, historical or foreign anchored Loader p
 });
 
 test('public inspection accepts the exact target Cordis root and refuses historical or unknown anchored versions', async t => {
-  assert.equal(hostRequire('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.2');
-  assert.equal(hostRequire('@deepseek-ai/cordis/package.json').version, '4.2.0');
+  assert.equal(hostRequire('@deepseek-ai/dsh/package.json').version, '0.3.0-rc.4');
+  assert.equal(hostRequire('@deepseek-ai/cordis/package.json').version, '4.2.1');
   const root = await mkdtemp(join(tmpdir(), 'ex-owner-rc-'));
   t.after(async () => { assert.ok(root.startsWith(join(tmpdir(), 'ex-owner-rc-'))); await rm(root, {recursive:true,force:true}); });
   const dir = join(root, 'profile'), home = join(root, 'home');

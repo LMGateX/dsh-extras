@@ -52,7 +52,7 @@ interface BootModule { id: string; url: string }
 interface BootBatch { entries: string[]; url: string }
 
 test('the packed combined client tolerates native Session status bundle arrival failure', { timeout: 150000 }, async t => {
-  assert.equal(nativePackage.version, '0.3.0-rc.2');
+  assert.equal(nativePackage.version, '0.3.0-rc.4');
   const prefix = join(tmpdir(), 'dsh-chime-native-');
   const temp = await mkdtemp(prefix);
   const profile = 'chime-arrival-acceptance';
