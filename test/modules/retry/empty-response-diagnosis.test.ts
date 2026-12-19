@@ -65,6 +65,32 @@ test('a retry-only runtime context change reaches the next native attempt in the
   } finally { await runtime.dispose(); }
 });
 
+test('opt-in clocks do not prevent Goal disarm or exceed native exhaustion', async t => {
+  let now = 1893456000000;
+  t.mock.method(Date, 'now', () => now);
+  const runtime = await createRuntime({ config: { refreshTimeOnRetry: true } });
+  try {
+    const { ctx } = runtime;
+    await ctx.plugin((await load<any>('dsh-goal')).default).await();
+    const handle = await runtime.createAgent({
+      sessionId: 'refresh-clock-exhaustion',
+      adapter: { failures: 0, maxRetries: 5, emptyWhen: () => { now++; return true; } },
+    });
+    const goal = ctx.goals.create(handle.agent, { objective: 'Offline refresh exhaustion' });
+    await ctx.plugin(await load('dsh-goal-round-driver')).await();
+    const state = await runTurn(handle);
+    assert.equal(state.requests.length, 6);
+    assert.equal(events(state, 'step/start').length, 1);
+    assert.equal(events(state, 'user/message').filter(e => e.data.source.kind === 'runtime-context' &&
+      JSON.stringify(e).includes('Current time reported by DeepSeek Harness: ')).length, 5);
+    assert.equal(events(state, 'turn/end').at(-1).data.reason.kind, 'error');
+    const stopped = ctx.goals.get(handle.agent);
+    assert.equal(stopped.phase, 'active');
+    assert.equal(stopped.activation, 'disarmed');
+    assert.equal(stopped.revision, goal.revision);
+  } finally { await runtime.dispose(); }
+});
+
 test('Responses replay signature separates missing and empty output_item.done, not an empty or nonempty terminal snapshot', { timeout: 5000 }, async t => {
   const origin = 'https://empty-response-fixture.invalid';
   const provider = 'responses-fixture';
