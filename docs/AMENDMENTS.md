@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-19 — Extras 0.11.0: retry context refresh
+
+The user approved the [retry-context contract](RETRY_CONTEXT_REFRESH.md) and implementation, isolated verification, push, GitHub release and installation of the verified combined release into the local DSH Web profile. That installation is a narrow post-verification exception to the older no-production-install rule; never use the real profile or live GUI for testing, never alter other profiles or restart a working host implicitly, and preserve current settings. The new feature remains default off, including on upgrade.
+
+The exact DSH 0.3.0-rc.4 probe showed that the native pre-step clock does not refresh during same-step retries, while an optional runtime context is admitted by the loop without replaying completed tools. Adopt the approved neutral time line and the elected-code, first-matching-native-retry contract without changing ownership, retry budget, backoff, Goal, or existing classification. Retain the exact host graph, seven synchronized artifacts, packed combined and Retry browser settings, isolated upgrade from verified 0.10.3, source/release gates, remote byte verification and no GitHub Actions/npm publication. The agreed test seams are actual native retry→adapter request and session events, the existing Extras ConfigForm/save boundary in packed browsers, and native package upgrade.
+
 ## 2026-12-18 — Extras 0.10.3: exact DSH 0.3.0-rc.4
 
 The requested [rc.4 tag](https://github.com/deepseek-ai/deepseek-harness/tree/22a53e17f6b4c38096bfa655da76c46f2f9887b3) and official npm CLI fall outside 0.10.2’s exact rc.2 admission. The [rc.2→rc.4 source comparison](https://github.com/deepseek-ai/deepseek-harness/compare/dsh-v0.3.0-rc.2...dsh-v0.3.0-rc.4) adds a native tool allowlist to Chat, changes platform Computer Use defaults and makes Bash descriptions optional. Extras must not bypass the native Chat allowlist or import, reconfigure, or take ownership of Computer Use. Keep feature behavior, defaults and existing ownership rules; verify Standard/native and PTC behavior and add a stock Chat regression that proves Extras does not advertise its excluded tool.
