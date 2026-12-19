@@ -1,9 +1,62 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as retryPlugin from '../../../src/modules/retry/index.ts';
-import { createRuntime, events, llm, runTurn } from './runtime.ts';
+import { createRuntime, events, llm, MockAdapter, runTurn } from './runtime.ts';
 
 const report = 'Current time reported by DeepSeek Harness: ';
+
+test('an auxiliary call sharing the session and signal cannot replace loop provenance', async () => {
+  const runtime = await createRuntime({ config: {
+    refreshTimeOnRetry: true, refreshErrorCodes: [], refreshUpstreamCodes: ['stream_timeout'],
+  } });
+  try {
+    const handle = await runtime.createAgent({ sessionId: 'auxiliary', adapter: {
+      failure: { code: 'stream_timeout', message: 'retry this loop request' },
+    } });
+    const auxiliary = runtime.registerMock('auxiliary', { failure: { code: 'stream error', message: 'different mapping' } });
+    let intervened = false;
+    runtime.ctx.on('llm/stream', async function* (options: any, next: () => AsyncIterable<any>) {
+      for await (const chunk of next()) {
+        if (!intervened && llm.isAgentLoopRequest(options) && chunk.type === 'finish' && chunk.reason.kind === 'error') {
+          intervened = true;
+          for await (const _ of runtime.ctx.llm.stream({
+            provider: 'auxiliary', model: options.model, sessionId: options.sessionId, signal: options.signal, purpose: 'compaction', messages: [],
+          })) { /* consume the separate offline call */ }
+        }
+        yield chunk;
+      }
+    }, { prepend: true });
+    const state = await runTurn(handle);
+    assert.equal(auxiliary.requests.length, 1);
+    assert.equal(state.requests.length, 2);
+    assert.equal(auxiliary.requests[0]!.signal, state.requests[0]!.signal);
+    assert.ok(JSON.stringify(state.requests[1]!.messages).includes(report));
+    assert.ok(!JSON.stringify(auxiliary.requests[0]!.messages).includes(report));
+  } finally { await runtime.dispose(); }
+});
+
+test('the option is inert during a native always retry even for EMPTY_RESPONSE', async () => {
+  const runtime = await createRuntime({ config: { refreshTimeOnRetry: true } });
+  const state = { events: [] as any[], frames: [], requests: [] };
+  try {
+    class AlwaysAdapter extends MockAdapter {
+      providerRetryPolicy() {
+        return llm.resolveRetryPolicy({ mode: 'always', backoff: { initialDelayMs: 1, maxDelayMs: 1, jitterRatio: 0 } }, 'always-fixture');
+      }
+    }
+    runtime.ctx.llm.registerAdapter(['always-fixture'], new AlwaysAdapter(state, { failures: 0, emptyFirst: true }));
+    const handle = await runtime.ctx.agents.create({
+      sessionId: 'always-fixture', agentOptions: { provider: 'always-fixture', model: 'integration-model' },
+    });
+    try {
+      runtime.ctx.on('session/event', (session: any, event: any) => { if (session === handle.agent.session) state.events.push(event); });
+      await runTurn({ ...handle, state });
+      assert.equal(state.requests.length, 2);
+      assert.equal(events(state, 'llm/retry')[0].data.mode, 'always');
+      assert.ok(!JSON.stringify(state.requests).includes(report));
+    } finally { await handle.dispose(); }
+  } finally { await runtime.dispose(); }
+});
 
 test('overlapping final and upstream matches sample once; a duplicate committed pair admits no sample', async () => {
   const runtime = await createRuntime({ config: {
