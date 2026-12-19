@@ -17,10 +17,26 @@ Extras classifies a normal stream `stop` without visible content; native DSH own
 
 The remaining discriminating data is the difference between upstream and downstream at the gateway, if retained: text and tool-call lengths/counts in each message `response.output_item.done`, and in `response.completed.response.output`, plus terminal status and `usage.output_tokens_details.reasoning_tokens`. If the completed item and terminal snapshot are empty on both sides, try a bounded provider/route fallback for an empty generation. If the terminal snapshot alone is nonempty, the client parser loses that text. If the upstream item has text but the downstream item is empty, investigate gateway forwarding or normalization. A billing row cannot distinguish these three cases.
 
+### Where to spend a bounded retry experiment
+
+Count each `(turn, step)` once. Of 1,681 entered steps, 42 had at least one `EMPTY_RESPONSE`. Grouping by the number of consecutive empty attempts before success gives the following observed baseline; this is not an estimate of what intervention would have recovered.
+
+| Native retry number | Chains still retrying | Recovered then | Of those, next action was a tool |
+| --- | ---: | ---: | ---: |
+| 1 | 42 | 12 | 5 |
+| 2 | 30 | 7 | 4 |
+| 3 | 23 | 7 | 2 |
+| 4 | 16 | 2 | 2 |
+| 5 | 14 | 1 | 0 |
+
+The first three retries already recovered 26 of 29 eventually successful steps. A single refresh before **retry 4** (request 5, after four consecutive empty responses) would have left those 26 untouched and affected only the remaining 16 chains. Of those, three recovered anyway, so compare against the unchanged native policy rather than crediting every success to the refresh. Never turn an empty stop into a successful wait: 13 of 29 recoveries were tool calls.
+
+All 13 exhausted turns began with agent messages (12) or a subagent settlement (1); none had new human input. But 209 of 232 turns began with one of these sources, so this is weak evidence for a cause. There were 24 turns with human input at any step. All 13 exhaustions clustered from turn 167 onward; neither that timing nor these correlates prove the agent intended to wait. See the [DSH-only options and limits](RESEARCH_EMPTY_RESPONSE_DSH.md).
+
 ## Offline reproduction
 
-```sh
-DSH_RUNTIME_ROOT=/path/to/dsh-install-anchor node --test test/modules/retry/empty-response-diagnosis.test.ts
+```bash
+DSH_RUNTIME_ROOT=/path/to/dsh-install-anchor node --test test/modules/retry/empty-response-{diagnosis,wire}.test.ts
 ```
 
 Use a DSH 0.3.0-rc.4 package resolution anchor (or omit `DSH_RUNTIME_ROOT` when the project's pinned host is installed). The fixtures contact no provider and use no session content.
@@ -28,6 +44,8 @@ Use a DSH 0.3.0-rc.4 package resolution anchor (or omit `DSH_RUNTIME_ROOT` when 
 1. Feed the native loop a mock whose normal completions stay empty until the request contains a changed clock context. Even with the stock clock interval set to 0, it receives six identical message arrays in one step. The turn fails and the real Goal driver disarms without changing the durable Goal revision.
 2. Feed the same mock via the same loop with a test-only dynamic context marker, set only after native retry admission. The second call sees it, completes the same step, and consumes exactly one retry. Disabling marker insertion makes the assertion fail (six calls instead of two). This proves that a bounded request perturbation can reach the adapter; the mock makes no claim about real model behavior.
 3. Feed the installed Responses adapter four synthetic SSE variants. A missing item-done event with a nonempty terminal snapshot yields `EMPTY_RESPONSE` without a text signature. An empty item-done yields `EMPTY_RESPONSE` with a `final_answer` signature regardless of terminal snapshot text, matching the incident's retained shape. A nonempty item-done produces a visible answer. The two signed-empty variants remain indistinguishable using the durable event log alone.
+
+4. [HTTP wire probe](../test/modules/retry/empty-response-wire.test.ts): let a synthetic Responses tool call execute once, then return empty text on all six attempts of the next step. Inspect the real serialized request bodies using offline fetch. Adding one test-only runtime context on retry 4 preserves the full previous input prefix, including the tool result. Retry 5 repeats the changed input without a second marker. The native budget still ends in error and the tool executes once. The following human turn retains the marker in history plus a new snapshot clearing it. This **is not** a per-request-only edit. Setting the probe threshold beyond the budget fails its input-length assertion (4 instead of 5).
 
 ## Operational handling and next decision
 
