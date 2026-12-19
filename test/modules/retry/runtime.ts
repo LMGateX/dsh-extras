@@ -105,6 +105,8 @@ interface MockAdapterOptions {
   tool?: string;
   /** Emit a completed response with reasoning and no visible content on attempt 1. */
   emptyFirst?: boolean;
+  /** Offline provider fixture for responses that depend on the admitted request. */
+  emptyWhen?: (messages: unknown) => boolean;
 }
 
 export class MockAdapter extends llm.LlmAdapter {
@@ -114,15 +116,17 @@ export class MockAdapter extends llm.LlmAdapter {
   tool: string | undefined;
   toolEmitted = false;
   emptyFirst: boolean;
+  emptyWhen: MockAdapterOptions['emptyWhen'];
   policy: unknown;
 
-  constructor(state: AdapterState, { failure, failures = 1, maxRetries = 2, retryableCodes, delayMs = 1, tool, emptyFirst = false }: MockAdapterOptions = {}) {
+  constructor(state: AdapterState, { failure, failures = 1, maxRetries = 2, retryableCodes, delayMs = 1, tool, emptyFirst = false, emptyWhen }: MockAdapterOptions = {}) {
     super();
     this.state = state;
     this.failure = failure;
     this.failures = failures;
     this.tool = tool;
     this.emptyFirst = emptyFirst;
+    this.emptyWhen = emptyWhen;
     this.policy = llm.resolveRetryPolicy({
       mode: 'normal',
       maxRetries,
@@ -149,7 +153,7 @@ export class MockAdapter extends llm.LlmAdapter {
       yield { type: 'finish', reason: { kind: 'error', failure: this.failure } };
       return;
     }
-    if (this.emptyFirst && attempt === 1) {
+    if ((this.emptyFirst && attempt === 1) || this.emptyWhen?.(options.messages)) {
       // A completed response with reasoning and an empty text block: no tool call,
       // nothing a user or the loop can act on.
       yield { type: 'reasoning-delta', index: 0, text: '**Waiting for the source lane**' };
