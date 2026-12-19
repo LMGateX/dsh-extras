@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-19 — Extras 0.11.1: generic retry time attribution
+
+At the user’s request, replace the exact model-visible prefix `Current time reported by DeepSeek Harness:` with the more generic `Current time reported by the harness:`. Preserve the attribution, UTC timestamp format, retry eligibility, timing, settings, history and host requirements. The previously agreed native request-wire assertions verify the new literal; this patch does not alter Web UI, migration or policy. Use the requested lightweight release flow: focused retry/type and package verification, seven synchronized assets, verified GitHub download, and authorized native in-place installation in the Web profile without implicit restart.
+
 ## 2026-12-19 — Extras 0.11.0: retry context refresh
 
 The user approved the [retry-context contract](RETRY_CONTEXT_REFRESH.md) and implementation, isolated verification, push, GitHub release and installation of the verified combined release into the local DSH Web profile. That installation is a narrow post-verification exception to the older no-production-install rule; never use the real profile or live GUI for testing, never alter other profiles or restart a working host implicitly, and preserve current settings. The new feature remains default off, including on upgrade.

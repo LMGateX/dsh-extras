@@ -140,7 +140,7 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
           current.clock = undefined;
           return '';
         }
-        return `Current time reported by DeepSeek Harness: ${current.clock.iso}`;
+        return `Current time reported by the harness: ${current.clock.iso}`;
       },
     });
   });

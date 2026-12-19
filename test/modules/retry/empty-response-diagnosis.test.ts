@@ -82,7 +82,7 @@ test('opt-in clocks do not prevent Goal disarm or exceed native exhaustion', asy
     assert.equal(state.requests.length, 6);
     assert.equal(events(state, 'step/start').length, 1);
     assert.equal(events(state, 'user/message').filter(e => e.data.source.kind === 'runtime-context' &&
-      JSON.stringify(e).includes('Current time reported by DeepSeek Harness: ')).length, 5);
+      JSON.stringify(e).includes('Current time reported by the harness: ')).length, 5);
     assert.equal(events(state, 'turn/end').at(-1).data.reason.kind, 'error');
     const stopped = ctx.goals.get(handle.agent);
     assert.equal(stopped.phase, 'active');

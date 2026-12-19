@@ -3,7 +3,7 @@ import test from 'node:test';
 import * as retryPlugin from '../../../src/modules/retry/index.ts';
 import { createRuntime, events, llm, MockAdapter, runTurn } from './runtime.ts';
 
-const report = 'Current time reported by DeepSeek Harness: ';
+const report = 'Current time reported by the harness: ';
 
 test('an auxiliary call sharing the session and signal cannot replace loop provenance', async () => {
   const runtime = await createRuntime({ config: {

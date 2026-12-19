@@ -40,7 +40,7 @@ test('Responses wire: each approved empty retry appends only fresh time without 
   });
 
   // Model-independent probe: observe the wire and the durable history, not recovery probability.
-  const time = (n: number) => `Current time reported by DeepSeek Harness: 2030-01-01T00:00:0${n}.000Z`;
+  const time = (n: number) => `Current time reported by the harness: 2030-01-01T00:00:0${n}.000Z`;
   let now = Date.parse('2030-01-01T00:00:00Z');
   t.mock.method(Date, 'now', () => now);
 
@@ -75,7 +75,7 @@ test('Responses wire: each approved empty retry appends only fresh time without 
       assert.ok(JSON.stringify(changed.at(-1)).includes(time(i)));
       for (let j = 1; j < i; j++) assert.ok(!JSON.stringify(changed.at(-1)).includes(time(j)));
     }
-    assert.ok(!JSON.stringify(requests[1]).includes('Current time reported by DeepSeek Harness'));
+    assert.ok(!JSON.stringify(requests[1]).includes('Current time reported by the harness'));
     await runTurn(handle, 'New human turn.');
     assert.equal(requests.length, 8);
     assert.equal(executions, 1);
