@@ -4,7 +4,7 @@
  * plugin's llm/stream hook; this module owns only the matching rules.
  * @module dsh-stream-retry/matcher
  */
-import { LLM_FAILURE_CODES } from '@deepseek-ai/dsh-llm';
+import { LLM_FAILURE_CODES, RETRY_CODE_CHOICES } from '@deepseek-ai/dsh-llm';
 
 /** Serialized failure facts attached to a terminal error finish chunk. */
 export interface FailureFact {
@@ -34,6 +34,20 @@ const isNative = (code: string): boolean => Object.hasOwn(LLM_FAILURE_CODES, cod
 
 /** Client errors are permanent except timeout and rate-limit statuses. */
 const RETRYABLE_STATUS = new Set([408, 429]);
+
+const REFRESH_NATIVE = new Set<string>(RETRY_CODE_CHOICES.filter(code => code !== 'QUOTA'));
+
+/** The opt-in list cannot override explicit permanent/native errors. */
+export function allowsRefresh(failure: FailureFact): boolean {
+  if (failure.status !== undefined && failure.status >= 400 && failure.status < 500 && !RETRYABLE_STATUS.has(failure.status)) return false;
+  const code = failure.code.toUpperCase();
+  if (PROTECTED.has(code) || CARRIERS.has(code) && code !== 'STREAM_CLOSED') return false;
+  if (/^HTTP_\d{3}$/u.test(code)) {
+    const status = Number(code.slice(5));
+    return RETRYABLE_STATUS.has(status) || status >= 500 && status < 600;
+  }
+  return !isNative(code) || REFRESH_NATIVE.has(code);
+}
 
 const isRecognized = (code: string): boolean => {
   const upper = code.toUpperCase();

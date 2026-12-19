@@ -1,7 +1,7 @@
 // Adapted from dsh-stream-retry; original MIT license retained in NOTICE.txt.
 /**
  * Configurable stream interruption classification for the built-in DSH request
- * retry. This plugin owns classification only: the official
+ * retry. Extras classifies and optionally contributes context: the official
  * `@deepseek-ai/dsh-llm-retry` plugin still owns budgets, backoff, cancellation,
  * and durable retry events.
  * @module dsh-stream-retry
@@ -18,7 +18,10 @@ export function mountSettings(ctx:Context,distribution:string,isActive:()=>boole
 import Schema from '@deepseek-ai/schemastery';
 import type { Context } from '@deepseek-ai/cordis';
 // Side-effect type import: declares `ctx.llm` and the `llm/stream` event on Context.
-import type {} from '@deepseek-ai/dsh-llm';
+import type { LlmFailure } from '@deepseek-ai/dsh-llm';
+import type { FeatureAdmission } from '../../types.ts';
+import { mountRetryRefresh } from './refresh.ts';
+import { dshCodePattern, upstreamCodePattern } from './refresh-codes.ts';
 import { findErrorCode, type FailureFact } from './matcher.ts';
 import type { Volatile } from './types.ts';
 import { chunkIsVisible } from './visibility.ts';
@@ -37,12 +40,15 @@ export interface Config {
   providers: Volatile<readonly string[]> | readonly string[];
   /** Reclassify a completed response with no visible content as EMPTY_RESPONSE. */
   retryEmptyResponse: Volatile<boolean> | boolean;
+  refreshTimeOnRetry: Volatile<boolean> | boolean;
+  refreshErrorCodes: Volatile<readonly string[]> | readonly string[];
+  refreshUpstreamCodes: Volatile<readonly string[]> | readonly string[];
 }
 
 const identifier = Schema.string()
   .min(1)
   .max(200)
-  .pattern(/^[^:\s"'`\u0000-\u001f\u007f](?:[^:"'`\u0000-\u001f\u007f]*[^:\s"'`\u0000-\u001f\u007f])?$/u);
+  .pattern(upstreamCodePattern);
 const provider = Schema.string().min(1).max(200).pattern(/^\S+$/u);
 
 /** Read a live configuration reference without caching its snapshot. */
@@ -70,13 +76,24 @@ export const Config = Schema.object({
     .description('模型正常结束但没有任何可见内容（只有思考或空白文本、没有工具调用）时，改判为 EMPTY_RESPONSE，交给 DSH 官方重试。')
     .default(true)
     .volatile(),
+  refreshTimeOnRetry: Schema.boolean().default(false).volatile(),
+  refreshErrorCodes: Schema.array(Schema.string().min(1).max(200).pattern(dshCodePattern)).max(100).default(['EMPTY_RESPONSE']).volatile(),
+  refreshUpstreamCodes: Schema.array(identifier).max(100).default([]).volatile(),
 });
 
-/** Correct only terminal failure classification; the official retry plugin recovers. */
-export function apply(ctx: Context, config: Config): void {
+/** Observe native retries without making any retry decisions. */
+export function apply(ctx: Context, config: Config, admits?: FeatureAdmission): void {
   let active = true;
   ctx.effect(() => () => { active = false; }, 'stream-retry: stop captured classifiers');
+  const refresh = mountRetryRefresh(ctx, () => ({
+    enabled: readLive(config.refreshTimeOnRetry) === true && (admits?.('refreshTimeOnRetry', true) ?? true),
+    providers: readLive(config.providers),
+    codes: readLive(config.refreshErrorCodes),
+    upstream: readLive(config.refreshUpstreamCodes),
+    mappings: readLive(config.errorCodes),
+  }));
   ctx.on('llm/stream', async function* (options, next) {
+    const attempt = refresh.begin(options);
     // Visible content is a property of the whole stream, so the tracker spans
     // chunks; it is one boolean and never buffers or joins text.
     let visible = false;
@@ -97,14 +114,15 @@ export function apply(ctx: Context, config: Config): void {
           continue;
         }
         ctx.logger.info('stream-retry: provider=%s empty completion classified=EMPTY_RESPONSE', options.provider);
+        const failure: LlmFailure = {
+          code: 'EMPTY_RESPONSE', message: 'provider returned a completed response with no visible content',
+        };
+        if (attempt) attempt.failure = failure;
         yield {
           ...chunk,
           reason: {
             kind: 'error',
-            failure: {
-              code: 'EMPTY_RESPONSE',
-              message: 'provider returned a completed response with no visible content',
-            },
+            failure,
           },
         };
         continue;
@@ -116,6 +134,7 @@ export function apply(ctx: Context, config: Config): void {
       const failure = chunk.reason.failure as FailureFact;
       const matched = findErrorCode(failure, readLive(config.errorCodes));
       if (matched === undefined) {
+        if (attempt) attempt.failure = failure;
         yield chunk;
         continue;
       }
@@ -125,7 +144,9 @@ export function apply(ctx: Context, config: Config): void {
         failure.code,
         matched,
       );
-      yield { ...chunk, reason: { ...chunk.reason, failure: { ...failure, code: 'TRANSPORT' } } };
+      const classified = { ...failure, code: 'TRANSPORT' };
+      if (attempt) { attempt.failure = classified; attempt.upstream = matched; }
+      yield { ...chunk, reason: { ...chunk.reason, failure: classified } };
     }
   });
 }

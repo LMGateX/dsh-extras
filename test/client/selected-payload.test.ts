@@ -61,12 +61,14 @@ test('actual emitted and packed clients carry reasoning implementation only in s
       assert.equal(packed.includes('function createHostTimezoneAdapter('),hostTimezoneSelected,name+': selected timezone admission factory');
       for(const marker of ['function createModelPolicyEditor(', 'function ModelPolicySettings(', 'function createModelPolicyAdapter(']) assert.equal(packed.includes(marker),modelSelected,name+': model payload '+marker);
       for(const marker of ['function createRetrySettingsSource(', 'function RetrySettings(', 'function createRetrySettingsAdapter(', 'function createRequestRecoverySource(', 'function createRequestRecoveryAdapter(']) assert.equal(packed.includes(marker),retrySelected,name+': native retry/recovery payload '+marker);
+      assert.equal(packed.includes('function createRetryRefreshSettingsView('),retrySelected,name+': retry-time refresh settings remain selected-only');
       const map = JSON.parse(execFileSync('tar', ['-xOf', archive, 'package/lib/client.js.map'], { encoding: 'utf8', env }));
       for (const source of ['client/reasoning.ts', 'client/reasoning-settings.ts', 'src/modules/compact-context/reasoning-policy.ts']) {
         assert.equal(map.sources.some((path: string) => path.endsWith(source)), selected, name + ': selected source ' + source);
       }
       for(const source of ['client/model-policy-settings.ts','src/modules/model-policy/policy.ts'])assert.equal(map.sources.some((path:string)=>path.endsWith(source)),modelSelected,name+': selected model source '+source);
       for(const source of ['client/retry-settings.ts','client/request-recovery.ts','src/modules/retry/recovery.ts'])assert.equal(map.sources.some((path:string)=>path.endsWith(source)),retrySelected,name+': selected native retry/recovery source '+source);
+      assert.equal(map.sources.some((path:string)=>path.endsWith('src/modules/retry/refresh-codes.ts')),retrySelected,name+': only Retry distributions carry the refresh validator');
       assert.equal(map.sources.some((path:string)=>path.endsWith('client/host-timezone.ts')),hostTimezoneSelected,name+': selected timezone guard source');
       for(const source of ['client/shared-compaction.ts'])assert.equal(map.sources.some((path:string)=>path.endsWith(source)),selected,name+': selected shared browser source '+source);
       assert.equal(map.sources.some((path:string)=>path.includes('src/shared-compaction/')),false,name+': native canonical authority is never bundled into a browser');

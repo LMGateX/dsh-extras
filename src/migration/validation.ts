@@ -1,5 +1,6 @@
 import type { ModuleId, Values } from './types.ts';
 import { resolveCompactionReasoning } from '../modules/compact-context/reasoning-policy.ts';
+import { dshCodePattern, upstreamCodePattern } from '../modules/retry/refresh-codes.ts';
 
 /**
  * Config-only migration admission for the audited legacy versions. This deliberately
@@ -93,7 +94,8 @@ const rules: Record<ModuleId, Record<string, Rule>> = {
     retryAttempts: number(0, 5, true), retryDelayMs: number(0, 60_000, true),
     ptcTimeoutMs: number(0, Infinity, true), ptcModelTimeouts: timeoutMap,
   },
-  retry: { enabled: boolean, errorCodes: list(identifier), providers: list(string(200, 1, /^\S+$/u)), retryEmptyResponse: boolean },
+  retry: { enabled: boolean, errorCodes: list(identifier), providers: list(string(200, 1, /^\S+$/u)), retryEmptyResponse: boolean,
+    refreshTimeOnRetry: boolean, refreshErrorCodes: list(string(200, 1, dshCodePattern)), refreshUpstreamCodes: list(string(200, 1, upstreamCodePattern)) },
   chime: {
     enabled: boolean, soundDone: choice(sounds), soundBlocked: choice(sounds), soundQuestion: choice(sounds), soundError: choice(sounds),
     chimeQuestion: boolean, chimeError: boolean, volume: number(0, 1), durationMs: duration, debounceMs: duration,

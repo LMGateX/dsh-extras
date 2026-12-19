@@ -11,6 +11,7 @@ export interface ChimeAdapter {
 export type ChimeAdapterFactory = (React: any) => ChimeAdapter;
 export type ExtrasClientDescriptor = SettingsDescriptor;
 export type SettingsAdapterFactory = (React: any) => { createView(ctx: any, locale?: SettingsLocale): unknown };
+export type RetrySettingsAdapterFactory = (React: any) => ReturnType<SettingsAdapterFactory> & {createRefreshView?(ctx: any, locale?: SettingsLocale): unknown};
 export interface RecoveryMountOptions { rowId:string; enabled:()=>boolean; subscribe(listener:()=>void):()=>void; }
 export type RecoveryAdapterFactory = (React:any)=>{mount(ctx:any,options:RecoveryMountOptions):()=>void};
 /** Unknown accepted configuration is not an explicit disable/revocation. */
@@ -18,7 +19,7 @@ export interface HostTimezoneMountOptions { rowId:string; enabled():boolean|unde
 export type HostTimezoneAdapterFactory = (React:any)=>{mount(ctx:any,options:HostTimezoneMountOptions):()=>void;createView(ctx:any,locale?:SettingsLocale):unknown};
 
 /** Public build seam: generated entry supplies selected imports and platform React. */
-export function createExtrasClient(descriptor: ExtrasClientDescriptor, React: any, makeChime?: ChimeAdapterFactory, makeReasoning?: SettingsAdapterFactory, makeModelPolicy?: SettingsAdapterFactory, makeRetry?: SettingsAdapterFactory, makeRecovery?:RecoveryAdapterFactory, makeHostTimezone?:HostTimezoneAdapterFactory) {
+export function createExtrasClient(descriptor: ExtrasClientDescriptor, React: any, makeChime?: ChimeAdapterFactory, makeReasoning?: SettingsAdapterFactory, makeModelPolicy?: SettingsAdapterFactory, makeRetry?: RetrySettingsAdapterFactory, makeRecovery?:RecoveryAdapterFactory, makeHostTimezone?:HostTimezoneAdapterFactory) {
   if (!descriptor.rowId || !descriptor.packageName) throw new TypeError('Distribution identities are required');
   const inject = ['slots', 'configForms'];
   const pageServedAt = capturePageProof(descriptor.rowId);
@@ -55,7 +56,7 @@ export function createExtrasClient(descriptor: ExtrasClientDescriptor, React: an
     // Read the exact served namespace's accepted store; page.mutate remains the only page write endpoint.
     const accepted = { getSnapshot: () => root.getSnapshot(), subscribe: (listener: () => void) => root.subscribe(listener) };
     const locale = observeSettingsLocale(owned.ctx);
-    const View = createSettingsView(React, descriptor, chime?.createView(owned.ctx, locale), status, reasoning?.createView(owned.ctx, locale), accepted, locale, modelPolicy?.createView(owned.ctx, locale), retry?.createView(owned.ctx, locale), hostTimezone?.createView(owned.ctx, locale));
+    const View = createSettingsView(React, descriptor, chime?.createView(owned.ctx, locale), status, reasoning?.createView(owned.ctx, locale), accepted, locale, modelPolicy?.createView(owned.ctx, locale), retry?.createView(owned.ctx, locale), hostTimezone?.createView(owned.ctx, locale), retry?.createRefreshView?.(owned.ctx, locale));
     owned.ctx.effect(() => ctx.configForms.whileServed([descriptor.rowId], () => {
       const offRow = ctx.slots.inject('plugins.row.config', () => ctx.slots.register({
         name: 'plugins.row.config', key: descriptor.packageName + '#' + descriptor.rowId,

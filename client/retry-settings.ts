@@ -1,5 +1,8 @@
-/** Retry settings edit provider-owned native configuration, independently of classification. */
-import {useSettingsText, type SettingsLocale} from './settings-ui.ts';
+/** Native provider policy and retry-time refresh have independent configuration owners. */
+import {useSettingsText, type SettingsLocale, type SettingsText} from './settings-ui.ts';
+import {createSettingsGroupView, type GroupField} from './settings-group.ts';
+import type {ConfigForm, ConfigFormSnapshot} from './forms.ts';
+import {parseRefreshCodes} from '../src/modules/retry/refresh-codes.ts';
 import type {RetryPolicyDraft, RetrySettingsSnapshot, RetrySettingsTarget} from '../src/modules/retry/settings.ts';
 export type {RetryPolicyDraft, RetrySettingsSnapshot, RetrySettingsTarget};
 export interface RetrySettingsSource {
@@ -81,7 +84,71 @@ export function createRetrySettingsView(React:any, supplied?:RetrySettingsSource
       ...(snapshot?.targets??[]).map((target:RetrySettingsTarget)=>h(Provider,{key:target.id,target,writable:snapshot!.writable,source,onSaved:setSnapshot})));
   };
 }
+function refreshErrorText(label: string, message: string, t: SettingsText) {
+  const invalid = /^Invalid error code at line (\d+)$/u.exec(message);
+  if (invalid) return label + t(`: invalid error code at line ${invalid[1]}.`, `：第 ${invalid[1]} 行的错误码无效。`);
+  const limit = /^At most 100 error codes \(line (\d+)\)$/u.exec(message);
+  if (limit) return label + t(`: at most 100 distinct codes (line ${limit[1]}).`, `：最多 100 个不同错误码（第 ${limit[1]} 行）。`);
+  return label + t(`: ${message}`, `：${message}`);
+}
+
+/** This ConfigForm group changes input only; provider policy has a separate owner and save. */
+export function createRetryRefreshSettingsView(React:any, locale?:SettingsLocale) {
+  const h=React.createElement;
+  return function RetryRefreshSettings({form,rowId}:{form:ConfigForm;rowId:string}) {
+    const t=useSettingsText(React,locale);
+    const Group=React.useMemo(()=>createSettingsGroupView(React,rowId,locale),[rowId]);
+    const snapshot=React.useSyncExternalStore(form.subscribe,form.getSnapshot,form.getSnapshot) as ConfigFormSnapshot;
+    const accepted=snapshot.value as {providers?:readonly string[];errorCodes?:readonly string[]}|undefined;
+    const providers=accepted?.providers;
+    const routes=snapshot.status!=='ready' ? t('unavailable','不可用') : providers?.length
+      ? providers.join(', ') : t('all routes in this process','本进程内的所有路由');
+    const mapped=[...new Set(accepted?.errorCodes)];
+    const common=[
+      {value:'EMPTY_RESPONSE',label:t('EMPTY_RESPONSE — empty response','EMPTY_RESPONSE — 空响应')},
+      {value:'INVALID_TOOL_ARGUMENTS',label:t('INVALID_TOOL_ARGUMENTS — invalid tool arguments','INVALID_TOOL_ARGUMENTS — 工具参数无效')},
+      {value:'TIMEOUT',label:t('TIMEOUT — timeout','TIMEOUT — 超时')},
+      {value:'SERVER',label:t('SERVER — server error','SERVER — 服务端错误')},
+      {value:'TRANSPORT',label:t('TRANSPORT — entire transport category','TRANSPORT — 整个传输错误类别')},
+    ];
+    const assist = (kind: 'dsh' | 'upstream', label: string, options: readonly {value:string;label:string}[]) =>
+      (text: string, edit: (text: string) => void, disabled: boolean) => {
+        let codes: string[] = [];
+        try { codes = parseRefreshCodes(text, kind); } catch { /* Save reports the exact invalid line. */ }
+        const available=options.filter(option=>!codes.includes(option.value));
+        const unmapped=kind==='upstream' ? codes.filter(code=>!mapped.includes(code)) : [];
+        return h(React.Fragment,null,
+          h('label',null,label,h('select',{'aria-label':label,value:'',disabled:disabled||available.length===0,
+            onChange:(event:{target:{value:string}})=>{
+              const code=event.target.value;
+              if(available.some(option=>option.value===code)) edit(text ? text + (text.endsWith('\n') ? '' : '\n') + code : code);
+            }},
+          h('option',{value:''},t('Choose a code…','选择错误码…')),
+          ...available.map(option=>h('option',{key:option.value,value:option.value},option.label)))),
+          unmapped.length>0 && h('p',{role:'status'},t('No exact Response classification mapping; these codes will not take effect: ','响应分类中没有对应的精确映射，以下错误码不会生效：')+unmapped.join(', ')));
+      };
+    const dshLabel=t('DSH error codes to refresh','刷新的 DSH 错误码');
+    const upstreamLabel=t('Mapped upstream codes to refresh (advanced)','刷新的已映射上游错误码（高级）');
+    const fields: GroupField[] = [
+      {field:'refreshTimeOnRetry',kind:'flag',label:t('Refresh time on retry','重试时刷新时间'),format:value=>value===true,parse:value=>value===true},
+      {field:'refreshErrorCodes',kind:'multiline',label:dshLabel,errorText:(message,t)=>refreshErrorText(dshLabel,message,t),
+        hint:t('One exact, case-sensitive code per line; no whitespace within a code. EMPTY_RESPONSE means empty response; do not enter the error description. Blank saves [] (no matches).','每行一个精确错误码，区分大小写，码内不得有空白。EMPTY_RESPONSE 表示空响应，请勿填写错误说明。留空保存 []（不匹配）。'),
+        assist:assist('dsh',t('Add a common DSH code','添加常见 DSH 错误码'),common),
+        format:value=>Array.isArray(value) ? value.join('\n') : 'EMPTY_RESPONSE',parse:value=>parseRefreshCodes(String(value),'dsh')},
+      {field:'refreshUpstreamCodes',kind:'multiline',label:upstreamLabel,errorText:(message,t)=>refreshErrorText(upstreamLabel,message,t),
+        hint:t('One exact, case-sensitive mapping per line. To match only stream_timeout, use that existing mapping here instead of TRANSPORT. Manage mappings under Response classification. Blank saves [] (no matches).','每行一个精确映射，区分大小写。若只想匹配 stream_timeout，请在此使用该已有映射而非 TRANSPORT。请在“响应分类”中管理映射。留空保存 []（不匹配）。'),
+        assist:assist('upstream',t('Add an existing upstream mapping','添加已有上游映射'),mapped.map(value=>({value,label:value}))),
+        format:value=>Array.isArray(value) ? value.join('\n') : '',parse:value=>parseRefreshCodes(String(value),'upstream')},
+    ];
+    return h(Group,{form,name:'retry-refresh',label:t('Refresh time on retry','重试时刷新时间'),fields,
+      hint:t('Already-approved native retries only: refreshing does not add retries or grant retry eligibility. Starts at the first match in either list (once per retry). Only ordinary conversations with bounded normal retry are in scope; the time line becomes part of conversation history. Configured Retry routes: ','仅影响原生已批准的重试：刷新不会增加重试次数或赋予重试资格。从任一名单首次命中开始，每次重试最多刷新一次。仅适用于普通会话的有限 normal 重试；时间提示会写入会话历史。当前配置的 Retry 路由：')+routes});
+  };
+}
+
 /** Generated combined/split composition contract. */
 export function createRetrySettingsAdapter(React:any) {
-  return {createView(ctx:any,locale:SettingsLocale|undefined=ctx.get('locale')){return createRetrySettingsView(React,undefined,locale);}};
+  return {
+    createView(ctx:any,locale:SettingsLocale|undefined=ctx.get('locale')){return createRetrySettingsView(React,undefined,locale);},
+    createRefreshView(ctx:any,locale:SettingsLocale|undefined=ctx.get('locale')){return createRetryRefreshSettingsView(React,locale);},
+  };
 }

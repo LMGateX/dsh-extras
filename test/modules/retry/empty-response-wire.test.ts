@@ -1,4 +1,4 @@
-/** Offline feasibility check only. No registered production middleware or provider. */
+/** Offline Responses integration through the shipped plugin and native retry. */
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { createRuntime, load, runTurn } from './runtime.ts';
@@ -17,14 +17,14 @@ function streamResponse(item: ReturnType<typeof message> | { type: string; id: s
     { headers: { 'content-type': 'text/event-stream' } });
 }
 
-test('Responses wire: one late refresh under native retry keeps the tool result and persists a snapshot', { timeout: 10000 }, async t => {
+test('Responses wire: each approved empty retry appends only fresh time without repeating the tool', { timeout: 10000 }, async t => {
   const provider = 'offline-responses';
   const origin = 'https://empty-wire.invalid';
   const key = 'EXTRAS_TEST_ONLY_WIRE_KEY';
   const saved = process.env[key];
   process.env[key] = 'offline-test-key';
   t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
-  const runtime = await createRuntime();
+  const runtime = await createRuntime({ config: { refreshTimeOnRetry: true } });
   t.after(() => runtime.dispose());
   const { ctx } = runtime;
   await ctx.plugin(await load('dsh-llm-pi-ai'), { providers: { [provider]: {
@@ -40,24 +40,9 @@ test('Responses wire: one late refresh under native retry keeps the tool result 
   });
 
   // Model-independent probe: observe the wire and the durable history, not recovery probability.
-  const marker = 'Retry sample: 2030-01-01T00:00:01Z';
-  const states = new WeakMap<object, { turn: number; step: number; consecutive: number }>();
-  ctx.systemPrompt.context({
-    name: 'offline-late-clock', order: 999,
-    text: ({ agent }: any) => (states.get(agent)?.consecutive ?? 0) >= 4 ? marker : '',
-  });
-  ctx.on('agent/request-error', async ({ agent, turn, step, signal, failure }: any, next: () => Promise<any>) => {
-    const decision = await next();
-    if (decision?.kind === 'retry' && !signal.aborted && failure.code === 'EMPTY_RESPONSE') {
-      const old = states.get(agent);
-      const consecutive = old?.turn === turn && old?.step === step ? old!.consecutive + 1 : 1;
-      states.set(agent, { turn, step, consecutive });
-    } else states.delete(agent);
-    return decision;
-  }, { prepend: true });
-  ctx.on('session/event', (session: any, event: any) => {
-    if (event.type === 'step/end') states.delete(ctx.agents.get(session.id));
-  });
+  const time = (n: number) => `Current time reported by DeepSeek Harness: 2030-01-01T00:00:0${n}.000Z`;
+  let now = Date.parse('2030-01-01T00:00:00Z');
+  t.mock.method(Date, 'now', () => now);
 
   const requests: any[] = [];
   t.mock.method(globalThis, 'fetch', async (input: string | URL | Request, init?: RequestInit) => {
@@ -67,6 +52,7 @@ test('Responses wire: one late refresh under native retry keeps the tool result 
     if (requests.length === 1) {
       return streamResponse({ type: 'function_call', id: 'fc_probe', call_id: 'call_probe', name: tool, arguments: '{}' });
     }
+    now = Date.parse('2030-01-01T00:00:00Z') + (requests.length - 1) * 1000;
     return streamResponse(message(requests.length <= 7 ? '' : 'Later turn.'));
   });
   const handle = await ctx.agents.create({ sessionId: 'wire-probe', agentOptions: { provider, model: 'fixture' } });
@@ -81,21 +67,24 @@ test('Responses wire: one late refresh under native retry keeps the tool result 
     assert.equal(log.filter((e: any) => e.type === 'llm/retry').length, 5);
     const base = requests[1].input;
     assert.equal(base.at(-1).type, 'function_call_output');
-    for (const req of requests.slice(2, 5)) assert.deepEqual(req.input, base);
-    const changed = requests[5].input;
-    assert.deepEqual(changed.slice(0, base.length), base);
-    assert.equal(changed.length, base.length + 1);
-    assert.ok(JSON.stringify(changed.at(-1)).includes(marker));
-    assert.deepEqual(requests[6].input, changed);
+    for (let i = 1; i <= 5; i++) {
+      const previous = requests[i].input;
+      const changed = requests[i + 1].input;
+      assert.deepEqual(changed.slice(0, previous.length), previous);
+      assert.equal(changed.length, previous.length + 1);
+      assert.ok(JSON.stringify(changed.at(-1)).includes(time(i)));
+      for (let j = 1; j < i; j++) assert.ok(!JSON.stringify(changed.at(-1)).includes(time(j)));
+    }
+    assert.ok(!JSON.stringify(requests[1]).includes('Current time reported by DeepSeek Harness'));
     await runTurn(handle, 'New human turn.');
     assert.equal(requests.length, 8);
     assert.equal(executions, 1);
     const next = requests[7].input;
-    assert.ok(JSON.stringify(next).includes(marker));
+    assert.ok(JSON.stringify(next).includes(time(5)));
     assert.ok(JSON.stringify(next).includes('Earlier runtime-context snapshots no longer apply'));
     const snapshots = handle.agent.session.snapshotEvents().filter((e: any) =>
       e.type === 'user/message' && e.data.source.kind === 'runtime-context');
-    assert.equal(snapshots.length, 2);
-    assert.deepEqual(snapshots.map((e: any) => e.data.source.sections.length), [1, 0]);
+    assert.equal(snapshots.length, 6);
+    assert.deepEqual(snapshots.map((e: any) => e.data.source.sections.length), [1, 1, 1, 1, 1, 0]);
   } finally { await handle.dispose(); }
 });

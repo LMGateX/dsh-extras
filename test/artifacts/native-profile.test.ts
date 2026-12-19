@@ -70,6 +70,34 @@ async function native(temp: string, args: string[], env = environment(temp, args
   catch (error: any) { throw new Error('Native DSH failed: ' + args.join(' ') + '\n' + String(error.stdout ?? '') + String(error.stderr ?? ''), {cause:error}); }
 }
 
+async function saveRetryRefresh(group: import('@playwright/test').Locator, readModules: () => Promise<any>) {
+  const enabled = group.getByRole('checkbox', {name:'Refresh time on retry', exact:true});
+  const dsh = group.getByRole('textbox', {name:'DSH error codes to refresh', exact:true});
+  const upstream = group.getByRole('textbox', {name:'Mapped upstream codes to refresh (advanced)', exact:true});
+  const save = group.getByRole('button', {name:'Save', exact:true});
+  const prior = (await readModules()).retry ?? {};
+  await expect(enabled).not.toBeChecked();
+  await expect(dsh).toHaveValue('EMPTY_RESPONSE');
+  await expect(upstream).toHaveValue('');
+  await enabled.check();
+  await dsh.fill(' EMPTY_RESPONSE \nCustom_Exact\nEMPTY_RESPONSE');
+  await upstream.fill('stream error');
+  assert.deepEqual((await readModules()).retry ?? {}, prior, 'refresh drafts do not write before Save');
+  await save.click();
+  const accepted = {...prior,refreshTimeOnRetry:true,refreshErrorCodes:['EMPTY_RESPONSE','Custom_Exact'],refreshUpstreamCodes:['stream error']};
+  await expect.poll(async () => (await readModules()).retry).toEqual(accepted);
+  await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
+  await upstream.fill('');
+  await save.click();
+  await expect.poll(async () => (await readModules()).retry).toEqual({...accepted,refreshUpstreamCodes:[]});
+  return async () => {
+    await expect(enabled).toBeChecked();
+    await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
+    await expect(upstream).toHaveValue('');
+    assert.deepEqual(await group.getByRole('alert').allTextContents(), []);
+  };
+}
+
 test('native CLI installs packed combined distribution into isolated web profile', {timeout:180000}, async t => {
   const temp = await mkdtemp(join(root,'.sandbox-native-'));
   let stopNative=async()=>{};let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
@@ -197,6 +225,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   await retryGroup.getByRole('button',{name:'Save',exact:true}).click();
   await waitSaved(modules=>modules.retry&&['errorCodes','providers','retryEmptyResponse'].every(key=>!Object.hasOwn(modules.retry,key)),'inherited retry policy including boolean unset');
   await page.waitForFunction(()=>Boolean((document.querySelector('[data-group="retry-policy"] [data-field="retryEmptyResponse"] input') as HTMLInputElement)?.checked));
+  const verifyRefresh = await saveRetryRefresh(page.getByRole('group',{name:'Refresh time on retry',exact:true}),readModules);
   for(const [field,value] of [['notifyAtRatio','0.8'],['pressureStep','4']] as const){
     const control=page.locator('[data-module="compact-context"] [data-field="'+field+'"]');
     await control.locator('input').fill(value);await control.getByRole('button',{name:'Save',exact:true}).click();
@@ -295,6 +324,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   await page.getByRole('button',{name:'Expand all',exact:true}).click();
   assert.equal(await page.locator('[data-module="compact-context"] [data-field="retryDelayMs"] input').inputValue(),'3.5');
   assert.equal(await page.getByRole('checkbox',{name:'Enable Stream and empty-response retry',exact:true}).isChecked(),false);
+  await verifyRefresh();
   assert.equal(await toolGroup.getByRole('checkbox',{name:'Expose compact_context',exact:true}).isChecked(),false);
   await expect(reasoning.getByRole('checkbox',{name:'Enable compaction-request reasoning',exact:true})).toBeChecked();
   assert.equal(await rule.getByRole('textbox',{name:'Provider route ID',exact:true}).inputValue(),'Synthetic/Exact-Route');
@@ -499,7 +529,11 @@ for (const [suffix, moduleId] of [['compact-context', 'compact-context'], ['mode
       await policy.getByRole('checkbox', { name: 'Retry empty model responses', exact: true }).uncheck();
       await policy.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(async () => (await f.readModules()).retry?.retryEmptyResponse).toBe(false);
-      verifySaved = async () => { await expect(policy.getByRole('checkbox', { name: 'Retry empty model responses', exact: true })).not.toBeChecked(); };
+      const verifyRefresh = await saveRetryRefresh(section.getByRole('group',{name:'Refresh time on retry',exact:true}),f.readModules);
+      verifySaved = async () => {
+        await expect(policy.getByRole('checkbox', { name: 'Retry empty model responses', exact: true })).not.toBeChecked();
+        await verifyRefresh();
+      };
     } else if (moduleId === 'chime') {
       await section.locator('#dsh-session-chime-durationMs').fill('3000');
       await section.getByRole('button', { name: 'Save', exact: true }).click();

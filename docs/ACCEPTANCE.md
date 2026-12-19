@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.11.0 also apply the [approved retry-context acceptance cases](RETRY_CONTEXT_REFRESH.md#验收与证据界限), packed combined and Retry settings, and native same-host upgrade from the verified published 0.10.3 archive. Live installation is only after remote byte verification; never use the live profile for tests.
+
 For Extras 0.10.3 apply the [exact DSH 0.3.0-rc.4 amendment](AMENDMENTS.md#2026-12-18--extras-0103-exact-dsh-030-rc4) and retain all applicable earlier gates.
 
 For Extras 0.10.2 apply the [exact DSH 0.3.0-rc.2 amendment](AMENDMENTS.md#2026-12-14--extras-0102-exact-dsh-030-rc2) and retain all applicable earlier gates.

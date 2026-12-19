@@ -256,6 +256,69 @@ test('all seven actual packed settings localize, retain drafts and use native th
           assert.equal(await page.evaluate(()=>(window as any).localeSubscriberCount()),0);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         }));
+        if (ids.includes('retry')) await t.test(name+': time refresh is off by default and separate from retry policy',()=>scenario('en',async page=>{
+          const group = page.getByRole('group',{name:'Refresh time on retry',exact:true});
+          assert.equal(await group.getByRole('checkbox',{name:'Refresh time on retry',exact:true}).isChecked(),false);
+          assert.equal(await group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true}).inputValue(),'EMPTY_RESPONSE');
+          assert.equal(await group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true}).inputValue(),'');
+          assert.match(await group.innerText(),/Already-approved native retries only.*does not add retries/s);
+          assert.match(await group.innerText(),/Original\/Route/);
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
+        }));
+        if (ids.includes('retry')) await t.test(name+': time refresh validates rows and saves or resets one isolated group',()=>scenario('en',async page=>{
+          const group = page.locator('[data-group="retry-refresh"]');
+          const dsh = group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true});
+          const upstream = group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true});
+          const save = () => group.getByRole('button',{name:'Save',exact:true}).click();
+          const before = await page.evaluate(()=>(window as any).accepted());
+          await group.getByRole('checkbox',{name:'Refresh time on retry',exact:true}).check();
+          await upstream.fill('  stream error \nSTREAM_ERROR\nstream error');
+          await dsh.fill('EMPTY_RESPONSE\nprovider returned a completed response with no visible content');
+          await save();
+          await group.getByRole('alert').filter({hasText:/line 2/}).waitFor();
+          await page.evaluate(()=>(window as any).setLocale('zh'));
+          await group.getByRole('alert').filter({hasText:/第 2 行/}).waitFor();
+          await page.evaluate(()=>(window as any).setLocale('en'));
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes),[],'one invalid row refuses the entire mutation');
+          await dsh.fill('  EMPTY_RESPONSE\n\nCUSTOM_CODE\nempty_response\nCUSTOM_CODE');
+          await save();
+          await page.waitForFunction(()=>(window as any).accepted().revision===8);
+          const expected = structuredClone(before);expected.revision=8;
+          Object.assign(expected.value.modules.retry,{refreshTimeOnRetry:true,refreshErrorCodes:['EMPTY_RESPONSE','CUSTOM_CODE','empty_response'],refreshUpstreamCodes:['stream error','STREAM_ERROR']});
+          assert.deepEqual(await page.evaluate(()=>(window as any).accepted()),expected,'code matching is exact and existing classification/routes remain unchanged');
+          await dsh.fill('');await upstream.fill('');await save();
+          await page.waitForFunction(()=>(window as any).accepted().revision===9);
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:8,ops:[
+            {op:'set',path:['modules','retry','refreshErrorCodes'],value:[]},
+            {op:'set',path:['modules','retry','refreshUpstreamCodes'],value:[]},
+          ]});
+          await group.getByRole('button',{name:'Reset to inherited',exact:true}).click();
+          assert.equal(await dsh.inputValue(),'EMPTY_RESPONSE');
+          assert.equal(await page.evaluate(()=>(window as any).accepted().revision),9);
+          await save();
+          await page.waitForFunction(()=>(window as any).accepted().revision===10);
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:9,ops:['refreshTimeOnRetry','refreshErrorCodes','refreshUpstreamCodes'].map(field=>({op:'unset',path:['modules','retry',field]}))});
+          before.revision=10;assert.deepEqual(await page.evaluate(()=>(window as any).accepted()),before);
+        }));
+        if (ids.includes('retry')) await t.test(name+': time refresh offers known codes and flags unmapped upstream drafts',()=>scenario('en',async page=>{
+          const group = page.locator('[data-group="retry-refresh"]');
+          const dsh = group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true});
+          const upstream = group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true});
+          await group.getByRole('combobox',{name:'Add a common DSH code',exact:true}).selectOption('INVALID_TOOL_ARGUMENTS');
+          assert.equal(await dsh.inputValue(),'EMPTY_RESPONSE\nINVALID_TOOL_ARGUMENTS');
+          const mapped = group.getByRole('combobox',{name:'Add an existing upstream mapping',exact:true});
+          await mapped.selectOption('STREAM_ERROR');
+          assert.equal(await upstream.inputValue(),'STREAM_ERROR');
+          await upstream.fill('STREAM_ERROR\nstream_error');
+          await group.getByRole('status').filter({hasText:/will not take effect: stream_error/}).waitFor();
+          assert.equal(await mapped.getByRole('option',{name:'stream_error',exact:true}).count(),0);
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes),[],'choices only edit a draft and do not add mappings');
+          await page.evaluate(()=>(window as any).externalUpdate());
+          await group.getByRole('alert').filter({hasText:'Configuration changed'}).waitFor();
+          assert.equal(await upstream.inputValue(),'STREAM_ERROR\nstream_error');
+          assert.equal(await group.getByRole('button',{name:'Save',exact:true}).isDisabled(),true);
+          assert.equal(await page.evaluate(()=>(window as any).writes.length),1,'only the external update reached ConfigForm');
+        }));
         if (name==='dsh-extras') await t.test(name+': late locale service repaints an already-open draft without remounting',()=>scenario('absent',async page=>{
           const chime = page.locator('[data-module="chime"]');
           const duration = chime.locator('#dsh-session-chime-durationMs');

@@ -126,6 +126,12 @@ Backoff uses native initial/max delays and jitter with multiplier 2. Fixed delay
 
 ### Message-free retry / 无消息重试
 
+In **Retry → Refresh time on retry**, enable the default-off option to append only a Harness-reported UTC timestamp on eligible native normal retries, starting at the first matching failure. Choose exact DSH codes (default `EMPTY_RESPONSE`) or upstream identifiers that the existing classifier has actually mapped. This does not make a code retryable, spend an extra request, or rearm a Goal. The time can enter Session history.
+
+**Retry → 重试时刷新时间**默认关闭。开启后，从第一次命中开始，在符合条件的原生有限重试中仅追加 Harness 报出的 UTC 时间。可按 DSH 错误码（预置 `EMPTY_RESPONSE`）或现有分类器实际映射的上游标识选择，不改变重试资格、次数或 Goal 停止行为。时间提示可能进入会话历史。见[功能契约](docs/RETRY_CONTEXT_REFRESH.md)。
+
+### Exact-request recovery boundary / 精确请求恢复边界
+
 The recovery card appears only when the complete native turn outline proves the latest turn ended in a model-request failure; ordinary, running, cancelled, historical, tool-preparation and unknown-origin turns stay silent. It has its own heading, textual state, explanation and separated actions in light/dark and narrow layouts. Stock DSH 0.3.0-rc.4 provides its own **Continue generating** action for native eligible transient failures. That action admits a normal follow-up with empty content and a durable retry user-message; it is not an immutable failed-request checkpoint. Extras neither intercepts it nor maps it to the optional exact-recovery protocol, and does not add an unavailable recovery card when that optional protocol is absent. Explicit incompatible-protocol diagnostics remain visible. 0.2.2-rc.1-only unofficial companion assets must not be installed or relabeled for 0.3.0-rc.4. The independently approved [native recovery extension](docs/NATIVE_RECOVERY_050.md) must prove a genuinely terminated budget-exhausted checkpoint, native admission and exactly-once recovery before an adapted host can expose the button. It must not send hidden continue/empty messages or replay completed tools. An unofficial companion patch is not an official DSH release; availability and production activation require separate verified evidence.
 
 ## Goal continuation strategies / Goal 续跑策略

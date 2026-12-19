@@ -185,6 +185,7 @@ export function capabilityText(label: string, status?: CapabilityStatus, t: Sett
 export function createSettingsView(
   React: any, descriptor: SettingsDescriptor, chimeEditor?: unknown, status?: SettingsStatusStore, reasoningEditor?: unknown,
   accepted?: AcceptedConfigSource, locale?: SettingsLocale, modelPolicyEditor?: unknown, retryEditor?: unknown, hostTimezoneView?: unknown,
+  retryRefreshView?: unknown,
 ): (props: SettingsProps) => unknown {
   const h = React.createElement;
   const { Provider: CollapseProvider, Actions: CollapseActions, Group: CollapseGroup, useCollapse } = createSettingsCollapse(React, locale);
@@ -334,6 +335,7 @@ export function createSettingsView(
         {field:'providers',kind:'multiline',label:t('Provider routes', '提供方路由'),hint:t('One route per line, no whitespace. Blank saves [] (all routes). Never enter credentials.', '每行一个路由，不能包含空白。留空保存 []（所有路由）。请勿填写凭据。'),format:(value: unknown)=>format('providers',value),parse:(value: string | boolean)=>parse('providers',String(value))},
         {field:'retryEmptyResponse',kind:'flag',label:t('Retry empty model responses', '重试模型空响应'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
       ] satisfies GroupField[]}),
+      retryRefreshView && h(retryRefreshView, { key: 'retry-refresh', form, rowId: descriptor.rowId }),
       retryEditor && h(retryEditor, { key: 'native-retry', form, runtime: liveRuntime?.modules?.[id], rowId: descriptor.rowId }),
     ];
     else if (id === 'goalWait') fields = [
@@ -382,7 +384,8 @@ export function createSettingsView(
     ];
     else if (id === 'retry') fields = [
       group('retry-classification', t('Response classification', '响应分类'), fields.slice(0, 1)),
-      ...(retryEditor ? [group('native-retry', t('Native provider retry', '原生提供方重试'), fields.slice(1))] : []),
+      ...(retryRefreshView ? [group('retry-refresh', t('Retry time refresh', '重试时间刷新'), fields.slice(1, 2))] : []),
+      ...(retryEditor ? [group('native-retry', t('Native provider retry', '原生提供方重试'), fields.slice(2))] : []),
     ];
     else fields = [group(id + '-settings', moduleLabel, fields)];
     return h('section', { key: id, className: 'extras-module', 'data-module': id, 'data-expanded': collapse.expanded, 'aria-label': moduleLabel },
