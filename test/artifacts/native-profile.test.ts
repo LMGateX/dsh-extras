@@ -98,6 +98,51 @@ async function saveRetryRefresh(group: import('@playwright/test').Locator, readM
   };
 }
 
+async function checkRetryRefreshRevisionAndReset(section: import('@playwright/test').Locator, readModules: () => Promise<any>) {
+  const refresh = section.getByRole('group', {name:'Refresh time on retry', exact:true});
+  const classification = section.locator('[data-group="retry-policy"]');
+  const dsh = refresh.getByRole('textbox', {name:'DSH error codes to refresh', exact:true});
+  const upstream = refresh.getByRole('textbox', {name:'Mapped upstream codes to refresh (advanced)', exact:true});
+  const enabled = refresh.getByRole('checkbox', {name:'Refresh time on retry', exact:true});
+  const save = refresh.getByRole('button', {name:'Save', exact:true});
+  const discard = refresh.getByRole('button', {name:'Discard draft', exact:true});
+  const before = (await readModules()).retry;
+
+  await dsh.fill('EMPTY_RESPONSE\nnot an error code');
+  await upstream.fill('stream_timeout');
+  await save.click();
+  await expect(refresh.getByRole('alert')).toContainText('invalid error code at line 2');
+  await expect(dsh).toHaveAttribute('aria-invalid', 'true');
+  assert.deepEqual((await readModules()).retry, before, 'one invalid row prevents a partial native save');
+  await discard.click();
+
+  // A save in the sibling classification group advances the real ConfigForm
+  // revision for the same native row while the refresh draft is still open.
+  await dsh.fill('STALE_REFRESH_DRAFT');
+  await classification.getByRole('textbox', {name:'Provider routes', exact:true}).fill('offline/settings-revision');
+  await classification.getByRole('button', {name:'Save', exact:true}).click();
+  const current = {...before,providers:['offline/settings-revision']};
+  await expect.poll(async () => (await readModules()).retry).toEqual(current);
+  await expect(refresh.getByRole('alert')).toContainText('Configuration changed');
+  await expect(dsh).toHaveValue('STALE_REFRESH_DRAFT');
+  await expect(save).toBeDisabled();
+  await discard.click();
+  await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
+
+  await refresh.getByRole('button', {name:'Reset to inherited', exact:true}).click();
+  await expect(enabled).not.toBeChecked();
+  await expect(dsh).toHaveValue('EMPTY_RESPONSE');
+  assert.deepEqual((await readModules()).retry, current, 'Reset is staged until Save');
+  await save.click();
+  const {refreshTimeOnRetry,refreshErrorCodes,refreshUpstreamCodes,...inherited} = current;
+  await expect.poll(async () => (await readModules()).retry).toEqual(inherited);
+  await expect(enabled).not.toBeChecked();
+  await expect(dsh).toHaveValue('EMPTY_RESPONSE');
+  await expect(upstream).toHaveValue('');
+  await expect(save).toBeDisabled();
+  await expect(refresh.getByRole('alert')).toHaveCount(0);
+}
+
 test('native CLI installs packed combined distribution into isolated web profile', {timeout:180000}, async t => {
   const temp = await mkdtemp(join(root,'.sandbox-native-'));
   let stopNative=async()=>{};let browser:Awaited<ReturnType<typeof chromium.launch>>|undefined;
@@ -350,6 +395,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   assert.deepEqual(canonical.defaults,{enabled:true,rules:[{scope:'provider-model',provider:'Synthetic/Exact-Route',model:'Synthetic/Exact-Model',mode:'fixed',effort:'Opaque:Effort/Case'}]});
   assert.notEqual(accepted['model-policy']?.enabled,true,'editing shared compaction never enables new model policy');
   assert.equal(accepted.retry.enabled,false);assert.equal(accepted.chime.restMode,true);assert.equal(accepted.chime.enabled,false);
+  await checkRetryRefreshRevisionAndReset(page.locator('[data-module="retry"]'),readModules);
   assert.deepEqual(errors,[]);
   console.log('Native startup log:',clean(log).slice(-3000));
 });
@@ -580,6 +626,7 @@ for (const [suffix, moduleId] of [['compact-context', 'compact-context'], ['mode
     const verifyShared = moduleId === 'compact-context' || moduleId === 'model-policy' ? await sharedPolicyRoundtrip(f) : async () => {};
     await f.active(); await f.reload();
     await verifySaved(); await verifyShared(); await f.active();
+    if (moduleId === 'retry') await checkRetryRefreshRevisionAndReset(section,f.readModules);
     assert.deepEqual(await section.getByRole('alert').allTextContents(), []);
     assert.deepEqual(f.errors, []);
   });
