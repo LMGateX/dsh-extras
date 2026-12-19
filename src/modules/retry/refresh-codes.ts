@@ -1,6 +1,4 @@
-/** Shared host and client grammar for explicitly configured retry identifiers. */
-export const upstreamCodePattern = /^[^:\s"'`\u0000-\u001f\u007f](?:[^:"'`\u0000-\u001f\u007f]*[^:\s"'`\u0000-\u001f\u007f])?$/u;
-export const dshCodePattern = /^[^:\s"'`\p{Cc}]+$/u;
+import { dshCodePattern, upstreamCodePattern } from '../../retry-code-grammar.ts';
 
 export function parseRefreshCodes(text: string, kind: 'dsh' | 'upstream'): string[] {
   const pattern = kind === 'dsh' ? dshCodePattern : upstreamCodePattern;

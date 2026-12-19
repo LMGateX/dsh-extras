@@ -10,7 +10,7 @@
 - 默认 normal 对 `EMPTY_RESPONSE` 最多重试 5 次。`llm/retry` 表示**排定**，可取消等待后才写 `llm/retry-started` 并返回 `retry`。耗尽会委托下游，没人接才终止；不要自己再返回额外的 `retry`（`llm-retry/README.md:50–58`、`src/index.ts:185–222`；[MOD-2](ACCEPTANCE.md#L56)）。
 - `agent/pre-step` 不重跑。每次尝试都刷新 `systemPrompt.context`；变化会追加 `user/message`，撤掉贡献也可能再生成替代快照，不会删掉旧记录。**仅重试时触发 ≠ 仅该请求可见**（`agent-loop/README.md:101,161`、`src/agent.ts:429–461`）。
 - [离线标记实验](../test/modules/retry/empty-response-diagnosis.test.ts#L38-L64) 用前置监听器 `await next()` 后检查失败码、`retry` 与取消信号，第二次请求确实变化。它用整轮 `signal` 做键，并非一次性消费；也不能仅凭 `retry` 认定一定由原生策略批准。成功条件由 mock 人为设定，不能推断真实恢复率。
-- [配套 Responses 请求体实验](../test/modules/retry/empty-response-wire.test.ts#L20-L99) 用离线 fetch 替身验证：第 4 次原生重试保留工具输出并追加一条快照，第 5 次沿用不重复追加；持续为空仍然耗尽，工具只执行一次。下一人类轮同时带历史标记和清除快照，印证不能无痕撤回。
+- 早期 Responses 请求体实验用离线 fetch 替身验证：第 4 次追加一条快照，第 5 次沿用，工具仍只执行一次。下一人类轮同时带历史标记和清除快照。[现行 0.11.0 测试](../test/modules/retry/empty-response-wire.test.ts)改测从第一次命中起的实际功能。
 
 ## 2. 已证：请求扩展的边界
 

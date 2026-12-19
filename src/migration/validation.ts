@@ -1,6 +1,6 @@
 import type { ModuleId, Values } from './types.ts';
 import { resolveCompactionReasoning } from '../modules/compact-context/reasoning-policy.ts';
-import { dshCodePattern, upstreamCodePattern } from '../modules/retry/refresh-codes.ts';
+import { dshCodePattern, upstreamCodePattern } from '../retry-code-grammar.ts';
 
 /**
  * Config-only migration admission for the audited legacy versions. This deliberately

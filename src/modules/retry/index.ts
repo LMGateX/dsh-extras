@@ -21,7 +21,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type { LlmFailure } from '@deepseek-ai/dsh-llm';
 import type { FeatureAdmission } from '../../types.ts';
 import { mountRetryRefresh } from './refresh.ts';
-import { dshCodePattern, upstreamCodePattern } from './refresh-codes.ts';
+import { dshCodePattern, upstreamCodePattern } from '../../retry-code-grammar.ts';
 import { findErrorCode, type FailureFact } from './matcher.ts';
 import type { Volatile } from './types.ts';
 import { chunkIsVisible } from './visibility.ts';
