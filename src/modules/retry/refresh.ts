@@ -4,6 +4,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmFailure } from '@deepseek-ai/dsh-llm';
 import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry';
+import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values';
 import { allowsRefresh } from './matcher.ts';
 
 type Scheduled = Extract<LlmRetryEventData, { mode: 'normal' }>;
@@ -14,14 +15,14 @@ interface Policy {
   upstream: readonly string[];
   mappings: readonly string[];
 }
-interface Attempt { options: GenerateOptions; upstream?: string; failure?: LlmFailure }
+interface Attempt { provider: string; upstream?: string; failure?: LlmFailure }
 interface Step {
   signal: AbortSignal;
   turn: number;
   step: number;
   entered: boolean;
   attempt?: Attempt;
-  clock?: string;
+  clock?: { provider: string; iso: string };
   awaiting?: { from: number; failure: LlmFailure; provider: string; policyKey: string; maxRetries: number;
     plan?: Scheduled; started: boolean; invalid: boolean };
 }
@@ -42,6 +43,15 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       steps = new WeakMap();
       manualTurns = new WeakMap();
     }, 'retry-refresh: fence detached services');
+    // An accepted disable removes a sampled value even if no request reads
+    // context before the feature is enabled again.
+    scope.on('loader/volatile-update', () => {
+      const policy = readPolicy();
+      for (const agent of scope.agents.list()) {
+        const current = steps.get(agent);
+        if (current?.clock && !enabledFor(policy, current.clock.provider)) current.clock = undefined;
+      }
+    });
     scope.on('agent/pre-step', async ({ agent, turn, step, signal, messages }, next) => {
       const decision = await next();
       if (!attached || !live || signal.aborted || decision.kind !== 'enter') return decision;
@@ -93,7 +103,8 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
         || retryPolicy?.mode !== 'normal' || signal.aborted) return next();
       const attempt = current.attempt;
       current.attempt = undefined;
-      if (attempt?.options.provider !== provider || !attempt.failure || !isDeepStrictEqual(attempt.failure, failure)) return next();
+      if (attempt?.provider !== provider || !attempt.failure
+        || !isDeepStrictEqual(snapshotJsonValue(attempt.failure), failure)) return next();
       const upstream = attempt.upstream;
       // Match the exact rc.4 stock policy identity, in addition to the live
       // request stack, sequence floor, and scheduled/started event pair.
@@ -105,12 +116,13 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       current.awaiting = awaiting;
       try {
         const action = await next();
-        if (attached && live && action?.kind === 'retry' && !signal.aborted && steps.get(agent) === current
-          && awaiting.started && !awaiting.invalid && allowsRefresh(failure)) {
+       if (attached && live && action?.kind === 'retry' && !signal.aborted && steps.get(agent) === current
+          && awaiting.started && !awaiting.invalid) {
           const policy = readPolicy();
-          if (enabledFor(policy, provider) && (policy.codes.includes(failure.code)
+          if (!enabledFor(policy, provider)) current.clock = undefined;
+          else if (allowsRefresh(failure) && (policy.codes.includes(failure.code)
             || upstream !== undefined && policy.upstream.includes(upstream) && policy.mappings.includes(upstream))) {
-            current.clock = new Date(Date.now()).toISOString();
+            current.clock = { provider, iso: new Date(Date.now()).toISOString() };
           }
         }
         return action;
@@ -123,9 +135,12 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       name: 'dsh-extras-retry-clock', order: 999,
       text: ({ agent, signal, modelSelection }) => {
         const current = agent !== undefined ? steps.get(agent) : undefined;
-        if (!attached || !current?.clock || current.signal !== signal || signal.aborted || !modelSelection
-          || !enabledFor(readPolicy(), modelSelection.provider)) return '';
-        return `Current time reported by DeepSeek Harness: ${current.clock}`;
+        if (!attached || !current?.clock || current.signal !== signal || signal.aborted || !modelSelection) return '';
+        if (current.clock.provider !== modelSelection.provider || !enabledFor(readPolicy(), modelSelection.provider)) {
+          current.clock = undefined;
+          return '';
+        }
+        return `Current time reported by DeepSeek Harness: ${current.clock.iso}`;
       },
     });
   });
@@ -138,7 +153,7 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       if (!current?.entered || current.signal !== options.signal || agent?.session.id !== options.sessionId) return;
       // Only one marked loop request can be in flight for this step. Replace
       // evidence at its start; never infer an upstream ID from failure wording later.
-      return current.attempt = { options };
+      return current.attempt = { provider: options.provider };
     },
   };
 }

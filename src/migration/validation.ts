@@ -57,7 +57,7 @@ const timeoutMap: Rule = (value, field) => {
 };
 const duration = number(0, 21_600_000, true, true);
 const sounds = ['chime-soft', 'bell-bright', 'marimba', 'alert-low', 'alert-sharp', 'blip'];
-const identifier = string(200, 1, /^[^:\s"'\x60\u0000-\u001f\u007f](?:[^:"'\x60\u0000-\u001f\u007f]*[^:\s"'\x60\u0000-\u001f\u007f])?$/u);
+const identifier = string(200, 1, upstreamCodePattern);
 const clock = string(Infinity, 0, /^(?:|(?:[01]\d|2[0-3]):[0-5]\d)$/);
 const nativeId = string(200, 1, /^[^\u0000-\u001f\u007f-\u009f]+$/u);
 const selection: Rule = (value, field) => {
@@ -95,7 +95,7 @@ const rules: Record<ModuleId, Record<string, Rule>> = {
     ptcTimeoutMs: number(0, Infinity, true), ptcModelTimeouts: timeoutMap,
   },
   retry: { enabled: boolean, errorCodes: list(identifier), providers: list(string(200, 1, /^\S+$/u)), retryEmptyResponse: boolean,
-    refreshTimeOnRetry: boolean, refreshErrorCodes: list(string(200, 1, dshCodePattern)), refreshUpstreamCodes: list(string(200, 1, upstreamCodePattern)) },
+    refreshTimeOnRetry: boolean, refreshErrorCodes: list(string(200, 1, dshCodePattern)), refreshUpstreamCodes: list(identifier) },
   chime: {
     enabled: boolean, soundDone: choice(sounds), soundBlocked: choice(sounds), soundQuestion: choice(sounds), soundError: choice(sounds),
     chimeQuestion: boolean, chimeError: boolean, volume: number(0, 1), durationMs: duration, debounceMs: duration,

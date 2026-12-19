@@ -105,6 +105,9 @@ export function apply(ctx: Context, config: Config, admits?: FeatureAdmission): 
       }
       const providers = readLive(config.providers);
       if (providers.length > 0 && !providers.includes(options.provider)) {
+        // Classification is scoped now; refresh admission is read after native
+        // backoff and may include this route by then. Record only native errors.
+        if (attempt && chunk.reason.kind === 'error') attempt.failure = chunk.reason.failure;
         yield chunk;
         continue;
       }

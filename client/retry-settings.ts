@@ -141,7 +141,7 @@ export function createRetryRefreshSettingsView(React:any, locale?:SettingsLocale
         format:value=>Array.isArray(value) ? value.join('\n') : '',parse:value=>parseRefreshCodes(String(value),'upstream')},
     ];
     return h(Group,{form,name:'retry-refresh',label:t('Refresh time on retry','重试时刷新时间'),fields,
-      hint:t('Already-approved native retries only: refreshing does not add retries or grant retry eligibility. Starts at the first match in either list (once per retry). Only ordinary conversations with bounded normal retry are in scope; the time line becomes part of conversation history. Configured Retry routes: ','仅影响原生已批准的重试：刷新不会增加重试次数或赋予重试资格。从任一名单首次命中开始，每次重试最多刷新一次。仅适用于普通会话的有限 normal 重试；时间提示会写入会话历史。当前配置的 Retry 路由：')+routes});
+      hint:t('Already-approved native retries only: refreshing does not add retries or grant retry eligibility. From the first match in either list, refresh once after native backoff and before the next request. Only bounded normal retries in ordinary conversations are in scope. The time line may enter conversation history. Configured Retry routes: ','仅影响原生已批准的重试：刷新不会增加重试次数或赋予重试资格。从任一名单首次命中开始，在原生退避结束后、下一次请求前刷新一次。仅适用于普通会话的有限 normal 重试；时间提示可能写入会话历史。当前配置的 Retry 路由：')+routes});
   };
 }
 

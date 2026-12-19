@@ -30,10 +30,11 @@ test('every original feature field and module switch is editable in the combined
   assert.equal((context.Config as any).dict.pressureStep.meta.volatile, undefined);
 });
 
-test('root schema retains exact original defaults, with one chime enabled flag', () => {
+test('root schema retains original defaults and adds default-off Retry refresh, with one chime enabled flag', () => {
   const values = plain<any>(createConfig(combined)({}));
   assert.deepEqual(values.modules['compact-context'], { ...context.resolveConfig(), enabled: true });
-  assert.deepEqual(values.modules.retry, { errorCodes: ['upstream_stream_read_error', 'stream_timeout', 'stream error'], providers: [], retryEmptyResponse: true, enabled: true });
+  assert.deepEqual(values.modules.retry, { errorCodes: ['upstream_stream_read_error', 'stream_timeout', 'stream error'], providers: [], retryEmptyResponse: true, enabled: true,
+    refreshTimeOnRetry: false, refreshErrorCodes: ['EMPTY_RESPONSE'], refreshUpstreamCodes: [] });
   assert.deepEqual(values.modules.chime, chime.resolveRowConfig());
   assert.deepEqual(values.modules.goalWait, { ...goalWait.resolveConfig(), enabled: true });
 });
@@ -66,4 +67,8 @@ test('migration preflight retains source semantic validation for gate and chime'
   assert.throws(() => validateModule(combined, 'goalWait', { maxHoldMs: Number.MAX_SAFE_INTEGER + 1 }));
   assert.throws(() => validateModule(combined, 'chime', { durationMs: 21600001 }));
   assert.throws(() => validateModule(combined, 'retry', { errorCodes: ['bad:description'] }));
+  assert.throws(() => validateModule(combined, 'retry', { refreshErrorCodes: ['with spaces'] }));
+  assert.throws(() => validateModule(combined, 'retry', { refreshUpstreamCodes: ['bad:description'] }));
+  assert.throws(() => validateModule(combined, 'retry', { refreshErrorCodes: Array(101).fill('TOO_MANY') }));
+  assert.doesNotThrow(() => validateModule(combined, 'retry', { refreshErrorCodes: [], refreshUpstreamCodes: ['stream error'] }));
 });

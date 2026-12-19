@@ -41,7 +41,12 @@ const REFRESH_NATIVE = new Set<string>(RETRY_CODE_CHOICES.filter(code => code !=
 export function allowsRefresh(failure: FailureFact): boolean {
   if (failure.status !== undefined && failure.status >= 400 && failure.status < 500 && !RETRYABLE_STATUS.has(failure.status)) return false;
   const code = failure.code.toUpperCase();
-  if (PROTECTED.has(code) || CARRIERS.has(code) && code !== 'STREAM_CLOSED') return false;
+  if (PROTECTED.has(code)) return false;
+  if (code === 'PI_AI_ERROR' || code === 'UNKNOWN') {
+    // These native carriers alone cannot establish whether the cause is permanent.
+    const status = failure.status;
+    return status !== undefined && (RETRYABLE_STATUS.has(status) || status >= 500 && status < 600);
+  }
   if (/^HTTP_\d{3}$/u.test(code)) {
     const status = Number(code.slice(5));
     return RETRYABLE_STATUS.has(status) || status >= 500 && status < 600;

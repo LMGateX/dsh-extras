@@ -5,6 +5,53 @@ import { createRuntime, events, llm, runTurn } from './runtime.ts';
 
 const report = 'Current time reported by DeepSeek Harness: ';
 
+test('overlapping final and upstream matches sample once; a duplicate committed pair admits no sample', async () => {
+  const runtime = await createRuntime({ config: {
+    refreshTimeOnRetry: true, refreshErrorCodes: ['TRANSPORT'], refreshUpstreamCodes: ['stream_timeout'],
+  } });
+  try {
+    for (const duplicate of [false, true]) {
+      const route = `duplicate-${duplicate}`;
+      const handle = await runtime.createAgent({ sessionId: route, route, adapter: {
+       failure: { code: 'stream_timeout', message: 'offline' },
+        delayMs: 15,
+      } });
+      let added = false;
+      runtime.ctx.on('session/event', (session: any, event: any) => {
+        if (duplicate && !added && session === handle.agent.session && event.type === 'llm/retry') {
+          added = true;
+          queueMicrotask(() => session.append('llm/retry', event.data));
+        }
+      });
+      const state = await runTurn(handle);
+      assert.equal(state.requests.length, 2);
+      assert.equal(events(state, 'llm/retry').length, duplicate ? 2 : 1);
+      assert.equal(events(state, 'llm/retry-started').length, 1);
+      assert.equal(JSON.stringify(state.requests[1]!.messages).includes(report), !duplicate);
+      assert.equal(events(state, 'user/message').filter(e => e.data.source.kind === 'runtime-context' && JSON.stringify(e).includes(report)).length, duplicate ? 0 : 1);
+    }
+  } finally { await runtime.dispose(); }
+});
+
+test('disabling then re-enabling does not resurrect a prior sample on nonmatching retries', async () => {
+  const runtime = await createRuntime({ product: false });
+  try {
+    let enabled = true, count = 0;
+    await runtime.ctx.plugin((scope: any) => retryPlugin.apply(scope, {
+      ...retryPlugin.Config({}), refreshTimeOnRetry: { get: () => enabled },
+    })).await();
+    const handle = await runtime.createAgent({ sessionId: 'toggle-clock', adapter: {
+      failure: { code: 'TIMEOUT', message: 'offline' }, failures: [2, 3], emptyFirst: true, maxRetries: 4,
+    } });
+    runtime.ctx.on('session/event', (session: any, event: any) => {
+      if (session === handle.agent.session && event.type === 'llm/retry') enabled = ++count !== 2;
+    });
+    const state = await runTurn(handle);
+    assert.equal(state.requests.length, 4);
+    assert.equal(events(state, 'user/message').filter(e => e.data.source.kind === 'runtime-context' && JSON.stringify(e).includes(report)).length, 1);
+  } finally { await runtime.dispose(); }
+});
+
 test('mixed failures and identical clock readings do not invent a new snapshot', async t => {
   t.mock.method(Date, 'now', () => 1893456000000);
   const runtime = await createRuntime({ config: { refreshTimeOnRetry: true } });
@@ -69,7 +116,7 @@ test('upstream refresh selects only classifier-proven names and never every TRAN
 test('a custom structured code refreshes only when native policy and route admit it', async () => {
   const code = 'TEMPORARY_NEW_PROVIDER_CODE';
   const runtime = await createRuntime({ config: {
-    refreshTimeOnRetry: true, refreshErrorCodes: [code, 'AUTH'], providers: ['selected', 'native-refuses', 'auth'],
+   refreshTimeOnRetry: true, refreshErrorCodes: [code, 'AUTH'], providers: ['selected', 'native-refuses', 'auth'],
   } });
   try {
     for (const [name, failureCode, allow, refresh] of [
@@ -77,7 +124,8 @@ test('a custom structured code refreshes only when native policy and route admit
       ['native-refuses', code, false, false], ['auth', 'AUTH', true, false],
     ] as const) {
       const handle = await runtime.createAgent({ sessionId: name, route: name, adapter: {
-        failure: { code: failureCode, message: 'offline' }, retryableCodes: [allow ? failureCode : 'EMPTY_RESPONSE'],
+        failure: Object.assign(Object.create(null), { code: failureCode, message: 'offline' }),
+        retryableCodes: [allow ? failureCode : 'EMPTY_RESPONSE'],
       } });
       const state = await runTurn(handle);
       assert.equal(state.requests.length, allow ? 2 : 1);
@@ -95,6 +143,47 @@ test('retry-owner delegation cannot synthesize a clock without the native event 
     assert.equal(state.requests.length, 2);
     assert.equal(events(state, 'llm/retry-started').length, 0);
     assert.deepEqual(state.requests[0]!.messages, state.requests[1]!.messages);
+  } finally { await runtime.dispose(); }
+});
+
+test('an explicitly retried generic native code still needs a transient status', async () => {
+  const runtime = await createRuntime({ config: {
+    refreshTimeOnRetry: true, refreshErrorCodes: ['PI_AI_ERROR', 'UNKNOWN', 'QUOTA'],
+  } });
+  try {
+    for (const [code, status, refresh] of [
+      ['PI_AI_ERROR', 503, true], ['UNKNOWN', 503, true], ['UNKNOWN', 401, false], ['QUOTA', 503, false],
+    ] as const) {
+      const route = `${code}-${status}`;
+      const handle = await runtime.createAgent({ sessionId: route, route, adapter: {
+        failure: { code, status, message: 'offline' }, retryableCodes: [code],
+      } });
+      const state = await runTurn(handle);
+      assert.equal(events(state, 'llm/retry-started').length, 1);
+      assert.equal(state.requests.length, 2);
+      assert.equal(JSON.stringify(state.requests[1]!.messages).includes(report), refresh);
+    }
+  } finally { await runtime.dispose(); }
+});
+
+test('refresh eligibility uses the accepted route list after native backoff', async () => {
+  const runtime = await createRuntime({ product: false });
+  try {
+    let providers = ['elsewhere'];
+    await runtime.ctx.plugin((scope: any) => retryPlugin.apply(scope, {
+      ...retryPlugin.Config({ refreshTimeOnRetry: true }), providers: { get: () => providers },
+    })).await();
+    const route = 'candidate-route';
+    const handle = await runtime.createAgent({ sessionId: route, route, adapter: {
+      failure: { code: 'EMPTY_RESPONSE', message: 'native empty' },
+    } });
+    runtime.ctx.on('session/event', (session: any, event: any) => {
+      if (session === handle.agent.session && event.type === 'llm/retry') providers = [route];
+    });
+    const state = await runTurn(handle);
+    assert.equal(state.requests.length, 2);
+    assert.ok(!JSON.stringify(state.requests[0]!.messages).includes(report));
+    assert.ok(JSON.stringify(state.requests[1]!.messages).includes(report));
   } finally { await runtime.dispose(); }
 });
 

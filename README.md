@@ -124,7 +124,7 @@ The retry module keeps its stream-error classifier and adds a separate provider-
 
 Backoff uses native initial/max delays and jitter with multiplier 2. Fixed delay maps initial=max and jitter=0. Native cancellation, Retry-After handling and durable retry events remain authoritative. The DeepSeek Messages adapter sends `INVALID_TOOL_ARGUMENTS` through native request retry; Extras preserves that code and does not overwrite an explicit provider list. Leaf settings mutations retain secrets, unknown fields, sibling providers and existing retryable-code lists; revisions prevent overwriting concurrent edits. The compact tool extra retry setting is independent and is not silently made unlimited.
 
-### Message-free retry / 无消息重试
+### Refresh time on retry / 重试时刷新时间
 
 In **Retry → Refresh time on retry**, enable the default-off option to append only a Harness-reported UTC timestamp on eligible native normal retries, starting at the first matching failure. Choose exact DSH codes (default `EMPTY_RESPONSE`) or upstream identifiers that the existing classifier has actually mapped. This does not make a code retryable, spend an extra request, or rearm a Goal. The time can enter Session history.
 
