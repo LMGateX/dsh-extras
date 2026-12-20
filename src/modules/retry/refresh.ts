@@ -6,16 +6,23 @@ import type { GenerateOptions, LlmFailure } from '@deepseek-ai/dsh-llm';
 import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry';
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values';
 import { allowsRefresh } from './matcher.ts';
+import { compactBeforeRetry } from './compaction.ts';
+import type { EffectiveRefreshMode } from '../../retry-refresh-mode.ts';
 
 type Scheduled = Extract<LlmRetryEventData, { mode: 'normal' }>;
 interface Policy {
-  enabled: boolean;
+  mode: EffectiveRefreshMode;
   providers: readonly string[];
   codes: readonly string[];
   upstream: readonly string[];
   mappings: readonly string[];
 }
 interface Attempt { provider: string; upstream?: string; failure?: LlmFailure }
+
+function matchesError(policy: Policy, failure: LlmFailure, upstream?: string): boolean {
+  return allowsRefresh(failure) && (policy.codes.includes(failure.code)
+    || upstream !== undefined && policy.upstream.includes(upstream) && policy.mappings.includes(upstream));
+}
 interface Step {
   signal: AbortSignal;
   turn: number;
@@ -23,35 +30,45 @@ interface Step {
   entered: boolean;
   attempt?: Attempt;
   clock?: { provider: string; iso: string };
+  strategy?: 'time' | 'compact';
   awaiting?: { from: number; failure: LlmFailure; provider: string; policyKey: string; maxRetries: number;
     plan?: Scheduled; started: boolean; invalid: boolean };
 }
 
-/** Observe the stock loop, without writing events, returning a retry decision or invoking a provider. */
+/** Change the context for a stock retry, never own its retry decision. */
 export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
   let steps = new WeakMap<Agent, Step>();
   let manualTurns = new WeakMap<Agent, number>();
   let live = true;
   ctx.effect(() => () => { live = false; }, 'retry-refresh: fence pending attempts');
   const enabledFor = (policy: Policy, provider: string) =>
-    live && policy.enabled && (!policy.providers.length || policy.providers.includes(provider));
+    live && policy.mode !== 'off' && (!policy.providers.length || policy.providers.includes(provider));
 
   ctx.inject?.(['agents', 'systemPrompt'], scope => {
     let attached = true;
-    scope.effect(() => () => {
+    const compactions = new Map<Agent, { admitted: () => boolean; abort: AbortController; settled: Promise<void> }>();
+    scope.effect(() => async () => {
       attached = false;
       steps = new WeakMap();
       manualTurns = new WeakMap();
+      const pending = [...compactions.values()];
+      for (const work of pending) work.abort.abort();
+      await Promise.allSettled(pending.map(work => work.settled));
     }, 'retry-refresh: fence detached services');
     // An accepted disable removes a sampled value even if no request reads
-    // context before the feature is enabled again.
-    scope.on('loader/volatile-update', () => {
+    // context before the feature is enabled again. The root targets this
+    // feature fiber, not the optional-service child created by inject().
+    const removePolicyListener = ctx.on('loader/volatile-update', () => {
       const policy = readPolicy();
       for (const agent of scope.agents.list()) {
         const current = steps.get(agent);
-        if (current?.clock && !enabledFor(policy, current.clock.provider)) current.clock = undefined;
+        if (current?.clock && (policy.mode !== 'time' || !enabledFor(policy, current.clock.provider))) current.clock = undefined;
+      }
+      for (const work of compactions.values()) {
+        if (!work.admitted()) work.abort.abort();
       }
     });
+    scope.effect(() => removePolicyListener, 'retry-refresh: unregister accepted-policy observer');
     scope.on('agent/pre-step', async ({ agent, turn, step, signal, messages }, next) => {
       const decision = await next();
       if (!attached || !live || signal.aborted || decision.kind !== 'enter') return decision;
@@ -95,7 +112,10 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
         else awaiting.started = true;
       }
     });
-    scope.on('agent/disposed', ({ agent }) => { steps.delete(agent); manualTurns.delete(agent); });
+    scope.on('agent/disposed', ({ agent }) => {
+      compactions.get(agent)?.abort.abort();
+      steps.delete(agent); manualTurns.delete(agent);
+    });
 
     scope.on('agent/request-error', async ({ agent, turn, step, signal, provider, failure, retryPolicy }, next) => {
       const current = steps.get(agent);
@@ -116,13 +136,31 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       current.awaiting = awaiting;
       try {
         const action = await next();
-       if (attached && live && action?.kind === 'retry' && !signal.aborted && steps.get(agent) === current
+        if (attached && live && action?.kind === 'retry' && !signal.aborted && steps.get(agent) === current
           && awaiting.started && !awaiting.invalid) {
           const policy = readPolicy();
-          if (!enabledFor(policy, provider)) current.clock = undefined;
-          else if (allowsRefresh(failure) && (policy.codes.includes(failure.code)
-            || upstream !== undefined && policy.upstream.includes(upstream) && policy.mappings.includes(upstream))) {
+          if (policy.mode !== 'time' || !enabledFor(policy, provider)) current.clock = undefined;
+          const matches = (p: Policy) => enabledFor(p, provider) && matchesError(p, failure, upstream);
+          if (!matches(policy) || policy.mode === 'off') return action;
+          if (policy.mode === 'time' && current.strategy !== 'compact') {
+            current.strategy = 'time';
             current.clock = { provider, iso: new Date(Date.now()).toISOString() };
+          } else if (policy.mode === 'compact' && current.strategy === undefined && !compactions.has(agent)) {
+            current.strategy = 'compact';
+            const abort = new AbortController();
+            const workSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(60_000)]);
+            const admitted = () => {
+              const accepted = readPolicy();
+              return attached && current.awaiting === awaiting && !awaiting.invalid && steps.get(agent) === current
+                && scope.agents.get(agent.session.id) === agent && accepted.mode === 'compact' && matches(accepted);
+            };
+            // Set ownership before the first possible await or disposal callback.
+            const settled = Promise.resolve().then(() => {
+              if (!workSignal.aborted && admitted()) return compactBeforeRetry(scope, agent, turn, step, workSignal, admitted);
+            });
+            compactions.set(agent, { admitted, abort, settled });
+            try { await settled; }
+            finally { compactions.delete(agent); }
           }
         }
         return action;
@@ -136,7 +174,8 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       text: ({ agent, signal, modelSelection }) => {
         const current = agent !== undefined ? steps.get(agent) : undefined;
         if (!attached || !current?.clock || current.signal !== signal || signal.aborted || !modelSelection) return '';
-        if (current.clock.provider !== modelSelection.provider || !enabledFor(readPolicy(), modelSelection.provider)) {
+        const policy = readPolicy();
+        if (policy.mode !== 'time' || current.clock.provider !== modelSelection.provider || !enabledFor(policy, modelSelection.provider)) {
           current.clock = undefined;
           return '';
         }

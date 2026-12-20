@@ -384,7 +384,7 @@ export function createSettingsView(
     ];
     else if (id === 'retry') fields = [
       group('retry-classification', t('Response classification', '响应分类'), fields.slice(0, 1)),
-      ...(retryRefreshView ? [group('retry-refresh', t('Retry time refresh', '重试时间刷新'), fields.slice(1, 2))] : []),
+      ...(retryRefreshView ? [group('retry-refresh', t('Retry context strategy', '重试上下文策略'), fields.slice(1, 2))] : []),
       ...(retryEditor ? [group('native-retry', t('Native provider retry', '原生提供方重试'), fields.slice(2))] : []),
     ];
     else fields = [group(id + '-settings', moduleLabel, fields)];

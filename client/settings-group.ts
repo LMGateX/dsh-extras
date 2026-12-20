@@ -7,7 +7,7 @@ export interface GroupField {
   hint?: string;
   kind?: 'flag' | 'choice' | 'multiline';
   choices?: readonly { value: string; label: string }[];
-  format(value: unknown): string | boolean;
+  format(value: unknown, section: Readonly<Record<string, unknown>>): string | boolean;
   parse(value: string | boolean): unknown;
   errorText?(message: string, t: SettingsText): string;
   assist?(text: string, edit: (text: string) => void, disabled: boolean): unknown;
@@ -27,8 +27,10 @@ const record = (value: unknown): Record<string, unknown> => value !== null && ty
 
 /** One native revision and mutation for a policy, never a queue of sibling saves. */
 function createGroupEditor(form: ConfigForm, fields: readonly GroupField[]) {
+  const formatted = (section: Readonly<Record<string, unknown>>) =>
+    Object.fromEntries(fields.map(f => [f.field, f.format(section[f.field], section)]));
   const seed = (snapshot: ConfigFormSnapshot): GroupDraft => ({
-    values: Object.fromEntries(fields.map(f => [f.field, f.format(record(snapshot.value)[f.field])])),
+    values: formatted(record(snapshot.value)),
     intents: {}, revision: snapshot.revision, status: snapshot.status, writable: snapshot.writable,
     saving: false, conflict: false, error: '',
   });
@@ -54,8 +56,12 @@ function createGroupEditor(form: ConfigForm, fields: readonly GroupField[]) {
     },
     reset() {
       if (!allowed() || state.conflict) return;
-      const base = record(form.getSnapshot().base);
-      publish({ ...state, values: Object.fromEntries(fields.map(f => [f.field, f.format(base[f.field])])),
+      const snapshot = form.getSnapshot();
+      const base = record(snapshot.base);
+      const preview = { ...record(snapshot.value) };
+      // Only this group will be reset; sibling overrides still inform formatting.
+      for (const { field } of fields) preview[field] = base[field];
+      publish({ ...state, values: formatted(preview),
         intents: Object.fromEntries(fields.map(f => [f.field, 'unset' as const])), error: '', invalidField: undefined });
     },
     discard() { if (!state.saving) publish(seed(form.getSnapshot())); },
@@ -110,9 +116,13 @@ export function createSettingsGroupView(React: any, rowId: string, locale?: Sett
       h('legend', null, label), hint && h('p', null, hint),
       ...fields.map(f => {
         const id = rowId + '-' + f.field;
+        const hintId = id + '-hint';
+        const resetId = id + '-reset';
+        const resetting = draft.intents[f.field] === 'unset';
+        const description = [f.hint && hintId, resetting && resetId, draft.invalidField === f.field && errorId].filter(Boolean).join(' ');
         const props = { id, 'data-field': f.kind === 'flag' ? f.field : undefined, disabled, value: draft.values[f.field],
           'aria-invalid': draft.invalidField === f.field || undefined,
-          'aria-describedby': draft.invalidField === f.field ? errorId : undefined,
+          'aria-describedby': description || undefined,
           onChange: (event: any) => editor.edit(f.field, f.kind === 'flag' ? Boolean(event.target.checked) : String(event.target.value)) };
         const control = f.kind === 'flag' ? h('input', { ...props, value: undefined, type: 'checkbox', checked: Boolean(draft.values[f.field]) })
           : f.kind === 'choice' ? h('select', props, ...f.choices!.map(choice => h('option', {key:choice.value, value:choice.value}, choice.label)))
@@ -120,9 +130,9 @@ export function createSettingsGroupView(React: any, rowId: string, locale?: Sett
         return h('div', { key: f.field, className: 'extras-field', 'data-field': f.field },
           f.kind === 'flag' ? h('label', { htmlFor: id }, control, ' ', f.label) : h('label', { htmlFor: id }, f.label),
           f.kind !== 'flag' && control,
-          f.hint && h('small', null, f.hint),
+          f.hint && h('small', {id:hintId}, f.hint),
           f.assist?.(String(draft.values[f.field]), text => editor.edit(f.field, text), disabled || draft.conflict),
-          draft.intents[f.field] === 'unset' && h('small', null, t('Will inherit after Save.', '保存后将使用继承值。')));
+          resetting && h('small', {id:resetId}, t('Will inherit after Save.', '保存后将使用继承值。')));
       }),
       draft.conflict && h('p', {role:'alert'}, t('Configuration changed. Discard the draft to reload; it will not overwrite newer settings.', '配置已更新。请放弃草稿以重新读取；不会覆盖较新的设置。')),
       draft.error && h('p', {id:errorId,role:'alert'}, localizeError?.(draft.error, t) ?? translateSettingsError(draft.error, t)),

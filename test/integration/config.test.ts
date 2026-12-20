@@ -34,7 +34,7 @@ test('root schema retains original defaults and adds default-off Retry refresh, 
   const values = plain<any>(createConfig(combined)({}));
   assert.deepEqual(values.modules['compact-context'], { ...context.resolveConfig(), enabled: true });
   assert.deepEqual(values.modules.retry, { errorCodes: ['upstream_stream_read_error', 'stream_timeout', 'stream error'], providers: [], retryEmptyResponse: true, enabled: true,
-    refreshTimeOnRetry: false, refreshErrorCodes: ['EMPTY_RESPONSE'], refreshUpstreamCodes: [] });
+    refreshTimeOnRetry: false, refreshMode: 'inherit', refreshErrorCodes: ['EMPTY_RESPONSE'], refreshUpstreamCodes: [] });
   assert.deepEqual(values.modules.chime, chime.resolveRowConfig());
   assert.deepEqual(values.modules.goalWait, { ...goalWait.resolveConfig(), enabled: true });
 });

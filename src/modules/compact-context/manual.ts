@@ -1,20 +1,7 @@
 // Adapted from dsh-tool-compact-context; original MIT license retained in NOTICE.txt.
-import type { Session, SessionSeq } from '@deepseek-ai/dsh-session';
-
-/** The priced surface shape needed by the native-retention selector. */
-export interface NativeSurfaceMeasurement {
-  readonly nodes: readonly {
-    readonly seq: SessionSeq;
-    readonly tokens: number;
-    readonly heuristicTokens: number;
-  }[];
-}
-
-/** One inclusive surface range. */
-export interface NativeRange {
-  readonly start: SessionSeq;
-  readonly end: SessionSeq;
-}
+import type { Session } from '@deepseek-ai/dsh-session';
+import { nativeKeepFrom, type NativeRange, type NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
+export type { NativeRange, NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
 
 /** Tool-call balance delta of one surface event. */
 function eventDelta(event: unknown): number {
@@ -67,20 +54,10 @@ export function selectNativeRetentionRange(
   measurement: NativeSurfaceMeasurement,
   retainTokens: number,
 ): NativeRange | null {
-  const priced = measurement.nodes;
-  if (priced.length === 0) return null;
+  if (measurement.nodes.length === 0) return null;
   const surface = session.surface.nodes;
-  if (surface.length !== priced.length || surface.some((seq, index) => seq !== priced[index]?.seq)) {
-    throw new Error('compaction: token-meter surface does not match the current session surface');
-  }
+  let keepFrom = nativeKeepFrom(surface, measurement, retainTokens);
   const first = session.eventAt(surface[0])?.type === 'system/message' ? 1 : 0;
-  let accumulated = 0;
-  let keepFrom = priced.length;
-  for (let index = priced.length - 1; index >= 0; index -= 1) {
-    accumulated += priced[index]?.tokens ?? 0;
-    keepFrom = index;
-    if (accumulated >= retainTokens) break;
-  }
   if (keepFrom <= first) return null;
   keepFrom = balancedCutAtOrBefore(session, keepFrom);
   if (keepFrom <= first) return null;

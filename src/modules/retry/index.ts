@@ -22,6 +22,7 @@ import type { LlmFailure } from '@deepseek-ai/dsh-llm';
 import type { FeatureAdmission } from '../../types.ts';
 import { mountRetryRefresh } from './refresh.ts';
 import { dshCodePattern, upstreamCodePattern } from '../../retry-code-grammar.ts';
+import { effectiveRefreshMode, refreshModes, type RefreshMode } from '../../retry-refresh-mode.ts';
 import { findErrorCode, type FailureFact } from './matcher.ts';
 import type { Volatile } from './types.ts';
 import { chunkIsVisible } from './visibility.ts';
@@ -41,6 +42,7 @@ export interface Config {
   /** Reclassify a completed response with no visible content as EMPTY_RESPONSE. */
   retryEmptyResponse: Volatile<boolean> | boolean;
   refreshTimeOnRetry: Volatile<boolean> | boolean;
+  refreshMode: Volatile<RefreshMode> | RefreshMode;
   refreshErrorCodes: Volatile<readonly string[]> | readonly string[];
   refreshUpstreamCodes: Volatile<readonly string[]> | readonly string[];
 }
@@ -77,6 +79,7 @@ export const Config = Schema.object({
     .default(true)
     .volatile(),
   refreshTimeOnRetry: Schema.boolean().default(false).volatile(),
+  refreshMode: Schema.union([...refreshModes]).default('inherit').volatile(),
   refreshErrorCodes: Schema.array(Schema.string().min(1).max(200).pattern(dshCodePattern)).max(100).default(['EMPTY_RESPONSE']).volatile(),
   refreshUpstreamCodes: Schema.array(identifier).max(100).default([]).volatile(),
 });
@@ -86,7 +89,12 @@ export function apply(ctx: Context, config: Config, admits?: FeatureAdmission): 
   let active = true;
   ctx.effect(() => () => { active = false; }, 'stream-retry: stop captured classifiers');
   const refresh = mountRetryRefresh(ctx, () => ({
-    enabled: readLive(config.refreshTimeOnRetry) === true && (admits?.('refreshTimeOnRetry', true) ?? true),
+    mode: (() => {
+      const configured = readLive(config.refreshMode) ?? 'inherit';
+      if (admits && !admits('refreshMode', configured)) return 'off';
+      const legacy = readLive(config.refreshTimeOnRetry);
+      return effectiveRefreshMode(configured, legacy === true && (admits?.('refreshTimeOnRetry', true) ?? true));
+    })(),
     providers: readLive(config.providers),
     codes: readLive(config.refreshErrorCodes),
     upstream: readLive(config.refreshUpstreamCodes),

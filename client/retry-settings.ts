@@ -1,7 +1,8 @@
-/** Native provider policy and retry-time refresh have independent configuration owners. */
+/** Native provider policy and retry context strategies have independent configuration owners. */
 import {useSettingsText, type SettingsLocale, type SettingsText} from './settings-ui.ts';
 import {createSettingsGroupView, type GroupField} from './settings-group.ts';
 import type {ConfigForm, ConfigFormSnapshot} from './forms.ts';
+import {effectiveRefreshMode} from '../src/retry-refresh-mode.ts';
 import {parseRefreshCodes} from '../src/modules/retry/refresh-codes.ts';
 import type {RetryPolicyDraft, RetrySettingsSnapshot, RetrySettingsTarget} from '../src/modules/retry/settings.ts';
 export type {RetryPolicyDraft, RetrySettingsSnapshot, RetrySettingsTarget};
@@ -130,7 +131,12 @@ export function createRetryRefreshSettingsView(React:any, locale?:SettingsLocale
     const dshLabel=t('DSH error codes to refresh','刷新的 DSH 错误码');
     const upstreamLabel=t('Mapped upstream codes to refresh (advanced)','刷新的已映射上游错误码（高级）');
     const fields: GroupField[] = [
-      {field:'refreshTimeOnRetry',kind:'flag',label:t('Refresh time on retry','重试时刷新时间'),format:value=>value===true,parse:value=>value===true},
+      {field:'refreshMode',kind:'choice',label:t('Strategy','策略'),choices:[
+        {value:'off',label:t('Off','关闭')},
+        {value:'time',label:t('Append current time','追加当前时间')},
+        {value:'compact',label:t('Compact older history','压缩较早的会话历史')},
+      ],format:(value,section)=>effectiveRefreshMode(value,section.refreshTimeOnRetry),parse:value=>value,
+        hint:t('Append current time updates on each matching retry; the time line may enter conversation history. Compact older history runs at most once per step, keeps the entire current turn and the recent history DSH normally retains, and may make an extra summary request and reduce prompt-cache reuse. If compaction is skipped or fails, it does not append the time. Reset clears only this strategy and its two error-code lists; without an inherited strategy, the earlier time preference still applies.','追加当前时间会在每次匹配的重试时更新时间；时间提示可能写入会话历史。压缩较早的会话历史每步最多尝试一次，保留本轮的全部内容和 DSH 通常保留的最近历史，可能额外发起摘要请求并减少提示缓存复用。若跳过压缩或压缩失败，不会追加时间。恢复继承值只清除当前策略及其两份错误码列表的覆盖项；若没有继承到策略，则仍采用原有的时间设置。')},
       {field:'refreshErrorCodes',kind:'multiline',label:dshLabel,errorText:(message,t)=>refreshErrorText(dshLabel,message,t),
         hint:t('One exact, case-sensitive code per line; no whitespace within a code. EMPTY_RESPONSE means empty response; do not enter the error description. Blank saves [] (no matches).','每行一个精确错误码，区分大小写，码内不得有空白。EMPTY_RESPONSE 表示空响应，请勿填写错误说明。留空保存 []（不匹配）。'),
         assist:assist('dsh',t('Add a common DSH code','添加常见 DSH 错误码'),common),
@@ -140,8 +146,8 @@ export function createRetryRefreshSettingsView(React:any, locale?:SettingsLocale
         assist:assist('upstream',t('Add an existing upstream mapping','添加已有上游映射'),mapped.map(value=>({value,label:value}))),
         format:value=>Array.isArray(value) ? value.join('\n') : '',parse:value=>parseRefreshCodes(String(value),'upstream')},
     ];
-    return h(Group,{form,name:'retry-refresh',label:t('Refresh time on retry','重试时刷新时间'),fields,
-      hint:t('Already-approved native retries only: refreshing does not add retries or grant retry eligibility. From the first match in either list, refresh once after native backoff and before the next request. Only bounded normal retries in ordinary conversations are in scope. The time line may enter conversation history. Configured Retry routes: ','仅影响原生已批准的重试：刷新不会增加重试次数或赋予重试资格。从任一名单首次命中开始，在原生退避结束后、下一次请求前刷新一次。仅适用于普通会话的有限 normal 重试；时间提示可能写入会话历史。当前配置的 Retry 路由：')+routes});
+    return h(Group,{form,name:'retry-refresh',label:t('Retry context strategy','重试上下文策略'),fields,
+      hint:t('Already-approved native retries only: changing context does not add retries or grant retry eligibility. When either list matches, the strategy runs after native backoff and before the next request. Only bounded normal retries in ordinary conversations are in scope. Configured Retry routes: ','仅影响原生已批准的重试：修改上下文不会增加重试次数或赋予重试资格。任一名单命中后，在原生退避结束、下一次请求前执行策略。仅适用于普通会话的有限 normal 重试。当前配置的 Retry 路由：')+routes});
   };
 }
 

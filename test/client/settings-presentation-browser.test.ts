@@ -8,7 +8,7 @@ import {createServer} from 'node:http';
 import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
-import {chromium, type Page} from '@playwright/test';
+import {chromium, expect, type Page} from '@playwright/test';
 import {canonicalPolicyHttpFixture} from './canonical-http.fixture.ts';
 
 const root = new URL('../../', import.meta.url).pathname;
@@ -52,6 +52,12 @@ async function chineseControls(page: Page, ids: ModuleId[]) {
       assert.match(text,chinese,id+': control labels, help and actions must be Chinese: '+text);
     }
     assert.doesNotMatch(await section.innerText(), /Runtime status unavailable|Save policy|Discard draft|Reset to inherited|Enable compaction-request reasoning/);
+  }
+  if (ids.includes('retry')) {
+    const section = page.locator('[data-module="retry"]');
+    await expect(section.getByRole('button',{name:/重试上下文策略$/u})).toHaveCount(1);
+    const strategy = section.getByRole('combobox',{name:'策略',exact:true});
+    assert.deepEqual(await strategy.getByRole('option').allTextContents(),['关闭','追加当前时间','压缩较早的会话历史']);
   }
   if (ids.includes('compact-context')) {
     const delay = page.locator('[data-module="compact-context"] [data-field="retryDelayMs"]');
@@ -256,22 +262,35 @@ test('all seven actual packed settings localize, retain drafts and use native th
           assert.equal(await page.evaluate(()=>(window as any).localeSubscriberCount()),0);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         }));
-        if (ids.includes('retry')) await t.test(name+': time refresh is off by default and separate from retry policy',()=>scenario('en',async page=>{
-          const group = page.getByRole('group',{name:'Refresh time on retry',exact:true});
-          assert.equal(await group.getByRole('checkbox',{name:'Refresh time on retry',exact:true}).isChecked(),false);
+        if (ids.includes('retry')) await t.test(name+': retry context is off by default and separate from retry policy',()=>scenario('en',async page=>{
+          const disclosure = page.getByRole('button',{name:/Retry context strategy$/u});
+          await expect(disclosure,'the responsibility heading names both strategies before opening').toHaveCount(1);
+          const group = page.getByRole('group',{name:'Retry context strategy',exact:true});
+          const strategy = group.getByRole('combobox',{name:'Strategy',exact:true});
+          assert.equal(await strategy.inputValue(),'off');
+          assert.deepEqual(await strategy.getByRole('option').allTextContents(),['Off','Append current time','Compact older history']);
+          assert.equal(await group.getByRole('checkbox').count(),0,'the legacy value is not a second control');
           assert.equal(await group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true}).inputValue(),'EMPTY_RESPONSE');
           assert.equal(await group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true}).inputValue(),'');
           assert.match(await group.innerText(),/Already-approved native retries only.*does not add retries/s);
+          assert.match(await group.innerText(),/at most once per step.*keeps the entire current turn.*extra summary request.*does not append the time/s);
           assert.match(await group.innerText(),/Original\/Route/);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         }));
-        if (ids.includes('retry')) await t.test(name+': time refresh validates rows and saves or resets one isolated group',()=>scenario('en',async page=>{
+        if (ids.includes('retry')) await t.test(name+': retry context saves an explicit strategy and resets to the legacy time setting',()=>scenario('en',async page=>{
           const group = page.locator('[data-group="retry-refresh"]');
+          const strategy = group.getByRole('combobox',{name:'Strategy',exact:true});
           const dsh = group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true});
           const upstream = group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true});
           const save = () => group.getByRole('button',{name:'Save',exact:true}).click();
+          await page.evaluate(() => {
+            const {value} = (window as any).accepted();
+            value.modules.retry.refreshTimeOnRetry = true;
+            (window as any).setFormState({value,base:{modules:{retry:{refreshMode:'inherit',refreshTimeOnRetry:false}}}});
+          });
+          await expect(strategy,'stored legacy true wins over the default false').toHaveValue('time');
           const before = await page.evaluate(()=>(window as any).accepted());
-          await group.getByRole('checkbox',{name:'Refresh time on retry',exact:true}).check();
+          await strategy.selectOption('compact');
           await upstream.fill('  stream error \nSTREAM_ERROR\nstream error');
           await dsh.fill('EMPTY_RESPONSE\nprovider returned a completed response with no visible content');
           await save();
@@ -284,8 +303,9 @@ test('all seven actual packed settings localize, retain drafts and use native th
           await save();
           await page.waitForFunction(()=>(window as any).accepted().revision===8);
           const expected = structuredClone(before);expected.revision=8;
-          Object.assign(expected.value.modules.retry,{refreshTimeOnRetry:true,refreshErrorCodes:['EMPTY_RESPONSE','CUSTOM_CODE','empty_response'],refreshUpstreamCodes:['stream error','STREAM_ERROR']});
+          Object.assign(expected.value.modules.retry,{refreshMode:'compact',refreshErrorCodes:['EMPTY_RESPONSE','CUSTOM_CODE','empty_response'],refreshUpstreamCodes:['stream error','STREAM_ERROR']});
           assert.deepEqual(await page.evaluate(()=>(window as any).accepted()),expected,'code matching is exact and existing classification/routes remain unchanged');
+          assert.equal(await strategy.inputValue(),'compact','explicit compact takes precedence over legacy time');
           await dsh.fill('');await upstream.fill('');await save();
           await page.waitForFunction(()=>(window as any).accepted().revision===9);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:8,ops:[
@@ -293,15 +313,19 @@ test('all seven actual packed settings localize, retain drafts and use native th
             {op:'set',path:['modules','retry','refreshUpstreamCodes'],value:[]},
           ]});
           await group.getByRole('button',{name:'Reset to inherited',exact:true}).click();
+          assert.equal(await strategy.inputValue(),'time','the reset preview retains the legacy override');
           assert.equal(await dsh.inputValue(),'EMPTY_RESPONSE');
           assert.equal(await page.evaluate(()=>(window as any).accepted().revision),9);
           await save();
           await page.waitForFunction(()=>(window as any).accepted().revision===10);
-          assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:9,ops:['refreshTimeOnRetry','refreshErrorCodes','refreshUpstreamCodes'].map(field=>({op:'unset',path:['modules','retry',field]}))});
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes.at(-1)),{revision:9,ops:['refreshMode','refreshErrorCodes','refreshUpstreamCodes'].map(field=>({op:'unset',path:['modules','retry',field]}))});
+          assert.equal(await strategy.inputValue(),'time');
           before.revision=10;assert.deepEqual(await page.evaluate(()=>(window as any).accepted()),before);
         }));
-        if (ids.includes('retry')) await t.test(name+': time refresh offers known codes and flags unmapped upstream drafts',()=>scenario('en',async page=>{
+        if (ids.includes('retry')) await t.test(name+': retry context offers known codes and preserves drafts on collapse',()=>scenario('en',async page=>{
+          const disclosure = page.getByRole('button',{name:/Retry context strategy$/u});
           const group = page.locator('[data-group="retry-refresh"]');
+          const strategy = group.getByRole('combobox',{name:'Strategy',exact:true});
           const dsh = group.getByRole('textbox',{name:'DSH error codes to refresh',exact:true});
           const upstream = group.getByRole('textbox',{name:'Mapped upstream codes to refresh (advanced)',exact:true});
           await group.getByRole('combobox',{name:'Add a common DSH code',exact:true}).selectOption('INVALID_TOOL_ARGUMENTS');
@@ -312,6 +336,11 @@ test('all seven actual packed settings localize, retain drafts and use native th
           await upstream.fill('STREAM_ERROR\nstream_error');
           await group.getByRole('status').filter({hasText:/will not take effect: stream_error/}).waitFor();
           assert.equal(await mapped.getByRole('option',{name:'stream_error',exact:true}).count(),0);
+          await strategy.selectOption('compact');
+          await disclosure.press('Space');
+          await expect(group).toBeHidden();
+          await disclosure.press('Enter');
+          assert.equal(await strategy.inputValue(),'compact');
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[],'choices only edit a draft and do not add mappings');
           await page.evaluate(()=>(window as any).externalUpdate());
           await group.getByRole('alert').filter({hasText:'Configuration changed'}).waitFor();

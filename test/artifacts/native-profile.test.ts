@@ -70,28 +70,39 @@ async function native(temp: string, args: string[], env = environment(temp, args
   catch (error: any) { throw new Error('Native DSH failed: ' + args.join(' ') + '\n' + String(error.stdout ?? '') + String(error.stderr ?? ''), {cause:error}); }
 }
 
+async function seedLegacyRetry(profileDir: string, rowId: string) {
+  // Both isolated profiles start with a setting written before refreshMode existed.
+  await writeFile(join(profileDir, 'cordis.patch.yml'), JSON.stringify([
+    {id:rowId,config:{modules:{retry:{refreshTimeOnRetry:true}}}},
+  ], null, 2) + '\n');
+}
+
 async function saveRetryRefresh(group: import('@playwright/test').Locator, readModules: () => Promise<any>) {
-  const enabled = group.getByRole('checkbox', {name:'Refresh time on retry', exact:true});
+  const strategy = group.getByRole('combobox', {name:'Strategy', exact:true});
   const dsh = group.getByRole('textbox', {name:'DSH error codes to refresh', exact:true});
   const upstream = group.getByRole('textbox', {name:'Mapped upstream codes to refresh (advanced)', exact:true});
   const save = group.getByRole('button', {name:'Save', exact:true});
   const prior = (await readModules()).retry ?? {};
-  await expect(enabled).not.toBeChecked();
+  assert.equal(prior.refreshTimeOnRetry, true);
+  assert.equal(Object.hasOwn(prior, 'refreshMode'), false);
+  await expect(strategy).toHaveValue('time');
+  await expect(strategy.getByRole('option')).toHaveText(['Off','Append current time','Compact older history']);
+  await expect(strategy).toHaveAccessibleDescription(/at most once per step.*extra summary request.*does not append the time/);
   await expect(dsh).toHaveValue('EMPTY_RESPONSE');
   await expect(upstream).toHaveValue('');
-  await enabled.check();
+  await strategy.selectOption('compact');
   await dsh.fill(' EMPTY_RESPONSE \nCustom_Exact\nEMPTY_RESPONSE');
   await upstream.fill('stream error');
   assert.deepEqual((await readModules()).retry ?? {}, prior, 'refresh drafts do not write before Save');
   await save.click();
-  const accepted = {...prior,refreshTimeOnRetry:true,refreshErrorCodes:['EMPTY_RESPONSE','Custom_Exact'],refreshUpstreamCodes:['stream error']};
+  const accepted = {...prior,refreshMode:'compact',refreshErrorCodes:['EMPTY_RESPONSE','Custom_Exact'],refreshUpstreamCodes:['stream error']};
   await expect.poll(async () => (await readModules()).retry).toEqual(accepted);
   await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
   await upstream.fill('');
   await save.click();
   await expect.poll(async () => (await readModules()).retry).toEqual({...accepted,refreshUpstreamCodes:[]});
   return async () => {
-    await expect(enabled).toBeChecked();
+    await expect(strategy).toHaveValue('compact');
     await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
     await expect(upstream).toHaveValue('');
     assert.deepEqual(await group.getByRole('alert').allTextContents(), []);
@@ -99,11 +110,11 @@ async function saveRetryRefresh(group: import('@playwright/test').Locator, readM
 }
 
 async function checkRetryRefreshRevisionAndReset(section: import('@playwright/test').Locator, readModules: () => Promise<any>) {
-  const refresh = section.getByRole('group', {name:'Refresh time on retry', exact:true});
+  const refresh = section.getByRole('group', {name:'Retry context strategy', exact:true});
   const classification = section.locator('[data-group="retry-policy"]');
   const dsh = refresh.getByRole('textbox', {name:'DSH error codes to refresh', exact:true});
   const upstream = refresh.getByRole('textbox', {name:'Mapped upstream codes to refresh (advanced)', exact:true});
-  const enabled = refresh.getByRole('checkbox', {name:'Refresh time on retry', exact:true});
+  const strategy = refresh.getByRole('combobox', {name:'Strategy', exact:true});
   const save = refresh.getByRole('button', {name:'Save', exact:true});
   const discard = refresh.getByRole('button', {name:'Discard draft', exact:true});
   const before = (await readModules()).retry;
@@ -130,13 +141,14 @@ async function checkRetryRefreshRevisionAndReset(section: import('@playwright/te
   await expect(dsh).toHaveValue('EMPTY_RESPONSE\nCustom_Exact');
 
   await refresh.getByRole('button', {name:'Reset to inherited', exact:true}).click();
-  await expect(enabled).not.toBeChecked();
+  await expect(strategy).toHaveValue('time');
+  await expect(strategy).toHaveAccessibleDescription(/Will inherit after Save/);
   await expect(dsh).toHaveValue('EMPTY_RESPONSE');
   assert.deepEqual((await readModules()).retry, current, 'Reset is staged until Save');
   await save.click();
-  const {refreshTimeOnRetry,refreshErrorCodes,refreshUpstreamCodes,...inherited} = current;
+  const {refreshMode,refreshErrorCodes,refreshUpstreamCodes,...inherited} = current;
   await expect.poll(async () => (await readModules()).retry).toEqual(inherited);
-  await expect(enabled).not.toBeChecked();
+  await expect(strategy).toHaveValue('time');
   await expect(dsh).toHaveValue('EMPTY_RESPONSE');
   await expect(upstream).toHaveValue('');
   await expect(save).toBeDisabled();
@@ -159,6 +171,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   assert.ok(pkg.dependencies['dsh-extras']);
   const composed = parse(await native(temp,['--profile',profile,'--dump-config']),{customTags:[{tag:'tag:yaml.org,2002:js',resolve:(value:string)=>value}]});
   assert.ok(JSON.stringify(composed).includes('dsh-extras'));
+  await seedLegacyRetry(dirname(packageFile),'dsh-extras');
   const child = spawn(process.execPath,[cli,'--profile',profile,...await nativeCatalogArgs(temp),'--host','127.0.0.1','--port','0','--no-open'],{cwd:temp,env:environment(temp),stdio:['ignore','pipe','pipe'],detached:true});
   const exited = once(child,'close'); let log = '';
   const clean = (text:string) => text.replace(/(https?:\/\/[^\s?#]+)[^\s]*/g,'$1/[redacted]');
@@ -270,7 +283,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   await retryGroup.getByRole('button',{name:'Save',exact:true}).click();
   await waitSaved(modules=>modules.retry&&['errorCodes','providers','retryEmptyResponse'].every(key=>!Object.hasOwn(modules.retry,key)),'inherited retry policy including boolean unset');
   await page.waitForFunction(()=>Boolean((document.querySelector('[data-group="retry-policy"] [data-field="retryEmptyResponse"] input') as HTMLInputElement)?.checked));
-  const verifyRefresh = await saveRetryRefresh(page.getByRole('group',{name:'Refresh time on retry',exact:true}),readModules);
+  const verifyRefresh = await saveRetryRefresh(page.getByRole('group',{name:'Retry context strategy',exact:true}),readModules);
   for(const [field,value] of [['notifyAtRatio','0.8'],['pressureStep','4']] as const){
     const control=page.locator('[data-module="compact-context"] [data-field="'+field+'"]');
     await control.locator('input').fill(value);await control.getByRole('button',{name:'Save',exact:true}).click();
@@ -448,6 +461,7 @@ async function splitWebFixture(t: TestContext, suffix: string, moduleId: string)
   const installed = JSON.parse(await readFile(join(profileDir, 'package.json'), 'utf8'));
   assert.ok(installed.dependencies[name]);
   assert.equal(Object.keys(installed.dependencies).filter(id => id.startsWith('dsh-extras')).length, 1);
+  if (moduleId === 'retry') await seedLegacyRetry(profileDir,name);
   const catalogArgs = moduleId === 'compact-context' || moduleId === 'model-policy' ? await nativeCatalogArgs(temp) : [];
   const child = spawn(process.execPath, [cli, '--profile', profile, ...catalogArgs, '--host', '127.0.0.1', '--port', '0', '--no-open'], { cwd: temp, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
   const exited = once(child, 'close'); let log = '';
@@ -575,7 +589,7 @@ for (const [suffix, moduleId] of [['compact-context', 'compact-context'], ['mode
       await policy.getByRole('checkbox', { name: 'Retry empty model responses', exact: true }).uncheck();
       await policy.getByRole('button', { name: 'Save', exact: true }).click();
       await expect.poll(async () => (await f.readModules()).retry?.retryEmptyResponse).toBe(false);
-      const verifyRefresh = await saveRetryRefresh(section.getByRole('group',{name:'Refresh time on retry',exact:true}),f.readModules);
+      const verifyRefresh = await saveRetryRefresh(section.getByRole('group',{name:'Retry context strategy',exact:true}),f.readModules);
       verifySaved = async () => {
         await expect(policy.getByRole('checkbox', { name: 'Retry empty model responses', exact: true })).not.toBeChecked();
         await verifyRefresh();
