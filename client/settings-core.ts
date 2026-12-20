@@ -2,7 +2,7 @@ import { createSettingsCollapse } from './collapse.ts';
 import { SETTINGS_CSS, useSettingsText, translateSettingsError, type SettingsLocale, type SettingsText } from './settings-ui.ts';
 import { bindSection, createPageFormAdapter } from './forms.ts';
 import { createSettingsGroupView, type GroupField } from './settings-group.ts';
-import type { CapabilityStatus, GoalWaitStatus, HostTimezoneStatus } from './status.ts';
+import type { CapabilityStatus, GoalWaitStatus, HostTimezoneStatus, PendingUpgrade } from './status.ts';
 import type { ConfigForm, ConfigFormSnapshot, ConfigPageForm, PathOperation, AcceptedConfigSource } from './forms.ts';
 
 export type ModuleId = 'compact-context' | 'retry' | 'chime' | 'goalWait' | 'model-policy' | 'host-timezone';
@@ -14,6 +14,7 @@ export interface SettingsDescriptor {
 export interface SettingsStatus {
   modules?: Partial<Record<ModuleId, { phase?: string; ready?: boolean; enabled?: boolean; reason?: string; capabilities?: { compactionReasoning?: CapabilityStatus; tools?: CapabilityStatus; continuation?: CapabilityStatus; cyberPolicyStop?: CapabilityStatus; hostTimezone?: CapabilityStatus }; details?: { goalWait?: GoalWaitStatus; hostTimezone?: HostTimezoneStatus } }>>;
   report?: unknown;
+  pendingUpgrade?: PendingUpgrade;
 }
 export interface SettingsStatusStore {
   getSnapshot(): SettingsStatus | undefined;
@@ -411,9 +412,13 @@ export function createSettingsView(
     const metadata = record(value.metadata);
     const runtime = remote ?? (value.status ?? metadata.status ?? metadata) as SettingsStatus;
     const report = runtime?.report ?? value.report;
+    const upgrade = remote?.pendingUpgrade;
     return h(CollapseProvider, null, h('div', { 'data-extras-settings': '', 'data-package': descriptor.packageName },
       h('style', null, SETTINGS_CSS),
       h('h2', null, t("Extras settings", "Extras 设置")),
+      upgrade && h('p', { role: 'status', 'data-extras-pending-upgrade': '' },
+        t('Restart DSH to use the installed version.', '重启 DSH 后使用已安装的版本。'), ' ',
+        t('Running: ', '运行版本：') + upgrade.runningVersion + ' · ' + t('Installed: ', '已安装版本：') + upgrade.installedVersion),
       h('p', { className: 'extras-layer-note' }, t(
         'Native module settings update the current profile unless an existing shared home override owns the row.',
         '原生模块设置会更新当前配置档；若此条目已有共享主目录覆盖，则更新该覆盖。')),

@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { dryRunMigration, moduleConfigAdopted, rollbackMigration, runMigration } from './engine.ts';
+import { dryRunMigration, moduleConfigAdopted, previewMigration, rollbackMigration, runMigration } from './engine.ts';
 import type { BootstrapOptions, MigrationController, MigrationReport, MigrationState, NativeMigrationHost } from './types.ts';
 export * from './types.ts';
 export { inspectMigration } from './discovery.ts';
@@ -28,6 +28,7 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
   const plannedConfigNotAdopted = 'running Extras configuration has not adopted planned settings';
   const lastEnabled = new Map(options.moduleIds.map(id => [id, moduleConfigAdopted(host, options, id, { enabled: true })]));
   const enableRevision = new Map(options.moduleIds.map(id => [id, 0]));
+  const recovering = new Set<BootstrapOptions['moduleIds'][number]>();
   let timer: ReturnType<typeof setTimeout> | undefined;
   let resolve!: (report: MigrationReport) => void;
   const settled = new Promise<MigrationReport>(done => { resolve = done; });
@@ -53,10 +54,14 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
       const enabled = moduleConfigAdopted(host, options, id, { enabled: true });
       const previous = lastEnabled.get(id);
       lastEnabled.set(id, enabled);
-      if (!enabled || previous) continue;
+      // A falling edge fences a staged continuation immediately. Outside staged
+      // mode, disabled-but-adopted configuration remains ready (without effects).
+      if (enabled === previous || !enabled && !modules[id]?.retainCurrent) continue;
       changed = true;
       enableRevision.set(id, enableRevision.get(id)! + 1);
-      if (modules[id]?.ready) modules[id] = { ...modules[id]!, phase: 'pending', ready: false, reason: 'enabled target ownership registration pending' };
+      if (modules[id]?.ready || modules[id]?.retainCurrent) modules[id] = {
+        phase: 'pending', ready: false, enabled, reason: enabled ? 'enabled target ownership registration pending' : 'target disabled',
+      };
     }
     if (changed) {
       state = { ...state, modules, report: state.report ? { ...state.report, modules } : undefined };
@@ -69,21 +74,19 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
     if (active) return active;
     const scannedEnableRevision = new Map(enableRevision);
     const scannedPolicyRevisions = new Map(policyRevisions);
-    active = (options.auto === false ? dryRunMigration(host, options).then(plan => ({ schemaVersion: 1 as const, operationId: '', profileId: plan.profileId, targetRowId: options.rowId,
-      modules: Object.fromEntries(plan.decisions.map(d => {
-        const adopted = !!d.config && moduleConfigAdopted(host, options, d.moduleId, d.config);
-        const ready = !d.source && d.phase !== 'conflict' && adopted;
-        return [d.moduleId, { phase: d.source ? 'pending' : d.phase === 'conflict' ? 'conflict' : ready ? d.phase : 'restart-required', ready, enabled: d.enabled, reason: d.phase === 'conflict' ? d.reason : d.source ? 'automatic migration disabled' : !adopted ? plannedConfigNotAdopted : d.reason }];
-      })), problems: plan.problems })) : runMigration(nativeHost, options, { retry }))
+    active = (options.auto === false ? previewMigration(host, options) : runMigration(nativeHost, options, { retry }))
       .then(report => {
         invalidateEnabledTransitions();
         const modules = { ...report.modules };
         for (const id of options.moduleIds) {
           const next = modules[id], previous = state.modules[id];
-          if (scannedEnableRevision.get(id) !== enableRevision.get(id)) {
-            refreshRequested = true;
-            if (next?.ready) modules[id] = { ...next, phase: 'pending', ready: false, reason: 'enabled target ownership registration pending' };
+          if (recovering.has(id) || scannedEnableRevision.get(id) !== enableRevision.get(id)) {
+            if (!recovering.has(id)) refreshRequested = true;
+            if (next?.ready || next?.retainCurrent) modules[id] = { phase: 'pending', ready: false, enabled: lastEnabled.get(id) === true, reason: 'target ownership registration pending' };
             continue;
+          }
+          if (next?.retainCurrent && (!lastEnabled.get(id) || !previous?.ready && !previous?.retainCurrent)) {
+            modules[id] = { ...next, retainCurrent: undefined };
           }
           // A newer volatile policy can overtake the scan's persisted snapshot.
           // Keep only an existing, uninterrupted grant across that obsolete comparison;
@@ -134,6 +137,8 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
     // Native notifications maintain the enable fence. An accepted disable is
     // also checked directly by the caller, even before the listener has run.
     isModuleReady: id => !closed && lastEnabled.get(id) === true && state.modules[id]?.ready === true,
+    mayRetainCurrent: id => !closed && !recovering.has(id) && lastEnabled.get(id) === true &&
+      state.modules[id]?.retainCurrent === true && host.runningDistribution?.() !== undefined,
     subscribe(listener) { listeners.add(listener); return () => { listeners.delete(listener); }; },
     settled,
     inspect: () => dryRunMigration(host, options),
@@ -141,9 +146,14 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
     async rollback(input) {
       // Close local feature gates before staging persistent recovery.
       state = { ...state, modules: { ...state.modules } };
-      for (const id of input.modules) state.modules[id] = { phase: 'pending', ready: false, enabled: false, reason: 'selective recovery requested' };
+      for (const id of input.modules) {
+        recovering.add(id);
+        enableRevision.set(id, (enableRevision.get(id) ?? 0) + 1);
+        state.modules[id] = { phase: 'pending', ready: false, enabled: false, reason: 'selective recovery requested' };
+      }
       for (const listener of listeners) listener(structuredClone(state));
-      return publish(await rollbackMigration(host, options, input));
+      try { return publish(await rollbackMigration(host, options, input)); }
+      finally { for (const id of input.modules) recovering.delete(id); }
     },
     dispose() { closed = true; unready?.(); unacknowledge?.(); unvolatile?.(); if (timer) clearTimeout(timer); listeners.clear(); resolve(failure()); },
   };

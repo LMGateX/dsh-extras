@@ -27,6 +27,8 @@ export interface FeaturePlugin {
 }
 export interface Distribution {
   readonly name: string;
+  /** Embedded at build time, not inferred from the installed manifest. */
+  readonly releasedVersion?: string;
   readonly moduleIds: readonly ModuleId[];
   readonly modulePlugins: Partial<Record<ModuleId, FeaturePlugin>>;
 }

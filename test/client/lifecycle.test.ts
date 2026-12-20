@@ -109,6 +109,25 @@ for (const scenario of [
   const stop = s.start(); await flush(); assert.equal(s.getSnapshot().modules.chime?.ready, scenario.ready); stop(); assert.equal(c.timers.size, 0);
 });
 
+test('status only publishes a validated pending upgrade and clears it after a fresh generation', async () => {
+  const c = clock();
+  const modules = { retry: { phase: 'active', ready: true, enabled: true } };
+  const pendingUpgrade = { runningVersion: '0.12.1', installedVersion: '0.12.2' };
+  const statuses = [{ modules, pendingUpgrade }, { modules }, { modules, pendingUpgrade: { ...pendingUpgrade, installedVersion: 42 } }, { modules, pendingUpgrade: { ...pendingUpgrade, installedVersion: '0.12.1' } }];
+  const s = createStatusStore('row', { ...c, legacyAtBoot: false, fetch: (async () => ({ ok: true, json: async () => statuses.shift() })) as any });
+  const stop = s.start();
+  try {
+    await flush();
+    assert.deepEqual(s.getSnapshot().pendingUpgrade, pendingUpgrade);
+    for (let i = 0; i < 3; i++) {
+      c.next(); await flush();
+      assert.deepEqual(s.getSnapshot().modules, modules);
+      assert.equal(s.getSnapshot().pendingUpgrade, undefined);
+    }
+  } finally { stop(); }
+  assert.equal(c.timers.size, 0);
+});
+
 test('status transport failure closes previously ready capability and disposal cancels late result', async () => {
   const c = clock(); let calls = 0; let resolve: (value: any) => void = () => {};
   const s = createStatusStore('row', { ...c, legacyAtBoot: false, fetch: (async () => {

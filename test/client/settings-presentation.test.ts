@@ -71,6 +71,29 @@ test('explicit English locale renders every common setting in English', () => {
   assert.ok(!html.includes('Extras 设置'));
 });
 
+test('a live upgrade notice shows both versions without changing module runtime states', () => {
+  const pendingUpgrade = { runningVersion: '0.12.1', installedVersion: '0.12.2' };
+  const modules = { retry: { phase: 'active', ready: true, enabled: true }, goalWait: { phase: 'restart-required', ready: false, enabled: true } };
+  for (const language of ['en', 'zh-CN']) {
+    const locale = { getLocale: () => ({ active: language }), subscribe: () => () => {}, resolveText: (text: { en: string; zh: string }) => language === 'en' ? text.en : text.zh };
+    let pending = true;
+    const status = { getSnapshot: () => ({ modules, pendingUpgrade: pending ? pendingUpgrade : undefined }), subscribe: () => () => {} };
+    const View = createCoreSettingsView(React, descriptor, undefined, status, undefined, undefined, locale);
+    const render = (configForm = form) => renderToStaticMarkup(React.createElement(View, { configForm }));
+    const html = render();
+    assert.match(html, /<p[^>]*role="status"[^>]*data-extras-pending-upgrade/);
+    assert.ok(html.includes(language === 'en' ? 'Restart DSH to use the installed version.' : '重启 DSH 后使用已安装的版本。'));
+    assert.ok(html.includes(language === 'en' ? 'Running: 0.12.1 · Installed: 0.12.2' : '运行版本：0.12.1 · 已安装版本：0.12.2'));
+    assert.ok(html.includes(language === 'en' ? 'Runtime: active' : '运行状态：运行中'));
+    assert.ok(html.includes(language === 'en' ? 'Runtime: restart-required · not ready · enabled' : '运行状态：需要重启 · 未就绪 · 已启用'));
+    pending = false;
+    assert.doesNotMatch(render(), /data-extras-pending-upgrade=/);
+  }
+  const recordedForm = { ...form, getSnapshot: () => ({ ...snapshot, value: { ...snapshot.value, status: { modules, pendingUpgrade } } }) };
+  const View = createCoreSettingsView(React, descriptor);
+  assert.doesNotMatch(renderToStaticMarkup(React.createElement(View, { configForm: recordedForm })), /data-extras-pending-upgrade=/);
+});
+
 test('locale subscriptions and snapshots preserve the native receiver and stable callbacks', () => {
   let active = 'en';
   const listeners = new Set<() => void>();

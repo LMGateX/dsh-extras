@@ -35,6 +35,7 @@ export function planMigration(input: Discovery): MigrationPlan {
     if (input.problems.length) return conflict(input.problems.join('; '));
     if (input.moduleProblems?.[moduleId]?.length) return conflict(input.moduleProblems[moduleId]!.join('; '));
     if (input.peers[moduleId]?.length) return conflict('another Extras distribution owns this module');
+    if (input.stagedUpgrade) return { moduleId, phase: 'restart-required', enabled: false, reason: 'installed Extras upgrade awaits a process restart' };
     if (sources.length > 1) return conflict('multiple legacy instances require explicit recovery');
     const source = sources[0];
     if (source?.problem) return conflict(source.problem);

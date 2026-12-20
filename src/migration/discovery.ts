@@ -91,6 +91,14 @@ function overrideConfig(patches: unknown[], rowId: string, name?: string): unkno
   return config;
 }
 function errorCode(error: unknown): string | undefined { return (error as NodeJS.ErrnoException)?.code; }
+export function newerRelease(running: string, installed: unknown): installed is string {
+  if (typeof installed !== 'string') return false;
+  const parseRelease = (value: string) => /^(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})\.(0|[1-9]\d{0,7})$/u.exec(value)?.slice(1).map(Number);
+  const a = parseRelease(running), b = parseRelease(installed);
+  if (!a || !b) return false;
+  const next = b.findIndex((part, i) => part !== a[i]);
+  return next >= 0 && b[next]! > a[next]!;
+}
 
 /** Inspect only the active profile. All configuration remains inert, detached raw data. */
 export async function inspectMigration(host: NativeMigrationHost, target: Distribution): Promise<Discovery> {
@@ -283,13 +291,14 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
     }
     return diskPackage(searches, name);
   };
-  type RowPackage = { missingWebProvider?: boolean; info?: Package; ambiguous: boolean; admissionDenied: boolean };
+  type RowPackage = { missingWebProvider?: boolean; info?: Package; ambiguous: boolean; admissionDenied: boolean; staged?: Discovery['stagedUpgrade'] };
   const rowCache = new Map<string, RowPackage>();
   const rowMetadata = async (name: string): Promise<RowPackage> => {
     const cached = rowCache.get(name); if (cached) return cached;
     let info: Package | undefined;
     let ambiguous = false;
     let missingWebProvider = false;
+    let staged: Discovery['stagedUpgrade'];
     try {
       // Package imports can resolve through the live interception. No read-only
       // API resolves that alias against the proposed native package graph.
@@ -310,9 +319,21 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
         info = await rawRowPackage(bare, binding);
         if (packageService?.packageOf) {
           const runtime = packageService.packageOf(specifier!, parentUrl);
+          const expected = target.packageName ?? target.rowId;
+          const owner = specifier === expected ? host.runningDistribution?.() : undefined;
+          const installedVersion = info?.manifest.version;
+          // Use the version embedded in the exact loaded root, not metadata that
+          // DSH may re-read from a replaced package. Only the selected direct
+          // bundle qualifies; aliases and other package problems stay conflicts.
+          if (owner?.name === expected && runtime?.name === expected && runtime.dir === owner.lookupDir &&
+              info?.manifest.name === expected && underneath(owner.packageDir, profile.dir) && underneath(info.dir, profile.dir) &&
+              bundles.filter(name => name === expected).length === 1 && namedLayers.has(expected) &&
+              packageCache.get(expected)?.dir === info.dir && newerRelease(owner.version, installedVersion)) {
+            staged = { runningDir: owner.packageDir, runningVersion: owner.version, installedVersion };
+          }
           // Never substitute either the disk or runtime identity when they
           // disagree: the current host may have a stale resolution generation.
-          if (runtime ? await realpath(runtime.dir) !== info?.dir || runtime.name !== info?.manifest.name || runtime.version !== info?.manifest.version : !!info) ambiguous = true;
+          if (staged || (runtime ? await realpath(runtime.dir) !== info?.dir || runtime.name !== info?.manifest.name || runtime.version !== info?.manifest.version : !!info)) ambiguous = true;
         }
         if (binding && !info) {
           // rc.2 Web binds both optional CUA drivers even on unsupported platforms.
@@ -334,7 +355,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
       const issue = info && native.evaluatePluginCompatibility?.(info.manifest, exemptions);
       admissionDenied = !!issue && !issue.exempted;
     } catch { admissionDenied = true; }
-    const result = { info, ambiguous, admissionDenied, missingWebProvider };
+    const result = { info, ambiguous, admissionDenied, missingWebProvider, staged };
     rowCache.set(name, result); return result;
   };
   const profilePatches = await layer(profile.patchPath, true);
@@ -378,7 +399,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
   for (const row of flat) {
     const name = row.value.name;
     if (typeof name !== 'string' || isGroup(row.value)) continue;
-    const {info, ambiguous, admissionDenied, missingWebProvider} = await rowMetadata(name);
+    const {info, ambiguous, admissionDenied, missingWebProvider, staged} = await rowMetadata(name);
     const identity = info?.manifest.name;
     const requestedLegacy = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === barePackageName(name));
     const moduleId = (Object.keys(LEGACY) as LegacyModuleId[]).find(id => LEGACY[id] === identity) ?? (!info ? requestedLegacy : undefined);
@@ -422,7 +443,7 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
     }
     if (distribution) {
       if (rowId === target.rowId && (identity === (target.packageName ?? 'dsh-extras') || name === target.packageName || name === target.rowId)) {
-        if (ambiguous) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
+        if (ambiguous && !staged) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
         if (row.dynamic) addProblem(target.moduleIds, 'dynamic target enablement is not migrated');
         if (record(row.value.config) && expression(row.value.config.modules)) {
           const modules = row.value.config.modules;
@@ -522,12 +543,14 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
   const targetRows = flat.filter(row => row.value.id === target.rowId);
   if (targetRows.length === 0) addProblem(target.moduleIds, 'target row is absent from the active profile');
   let targetPackageDir: string | undefined;
+  let stagedUpgrade: Discovery['stagedUpgrade'];
   for (const row of targetRows) {
-    const {info, ambiguous, admissionDenied} = typeof row.value.name === 'string' ? await rowMetadata(row.value.name) : {info: undefined, ambiguous: false, admissionDenied: false};
+    const {info, ambiguous, admissionDenied, staged} = typeof row.value.name === 'string' ? await rowMetadata(row.value.name) : {info: undefined, ambiguous: false, admissionDenied: false, staged: undefined};
     const expected = target.packageName ?? target.rowId;
     if (row.value.name !== expected || info?.manifest.name !== expected) addProblem(target.moduleIds, 'target row package identity does not match the requested distribution');
-    else if (ambiguous) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
     else if (admissionDenied) addProblem(target.moduleIds, 'target row package is not admitted by this DSH runtime');
+    else if (staged && targetRows.length === 1 && !row.disabled && !row.dynamic) stagedUpgrade = staged;
+    else if (ambiguous) addProblem(target.moduleIds, 'target row package resolution cannot be verified');
     else targetPackageDir = info.dir;
   }
   if (targetRows.length > 1) addProblem(target.moduleIds, 'multiple target instances require explicit recovery');
@@ -545,6 +568,6 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
   })).digest('hex');
   const inputFiles = [...texts].map(([path, value]) => ({ path, hash: value === null ? null : createHash('sha256').update(value).digest('hex') }));
   const environmentIdentity = createHash('sha256').update(JSON.stringify({ profileId, installAnchor: profile.installAnchor, home: profile.home, ...(overlayPaths.length ? {overlayPaths} : {}), overlays: launcherPatches, startupOwner: host.startupOwner ?? null, target: { rowId: target.rowId, packageName: target.packageName, moduleIds: target.moduleIds, packageDir: targetPackageDir } })).digest('hex');
-  return { profileId, profile, revision, manifest, patchText, manifestText, rows, sources, target, targetPackageDir, rowPackages, explicit, peers,
+  return { profileId, profile, revision, manifest, patchText, manifestText, rows, sources, target, targetPackageDir, stagedUpgrade, rowPackages, explicit, peers,
     problems, legacyMode: sources.length > 0, moduleProblems, inputFiles, environmentIdentity, launcherOverlays, launcherPatches, goalOwner };
 }

@@ -80,6 +80,7 @@ export function translateSettingsError(error: string, t: SettingsText): string {
 export const SETTINGS_CSS = `
 [data-extras-settings] { container: extras-settings / inline-size; display:grid; gap:12px; min-width:0; color:var(--dsw-alias-label-primary, #20242b); font-size:13px; line-height:1.6; }
 [data-extras-settings] .extras-layer-note { margin:0; color:var(--dsw-alias-label-secondary, #5c6370); overflow-wrap:anywhere; }
+[data-extras-settings] > [data-extras-pending-upgrade] { margin:0; padding:8px 12px; overflow-wrap:anywhere; border-inline-start:3px solid var(--dsw-alias-state-warn-primary, #875600); background:var(--dsw-alias-bg-layer-2, #f8f9fb); }
 [data-extras-settings] .extras-module-list { display:grid; grid-template-columns:minmax(0, 1fr); align-items:start; gap:12px; }
 [data-extras-settings] .extras-module[data-expanded="false"] { row-gap:4px; }
 [data-extras-settings] [data-collapse-summary="clean"] { display:none; }

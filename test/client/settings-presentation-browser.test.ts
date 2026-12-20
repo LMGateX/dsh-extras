@@ -9,6 +9,7 @@ import {once} from 'node:events';
 import {tmpdir} from 'node:os';
 import {build} from 'esbuild';
 import {chromium, expect, type Page} from '@playwright/test';
+import type {PendingUpgrade} from '../../client/status.ts';
 import {canonicalPolicyHttpFixture} from './canonical-http.fixture.ts';
 
 const root = new URL('../../', import.meta.url).pathname;
@@ -213,6 +214,7 @@ test('all seven actual packed settings localize, retain drafts and use native th
     const harness=(await build({entryPoints:[join(root,'test/client/settings-presentation-browser.fixture.js')],bundle:true,write:false,
       platform:'browser',format:'iife',alias:{react:dependency.resolve('react'),'react-dom/client':dependency.resolve('react-dom/client')}})).outputFiles[0]!.text;
     let goalRuntime:any;
+    let upgradeScenario: { pendingUpgrade?: PendingUpgrade } | undefined;
     const canonicalHttp=canonicalPolicyHttpFixture();
     const server=createServer(async(req,res)=>{
       if(await canonicalHttp(req,res))return;
@@ -224,7 +226,8 @@ test('all seven actual packed settings localize, retain drafts and use native th
         const status=Object.fromEntries(Object.keys(modules).map(id=>[id,{phase:'missing-dependency',ready:false,enabled:true,reason:'Waiting for services: syntheticService',
           capabilities:{tools:{phase:'unavailable',reason:'tool dependencies are unavailable'},compactionReasoning:{phase:'unavailable',reason:'no native LLM runtime is available'}}}]));
         if(goalRuntime) status.goalWait=goalRuntime;
-        res.setHeader('content-type','application/json');res.end(JSON.stringify({modules:status}));return;
+        const retry = upgradeScenario ? {phase:'active',ready:true,enabled:true} : status.retry;
+        res.setHeader('content-type','application/json');res.end(JSON.stringify({modules:{...status,retry},pendingUpgrade:upgradeScenario?.pendingUpgrade}));return;
       }
       if(!packedClients.has(name)){res.statusCode=404;res.end();return;}
       res.setHeader('content-type','text/html');
@@ -262,6 +265,25 @@ test('all seven actual packed settings localize, retain drafts and use native th
           assert.equal(await page.evaluate(()=>(window as any).localeSubscriberCount()),0);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         }));
+        if (ids.includes('retry')) await t.test(name+': staged upgrade status does not hide running Retry',async()=>{
+          upgradeScenario={pendingUpgrade:{runningVersion:'0.12.1',installedVersion:'0.12.2'}};
+          try {
+            await scenario('en',async page=>{
+              const notice=page.locator('[data-extras-pending-upgrade]');
+              const retry=page.locator('[data-module="retry"]');
+              const before=await page.evaluate(()=>(window as any).accepted());
+              await expect(notice).toHaveText('Restart DSH to use the installed version. Running: 0.12.1 · Installed: 0.12.2');
+              await expect(retry.getByRole('status').filter({hasText:'Runtime: active'})).toBeVisible();
+              await page.evaluate(()=>(window as any).setLocale('zh'));
+              await expect(notice).toHaveText('重启 DSH 后使用已安装的版本。 运行版本：0.12.1 · 已安装版本：0.12.2');
+              upgradeScenario={};
+              await expect(notice).toHaveCount(0);
+              await expect(retry.getByRole('status').filter({hasText:'运行状态：运行中'})).toBeVisible();
+              assert.deepEqual(await page.evaluate(()=>(window as any).accepted()),before);
+              assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
+            });
+          } finally { upgradeScenario=undefined; }
+        });
         if (ids.includes('retry')) await t.test(name+': retry context is off by default and separate from retry policy',()=>scenario('en',async page=>{
           const disclosure = page.getByRole('button',{name:/Retry context strategy$/u});
           await expect(disclosure,'the responsibility heading names both strategies before opening').toHaveCount(1);

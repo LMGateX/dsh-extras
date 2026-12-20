@@ -31,6 +31,8 @@ export interface NativeMigrationHost {
   startupOwner?: string | null;
   /** Actual host realm, absent in offline CLI. Never fabricated from profile rows. */
   continuationContext?: Context;
+  /** Loaded distribution identity, only for the exact active Loader fiber. */
+  runningDistribution?(): { name: string; version: string; packageDir: string; lookupDir: string } | undefined;
 }
 export interface NativeDriverDelta { rowId: string; moduleName: string; restored: Values }
 export interface Source {
@@ -40,6 +42,8 @@ export interface Source {
 export interface Discovery {
   /** Canonical package that supplies the verified writable target row. */
   targetPackageDir?: string;
+  /** Verified pending disk generation, never a grant to mount or write. */
+  stagedUpgrade?: PendingUpgrade & { runningDir: string };
   /** Detached package routes of composed rows, used to fence prospective recovery. */
   rowPackages?: Record<string, string | null>;
   goalOwner?: { verified: boolean; stockActive: boolean; reason?: string };
@@ -57,12 +61,14 @@ export interface Discovery {
 export type Phase = 'pending' | 'fresh' | 'prepared' | 'saved' | 'applied' | 'restart-required' | 'conflict' | 'failed' | 'rolled-back';
 export interface Decision { moduleId: ModuleId; phase: Phase; enabled: boolean; config?: Values; source?: Source; reason?: string }
 export interface MigrationPlan { profileId: string; revision: string; target: Distribution; legacyMode: boolean; decisions: Decision[]; problems: string[] }
-export interface ModuleResult { phase: Phase; ready: boolean; enabled: boolean; reason?: string }
-export interface MigrationReport { browserReloadAfter?: number; schemaVersion: 1; operationId: string; profileId: string; targetRowId: string; modules: Partial<Record<ModuleId, ModuleResult>>; problems: string[] }
+export interface PendingUpgrade { runningVersion: string; installedVersion: string }
+export interface ModuleResult { phase: Phase; ready: boolean; enabled: boolean; reason?: string; retainCurrent?: true }
+export interface MigrationReport { browserReloadAfter?: number; pendingUpgrade?: PendingUpgrade; schemaVersion: 1; operationId: string; profileId: string; targetRowId: string; modules: Partial<Record<ModuleId, ModuleResult>>; problems: string[] }
 export interface MigrationState { modules: Partial<Record<ModuleId, ModuleResult>>; report?: MigrationReport }
 export interface MigrationController {
   state(): MigrationState;
   isModuleReady(id: ModuleId): boolean;
+  mayRetainCurrent(id: ModuleId): boolean;
   subscribe(listener: (state: MigrationState) => void): () => void;
   settled: Promise<MigrationReport>;
   inspect(): Promise<MigrationPlan>;

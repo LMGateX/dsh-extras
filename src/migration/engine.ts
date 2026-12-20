@@ -11,7 +11,7 @@ import { inspectMigration, inspectRestoredBundles } from './discovery.ts';
 import { resolveCompactionReasoning } from '../modules/compact-context/reasoning-policy.ts';
 import { containsExpression, isRecord, planMigration, validateKnownConfig, LEGACY_PACKAGES, LEGACY_VERSIONS } from './planner.ts';
 import { digest, MigrationOverlayError, profilePaths, readOptional, withProfileLock, writePrivate } from './storage.ts';
-import type { Decision, Discovery, Distribution, LauncherOverlayInput, MigrationPlan, MigrationReport, ModuleId, NativeMigrationHost, Values } from './types.ts';
+import type { Decision, Discovery, Distribution, LauncherOverlayInput, MigrationPlan, MigrationReport, ModuleId, NativeMigrationHost, Source, Values } from './types.ts';
 import type { LegacyAdoptionReceipt } from '../types.ts';
 
 interface Step { kind: 'target' | 'disable' | 'bundles'; before: string; after: string; done: boolean }
@@ -154,9 +154,11 @@ async function validateJournalInputs(host: NativeMigrationHost, target: Distribu
   }
   return current;
 }
+function liveLegacySource(host: NativeMigrationHost, source: Source): boolean {
+  return [...host.loader.entries()].some(entry => (entry.options.name === (source.moduleName ?? source.packageName) || entry.options.id === source.rowId) && !!entry.fiber && (entry.fiber.state !== undefined || !!entry.fiber.inertia));
+}
 function liveLegacy(host: NativeMigrationHost, decision: Decision): boolean {
-  if (!decision.source) return false;
-  return [...host.loader.entries()].some(entry => (entry.options.name === (decision.source!.moduleName ?? decision.source!.packageName) || entry.options.id === decision.source!.rowId) && !!entry.fiber && (entry.fiber.state !== undefined || !!entry.fiber.inertia));
+  return !!decision.source && liveLegacySource(host, decision.source);
 }
 function plain(value: unknown): unknown {
   if (value && typeof value === 'object' && typeof (value as { get?: unknown }).get === 'function') return plain((value as { get(): unknown }).get());
@@ -252,6 +254,92 @@ export function reportJournal(host: NativeMigrationHost, journal: Journal, curre
   }
   return { browserReloadAfter: journal.browserReloadAfter, schemaVersion: 1, operationId: journal.operationId, profileId: journal.profileId, targetRowId: journal.targetRowId, modules, problems: [...journal.plan.problems] };
 }
+
+const plannedConfigNotAdopted = 'running Extras configuration has not adopted planned settings';
+function stagedConfigMatches(host: NativeMigrationHost, target: Distribution, input: Discovery, decision: Decision): boolean {
+  const rows = sourceRows(input.rows).filter(({row}) => row.id === target.rowId && row.name === (target.packageName ?? target.rowId));
+  if (rows.length !== 1) return false;
+  const config = rows[0]!.row.config;
+  if (config !== undefined && !isRecord(config)) return false;
+  const modules = config?.modules;
+  if (modules !== undefined && !isRecord(modules)) return false;
+  const desired = modules && Object.hasOwn(modules, decision.moduleId) ? modules[decision.moduleId] : decision.config;
+  const explicit = input.explicit[decision.moduleId];
+  return isRecord(desired) && moduleConfigAdopted(host, target, decision.moduleId, desired)
+    && (!explicit || moduleConfigAdopted(host, target, decision.moduleId, explicit));
+}
+/** A staged install is never readiness. Only the runtime may retain a previously admitted fiber. */
+function stagedMigrationReport(host: NativeMigrationHost, target: Distribution, input: Discovery, staged: NonNullable<Discovery['stagedUpgrade']>, journal: Journal | null, auto: boolean): MigrationReport {
+  const { runningDir, runningVersion, installedVersion } = staged;
+  // Check independent conflicts even when the new target copy cannot be admitted. The running directory
+  // is only used in this read-only view; it never substitutes for the writable/replay target identity.
+  const current = { ...input, stagedUpgrade: undefined, targetPackageDir: runningDir };
+  const plan = planMigration(current);
+  const previous = journal ? reportJournal(host, journal, current) : undefined;
+  const live = [...host.loader.entries()].filter(entry => entry.fiber && (entry.fiber.state !== undefined || !!entry.fiber.inertia));
+  const packageName = target.packageName ?? target.rowId;
+  const rootEntries = live.filter(entry => entry.options.id === target.rowId && entry.options.name === packageName);
+  const ownEntry = rootEntries.length === 1 ? rootEntries[0] : undefined;
+  // The runtime adapter proves exact native fiber identity. Loader entries may contain a fiber
+  // facade, so recheck the adapter proof instead of comparing its raw reference to Context.fiber.
+  const owner = host.runningDistribution?.();
+  const rootIsActive = ownEntry?.fiber?.state === 2 && owner?.name === packageName &&
+    owner.version === runningVersion && owner.packageDir === runningDir;
+  const modules: MigrationReport['modules'] = {};
+  for (const id of target.moduleIds) {
+    const desired = plan.decisions.find(decision => decision.moduleId === id);
+    const recorded = journal?.plan.decisions.find(decision => decision.moduleId === id);
+    const result = previous?.modules[id];
+    const enabled = result?.enabled ?? desired?.enabled ?? false;
+    // Preserve real conflicts and recovery states; a staged install must not make them look healthy.
+    if (result && !result.ready) { modules[id] = result; continue; }
+    if (desired?.phase === 'conflict') {
+      modules[id] = { phase: 'conflict', ready: false, enabled, reason: desired.reason };
+      continue;
+    }
+    if (live.some(entry => entry !== ownEntry && PEER_MODULES[entry.options.name.split('/')[0]!]?.includes(id))) {
+      modules[id] = { phase: 'conflict', ready: false, enabled, reason: 'another live Extras distribution owns this module' };
+      continue;
+    }
+    const legacy = Object.hasOwn(LEGACY_PACKAGES, id) ? LEGACY_PACKAGES[id as keyof typeof LEGACY_PACKAGES] : undefined;
+    if (input.sources.some(source => source.moduleId === id && (source.active || !source.disabled || liveLegacySource(host, source)))
+        || legacy && live.some(entry => entry.options.name === legacy || entry.options.name.startsWith(legacy + '/'))) {
+      modules[id] = { phase: 'conflict', ready: false, enabled, reason: 'legacy runtime or requested legacy ownership is still present' };
+      continue;
+    }
+    const decision = journal ? recorded : desired;
+    const actuallyEnabled = moduleConfigAdopted(host, target, id, { enabled: true });
+    const matches = !!decision?.config && stagedConfigMatches(host, target, input, decision);
+    const retain = rootIsActive && enabled && actuallyEnabled && matches && (journal ? result?.ready === true : desired?.phase === 'fresh')
+      && (auto || !desired?.source);
+    modules[id] = { phase: 'restart-required', ready: false, enabled,
+      reason: 'newer Extras version is installed; restart to activate it', ...(retain ? { retainCurrent: true as const } : {}) };
+  }
+  return {
+    ...(previous?.browserReloadAfter === undefined ? {} : { browserReloadAfter: previous.browserReloadAfter }),
+    schemaVersion: 1, operationId: previous?.operationId ?? '', profileId: input.profileId, targetRowId: target.rowId,
+    pendingUpgrade: { runningVersion, installedVersion }, modules, problems: [...input.problems],
+  };
+}
+
+/** Read-only controller report when automatic migration is disabled. */
+export async function previewMigration(host: NativeMigrationHost, target: Distribution): Promise<MigrationReport> {
+  const input = await inspectMigration(host, target);
+  if (input.stagedUpgrade) {
+    const journal = await loadJournal(host, target);
+    if (journal && journal.profileId !== input.profileId) throw new Error('journal belongs to another profile');
+    return stagedMigrationReport(host, target, input, input.stagedUpgrade, journal, false);
+  }
+  const plan = planMigration(input);
+  return { schemaVersion: 1, operationId: '', profileId: plan.profileId, targetRowId: target.rowId,
+    modules: Object.fromEntries(plan.decisions.map(decision => {
+      const adopted = !!decision.config && moduleConfigAdopted(host, target, decision.moduleId, decision.config);
+      const ready = !decision.source && decision.phase !== 'conflict' && adopted;
+      return [decision.moduleId, { phase: decision.source ? 'pending' : decision.phase === 'conflict' ? 'conflict' : ready ? decision.phase : 'restart-required',
+        ready, enabled: decision.enabled, reason: decision.phase === 'conflict' ? decision.reason : decision.source ? 'automatic migration disabled' : !adopted ? plannedConfigNotAdopted : decision.reason }];
+    })), problems: plan.problems };
+}
+
 export async function dryRunMigration(host: NativeMigrationHost, target: Distribution): Promise<MigrationPlan> { return planMigration(await inspectMigration(host, target)); }
 /** Persistence only. The host's existing file watcher owns all Loader/HMR reconciliation. */
 export async function runMigration(host: NativeMigrationHost, target: Distribution, options: ExecutionOptions = {}): Promise<MigrationReport> {
@@ -282,6 +370,10 @@ export async function runMigration(host: NativeMigrationHost, target: Distributi
     const input = await inspectMigration(host, target);
     let journal = await loadJournal(host, target);
     if (journal && journal.profileId !== input.profileId) throw new Error('journal belongs to another profile');
+    if (input.stagedUpgrade) {
+      if (options.retry && journal) assertLauncherReplay(journal, input);
+      return stagedMigrationReport(host, target, input, input.stagedUpgrade, journal, true);
+    }
     if (journal?.phase === 'saved') {
       if (options.retry) assertLauncherReplay(journal, input);
       if (journal.targetPackageDir && input.targetPackageDir !== journal.targetPackageDir) return reportJournal(host, journal, input);
@@ -345,6 +437,7 @@ export async function runMigration(host: NativeMigrationHost, target: Distributi
     await writePrivate(paths.journal, JSON.stringify(journal) + '\n');
     await options.checkpoint?.('after-saved');
     const current = await inspectMigration(host, target);
+    if (current.stagedUpgrade) return stagedMigrationReport(host, target, current, current.stagedUpgrade, journal, true);
     await observeOwners(host, journal, current);
     const report = reportJournal(host, journal, current);
     await writePrivate(join(paths.root, target.rowId + '.report.json'), JSON.stringify(report, null, 2) + '\n');
@@ -394,7 +487,7 @@ async function captureRollbackEvidence(plan: MigrationPlan): Promise<Partial<Rec
 }
 function ownedMarker(journal: Journal, id: ModuleId): string { return 'dsh-extras-migration:' + journal.operationId + ':' + id; }
 function sourceRows(rows: unknown[], ancestors: string[] = []): { row: Values; ancestors: string[] }[] {
-  return rows.flatMap(row => !isRecord(row) ? [] : [{ row, ancestors }, ...(row.group === true || row.name === 'cordis:group') && Array.isArray(row.config) ? sourceRows(row.config, [...ancestors, String(row.id ?? '')]) : []]);
+  return rows.flatMap(row => !isRecord(row) ? [] : [{ row, ancestors }, ...(row.group === true || row.name === 'cordis:group' || row.name === '@deepseek-ai/cordis-plugin-group') && Array.isArray(row.config) ? sourceRows(row.config, [...ancestors, String(row.id ?? '')]) : []]);
 }
 async function peerJournalConflict(host: NativeMigrationHost, target: Distribution, id: ModuleId, profileId: string): Promise<string | undefined> {
   for (const [rowId, ids] of Object.entries(PEER_MODULES)) {

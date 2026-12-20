@@ -15,11 +15,13 @@ export interface HostTimezoneStatus {
   reason?: string;
 }
 export interface ModuleStatus { phase: string; ready: boolean; enabled: boolean; reason?: string; capabilities?: { compactionReasoning?: CapabilityStatus; tools?: CapabilityStatus; continuation?: CapabilityStatus; hostTimezone?: CapabilityStatus }; details?: { goalWait?: GoalWaitStatus; hostTimezone?: HostTimezoneStatus }; }
+export interface PendingUpgrade { runningVersion: string; installedVersion: string; }
 export interface ExtrasStatus {
   modules: Record<string, ModuleStatus>;
   report?: unknown;
   browserReloadAfter?: number;
   distribution?: unknown;
+  pendingUpgrade?: PendingUpgrade;
   error?: string;
 }
 export interface StatusStore { getSnapshot(): ExtrasStatus; subscribe(listener: () => void): () => void; }
@@ -62,7 +64,11 @@ export function createStatusStore(rowId: string, environment?: Partial<StatusEnv
   const publish = (next: ExtrasStatus) => { snapshot = next; for (const listener of listeners) listener(); };
   function accept(raw: unknown): ExtrasStatus {
     if (!raw || typeof raw !== 'object' || !raw || typeof (raw as any).modules !== 'object' || (raw as any).modules === null || Array.isArray((raw as any).modules)) throw new Error('Invalid status');
-    const next = raw as ExtrasStatus;
+    const { pendingUpgrade, ...received } = raw as ExtrasStatus;
+    const runningVersion = pendingUpgrade?.runningVersion;
+    const installedVersion = pendingUpgrade?.installedVersion;
+    const next: ExtrasStatus = typeof runningVersion === 'string' && runningVersion.trim() && typeof installedVersion === 'string' && installedVersion.trim()
+      && runningVersion !== installedVersion ? { ...received, pendingUpgrade: { runningVersion, installedVersion } } : received;
     const report = next.report as { browserReloadAfter?: number } | undefined;
     const reloadAfter = next.browserReloadAfter ?? report?.browserReloadAfter;
     const chime = next.modules.chime;

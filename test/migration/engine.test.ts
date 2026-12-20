@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { link, mkdtemp, mkdir, writeFile, readFile, rm, readdir, stat, symlink } from 'node:fs/promises';
+import { cp, link, mkdtemp, mkdir, writeFile, readFile, rename, rm, readdir, stat, symlink, unlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { createRequire } from 'node:module';
@@ -9,6 +9,7 @@ import { parse, parseDocument } from 'yaml';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeFileSync } from 'node:fs';
 import { inspectMigration, dryRunMigration, runMigration, rollbackMigration, startAutomaticMigration } from '../../src/migration/index.ts';
+import { previewMigration } from '../../src/migration/engine.ts';
 import { profilePaths, withProfileLock } from '../../src/migration/storage.ts';
 import type { Distribution, LoaderEntry, NativeMigrationHost } from '../../src/migration/types.ts';
 
@@ -35,6 +36,71 @@ async function fixture(work: (f: {host: NativeMigrationHost; dir:string; root:st
   const host:NativeMigrationHost={profileContext:{dir,patchPath:join(dir,'cordis.patch.yml'),installAnchor:anchor,home,overlayPaths:[]},loader:{entries:()=>entries},get:()=>({}),handoverAcknowledged:()=>true};
   try {await work({host,dir,root,entries});} finally {process.env.HOME=oldHome;process.env.DSH_HOME=oldDsh;await rm(root,{recursive:true,force:true});}
 }
+
+test('staged upgrade preserves a verified saved owner without authorizing writes or recovery rebinding', async () => fixture(async ({host, dir, entries}) => {
+  const packageLink = join(dir, 'node_modules', target.rowId);
+  const runningDir = join(dir, 'packages', 'running');
+  const installedDir = join(dir, 'packages', 'installed');
+  await mkdir(join(dir, 'packages'));
+  await rename(packageLink, runningDir);
+  await symlink(runningDir, packageLink, 'dir');
+  const saved = await runMigration(host, target);
+  const paths = await profilePaths(host, target.rowId);
+  const journal = await readFile(paths.journal, 'utf8');
+  const parsedJournal = JSON.parse(journal);
+  assert.equal(parsedJournal.phase, 'saved');
+  assert.equal(parsedJournal.targetPackageDir, runningDir);
+  const patch = await readFile(paths.patch, 'utf8');
+  const config = (await inspectMigration(host, target)).rows.find(row => row.id === target.rowId)!.config;
+  const root: LoaderEntry = { id: 'include:dsh-extras', options: { id: target.rowId, name: target.rowId }, fiber: { state: 2, effectiveConfig: config } };
+  entries.push(root);
+  let version = '0.1.0', packageDir = runningDir;
+  host.runningDistribution = () => ({ name: target.rowId, version, packageDir, lookupDir: packageDir });
+  host.get = key => key === 'pluginPackages' ? { packageOf: (name: string) => name === target.rowId ? { name, dir: packageDir, version } : undefined } : {};
+  await cp(runningDir, installedDir, { recursive: true });
+  const installedManifest = join(installedDir, 'package.json');
+  await writeFile(installedManifest, JSON.stringify({ ...JSON.parse(await readFile(installedManifest, 'utf8')), version: '0.1.1' }));
+  await unlink(packageLink);
+  await symlink(installedDir, packageLink, 'dir');
+
+  const staged = await runMigration(host, target, { checkpoint: step => assert.fail('staged upgrade tried to write at ' + step) });
+  assert.deepEqual(staged.pendingUpgrade, { runningVersion: '0.1.0', installedVersion: '0.1.1' });
+  assert.equal(staged.modules.retry?.phase, 'restart-required');
+  assert.equal(staged.modules.retry?.ready, false);
+  assert.equal(staged.modules.retry?.retainCurrent, true);
+  assert.equal((await previewMigration(host, target)).modules.retry?.retainCurrent, undefined, 'manual mode cannot inherit an auto-adopted legacy owner');
+  assert.equal(await readFile(paths.journal, 'utf8'), journal);
+  assert.equal(await readFile(paths.patch, 'utf8'), patch);
+
+  const peer: LoaderEntry = { id: 'include:detached-peer', options: { id: 'detached-peer', name: 'dsh-extras-retry' }, fiber: { state: 2 } };
+  entries.push(peer);
+  // Even when its row disappeared from storage, an overlapping live Loader owner still wins.
+  const overlap = (await runMigration(host, target)).modules.retry;
+  assert.equal(overlap?.phase, 'conflict');
+  assert.equal(overlap?.retainCurrent, undefined);
+  assert.equal(entries.pop(), peer);
+
+  entries.push(root);
+  const duplicate = (await runMigration(host, target)).modules.retry;
+  assert.equal(duplicate?.phase, 'conflict');
+  assert.equal(duplicate?.retainCurrent, undefined);
+  assert.equal(entries.pop(), root);
+
+  const rows = parse(patch);
+  const desired = rows.find((row: { id: string }) => row.id === target.rowId);
+  desired.config.modules.retry.retryEmptyResponse = true;
+  await writeFile(paths.patch, JSON.stringify(rows));
+  assert.equal((await runMigration(host, target)).modules.retry?.retainCurrent, undefined, 'old policy did not adopt the desired change');
+  await writeFile(paths.patch, patch);
+  await assert.rejects(rollbackMigration(host, target, { operationId: saved.operationId, modules: ['retry'] }), /target package resolution changed/);
+  assert.equal(await readFile(paths.journal, 'utf8'), journal);
+
+  version = '0.1.1'; packageDir = installedDir;
+  await assert.rejects(rollbackMigration(host, target, { operationId: saved.operationId, modules: ['retry'] }), /target package resolution changed/, 'fresh resolution does not rebind recovery provenance');
+  assert.equal(await readFile(paths.journal, 'utf8'), journal);
+  assert.equal(await readFile(paths.patch, 'utf8'), patch);
+}));
+
 for (const alias of ['same path', 'symlink', 'hardlink', 'HOME symlink'] as const) test('migration refuses writable profile patch alias: ' + alias, async () => fixture(async ({ host, root, dir }) => {
   const patch = host.profileContext.patchPath;
   const overlay = alias === 'same path' ? patch : alias === 'HOME symlink' ? join(host.profileContext.home, 'cordis.patch.yml') : join(root, 'launcher.patch.yml');

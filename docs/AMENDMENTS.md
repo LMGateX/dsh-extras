@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-20 — Extras 0.12.1: preserve running ownership during staged upgrades
+
+The [running-version upgrade contract](RUNNING_UPGRADE_0121.md) follows a reproduction on the exact official DSH 0.3.0-rc.4 Web host: after the 0.11.1 package was replaced by 0.12.0 on disk, the original process still retried empty replies until saving an unrelated native setting triggered a recheck and unloaded Retry. An empty `stop` then completed without a reply or retry. The prior packed upgrade test used a fresh process for each version and did not cover this window.
+
+Treat verified staging of a newer copy of the same distribution as pending restart, not permission for a new mount or a reason by itself to withdraw an already admitted, continuously mounted owner. Preserve explicit disable, rollback, competing-owner and unverifiable-evidence checks. Add packed same-process upgrade and fresh-start evidence, status distinguishing the two versions and actual module activity, and regressions for real ownership loss. Retain all applicable earlier gates. Stop the old DSH process before upgrading an affected release; only the verified remote release may be installed locally after isolated acceptance and a restricted backup.
+
 ## 2026-12-20 — Extras 0.12.0: selectable retry context compaction
 
 The user approved [the retry context strategy contract](RETRY_COMPACTION_0120.md), isolated development and tests, push, GitHub Release and verified native install into the local Web profile. The official rc.4 maintenance path rejects active turns, while the documented `compactRegion` can commit within a turn; the isolation probe demonstrates a changed retry input and why token retention alone must not replace current task instructions. Retain existing timing and release safety gates; the isolated 0.11.1 upgrade and packaged strategy paths are added, not substituted.

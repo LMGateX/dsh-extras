@@ -4,7 +4,7 @@ One install, independent enhancements. **一体安装，功能独立开关。**
 
 Workspace-aware model defaults, shared compaction reasoning, native retry management, browser session chimes, goal waiting and host-aligned automatic time-zone reports behind one plugin card. Six genuinely independent single-feature packages are built from the same source, not maintained as forks.
 
-**Native npm baseline (Extras 0.12.0):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
+**Native npm baseline (Extras 0.12.1):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
 
 Upgrading from DSH 0.3.0-alpha.1? If you enabled the experimental Rewind bundle, follow the [upstream removal guide](https://github.com/deepseek-ai/deepseek-harness/blob/3c8592f5417a5cb74e52832ac656260f3a3b58ee/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.md). Extras does not remove or rewrite Rewind selections. Upgrading from DSH 0.3.0-rc.2? The [upstream Chat guide](https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/docs/upgrade-guide/v0.3.0-rc.2/chat-tools/guide.md) explains the built-in Web-only tool allowlist. Use Standard for Extras tools; Extras does not widen the Chat preset or change native Computer Use settings.
 
@@ -24,19 +24,25 @@ Choose the combined package **or** any subset of distinct splits. Two distributi
 
 ## Install
 
+**Upgrading an existing Extras installation from 0.12.0 or earlier?** Finish ongoing work and stop the DSH process using the target profile **before** running the upgrade command. Start DSH normally afterward and refresh the Web page. Refreshing the page alone does not load the installed version. Installing 0.12.1 cannot fix an older process that is still running.
+
+**从 0.12.0 或更早版本升级？** 请等正在执行的任务结束，先停止使用目标配置的 DSH 进程，再安装新版。安装后正常启动 DSH 并刷新网页；仅刷新网页不会加载新版。
+
 The exact official npm DSH `0.3.0-rc.4` host must already be installed. Do not install an unofficial 0.2.2-rc.1 recovery companion. Choose the intended profile explicitly. The example below is an intentional installation action, never a development/test default; use it only after release verification and a restricted backup of the chosen target:
 
 ```sh
-dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.12.0/dsh-extras-0.12.0.tgz
+dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.12.1/dsh-extras-0.12.1.tgz
 ```
 
-For one capability replace the asset name, e.g. `dsh-extras-retry-0.12.0.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
+For one capability replace the asset name, e.g. `dsh-extras-retry-0.12.1.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
 
 DSH `0.3.0-rc.2` users should retain [Extras 0.10.2](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.2). DSH `0.3.0-rc.1` users should retain [Extras 0.10.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.1). DSH `0.3.0-alpha.1` users should retain [Extras 0.10.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.0). DSH `0.2.3-alpha.4` users should retain [Extras 0.9.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.1). DSH `0.2.3-alpha.3` users should retain [Extras 0.9.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.0). DSH `0.2.3-alpha.2` users should retain [Extras 0.8.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.8.0). DSH `0.2.2-rc.4` users should retain [Extras 0.7.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.1). For DSH `0.2.2-rc.3` use [Extras 0.7.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.0).
 
 Open **Plugins → DSH Extras → Configure**. All module settings, including the compaction reasoning editor, follow the native Chinese/English language preference and theme. With no locale service, settings use Chinese, matching the preserved Chime editor. Switching language keeps unsaved drafts; technical configuration keys, native route/model/effort IDs, and raw migration diagnostics are not translated. The combined form opens as a six-module overview: expand a module to edit it or choose **Expand all**. Each split opens its single module directly. Cards use two columns when the settings panel is wide enough, one on narrow panels; expanded editors use the full panel width. Folding hides mounted editors rather than discarding drafts; headers retain enable/runtime/dirty/error summaries. Each module and every original option is independently editable. Status distinguishes active, disabled, missing dependency, migration-pending, conflict and failed. Enable/disable joins feature disposal before reactivation. Policy-only changes use validated live snapshots without remounting in-flight retry classifiers or releasing goal holds.
 
 Fresh installs preserve the original four module defaults; model-policy, host-timezone and new automatic policy effects start off. When any legacy plugin is discovered, absent capabilities begin disabled and can be explicitly enabled later. Explicit Extras values win over imports. Missing optional services affect only the corresponding module. In native web presets, compact-context operations follow the selected agent’s isolated native compaction backend and policy; Extras does not enable a second global engine or rewrite presets. A preset without a backend returns an explicit unavailable result for that agent.
+
+**Installed is not running.** Extras settings distinguish a staged, verified newer version that needs a restart from the version actually providing the active features. An already admitted feature may continue using its accepted runtime policy while the upgrade is pending; a pending upgrade does not start a new owner or keep a disabled feature running. See the [running-version upgrade contract](docs/RUNNING_UPGRADE_0121.md).
 
 ## Automatic legacy migration / 自动迁移
 
