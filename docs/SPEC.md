@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.12.0 apply the [approved retry compaction contract](RETRY_COMPACTION_0120.md), retaining applicable earlier gates.
+
 For Extras 0.11.0 apply the [retry context refresh amendment](AMENDMENTS.md#2026-12-19--extras-0110-retry-context-refresh) and [approved feature contract](RETRY_CONTEXT_REFRESH.md). Retain the exact rc.4 and all applicable earlier gates.
 
 For Extras 0.10.3 apply the [exact DSH 0.3.0-rc.4 amendment](AMENDMENTS.md#2026-12-18--extras-0103-exact-dsh-030-rc4) and retain all applicable earlier gates.

@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-20 — Extras 0.12.0: selectable retry context compaction
+
+The user approved [the retry context strategy contract](RETRY_COMPACTION_0120.md), isolated development and tests, push, GitHub Release and verified native install into the local Web profile. The official rc.4 maintenance path rejects active turns, while the documented `compactRegion` can commit within a turn; the isolation probe demonstrates a changed retry input and why token retention alone must not replace current task instructions. Retain existing timing and release safety gates; the isolated 0.11.1 upgrade and packaged strategy paths are added, not substituted.
+
 ## 2026-12-19 — Extras 0.11.1: generic retry time attribution
 
 At the user’s request, replace the exact model-visible prefix `Current time reported by DeepSeek Harness:` with the more generic `Current time reported by the harness:`. Preserve the attribution, UTC timestamp format, retry eligibility, timing, settings, history and host requirements. The previously agreed native request-wire assertions verify the new literal; this patch does not alter Web UI, migration or policy. Use the requested lightweight release flow: focused retry/type and package verification, seven synchronized assets, verified GitHub download, and authorized native in-place installation in the Web profile without implicit restart.
