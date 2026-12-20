@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.12.1 apply [UP-1 through UP-5](RUNNING_UPGRADE_0121.md#acceptance) using the exact DSH 0.3.0-rc.4 and shipped artifacts. Check both the surviving process and fresh boot.
+
 For Extras 0.12.0 run [retry context strategy acceptance](RETRY_COMPACTION_0120.md#acceptance), including actual packed combined and Retry forms, same-host upgrade from 0.11.1 and remote verification before authorized installation.
 
 For Extras 0.11.0 also apply the [approved retry-context acceptance cases](RETRY_CONTEXT_REFRESH.md#验收与证据界限), packed combined and Retry settings, and native same-host upgrade from the verified published 0.10.3 archive. Live installation is only after remote byte verification; never use the live profile for tests.

@@ -38,6 +38,8 @@ The host may recompose during configuration writes; the process must be restarta
 
 ## Idempotency and recovery
 
+The [0.12.1 running-version upgrade contract](RUNNING_UPGRADE_0121.md) distinguishes retaining an already admitted owner from granting new admission. Disk/runtime version skew alone is not a reason to withdraw an active owner; it cannot authorize any handover or persisted mutation.
+
 Repeated starts do not reimport or override later Extras changes. Resume an interrupted journal only after validating profile identity and current hashes. Provide inspect/dry-run, retry and selective rollback/recovery. Rollback reverses only owned changes whose current values still match the migration's recorded writes; preserve unrelated later edits and refuse conflicting restoration. Turning Extras off does not silently reactivate legacy plugins. Explicit recovery is the path back.
 
 Every false→true runtime enablement first withdraws cached readiness synchronously, then persists the current per-module host process registration before re-admission. A stale asynchronous scan and a pre-await sibling-disposal snapshot cannot authorize activation. Policy-only enabled→enabled edits retain existing feature fibers and held authority.
