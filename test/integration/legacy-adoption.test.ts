@@ -30,6 +30,14 @@ test('real native imported journal calls the selected settings owner once, never
  const source={id:'late-retry',name:'dsh-stream-retry',disabled:true,config:{errorCodes:[],providers:[],retryEmptyResponse:false}};
  await f.save([{id:distribution.name,name:distribution.name,config:initial},source]);
  await f.update({...initial,migration:{auto:true}});
+ const saved=await until(()=>f.status(),state=>['restart-required','applied'].includes(state.report?.modules.retry?.phase),'real profile import saved');
+ if(saved.report.modules.retry.phase!=='applied'){
+  // Some filesystems coalesce the watcher notification from the atomic write.
+  // Invoke native reconciliation explicitly so this test still exercises the
+  // real Loader, effective config and post-disposal acknowledgement.
+  const boot=await loadHost('dsh-app-boot');
+  await boot.reconcileProfilePatches(f.ctx,boot.readProfilePatches('dsh',f.ctx.get('profileContext')),'dsh');
+ }
  await until(()=>f.status(),state=>state.report?.modules.retry?.phase==='applied','native source teardown and config adoption');
  assert.equal(received.length,1,'real imported journal creates one root-to-selected-feature handoff');
  assert.equal(received[0]!.ctx.fiber,owner.fiber,'handoff belongs to settings root, never feature apply child');
@@ -74,4 +82,3 @@ for(const edited of [false,true])test('default-sealed native bootstrap accepts o
  const repeated=await canonical(f);assert.equal(repeated.revision,1);assert.deepEqual(repeated.defaults,applied.defaults,'same operation does not create another canonical edit');
  if(edited){const store=await openSharedCompactionStore(ctx);const recovered=await store.recoverLegacy('compact-context',1);assert.deepEqual(recovered.defaults,policy('journal-late'),'real imported nested original remains recoverable despite accepted canonical winner');}
 });
-

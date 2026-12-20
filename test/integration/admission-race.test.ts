@@ -15,11 +15,12 @@ test('root reads fresh admission after awaiting a different module disposer', { 
   const listeners = new Set<() => void>();
   const observations: any = { modules: { 'compact-context': { ready: true }, retry: { ready: true } } };
   const controller = { state: () => structuredClone(observations), settled: Promise.resolve({}),
+    isModuleReady: (id: string) => observations.modules[id]?.ready === true, mayRetainCurrent: () => false,
     subscribe(fn: () => void) { listeners.add(fn); return () => listeners.delete(fn); }, dispose() {} };
   (globalThis as any)[key] = controller;
   const compiled = await build({ entryPoints: [resolve('src/runtime.ts')], bundle: true, write: false,
     platform: 'node', format: 'esm', packages: 'external', plugins: [{ name: 'controlled-migration-observations', setup(b) {
-      b.onResolve({ filter: /migration/ }, () => ({ path: 'migration', namespace: 'observations' }));
+      b.onResolve({ filter: /^\.\/migration\/index\.ts$/ }, () => ({ path: 'migration', namespace: 'observations' }));
       b.onLoad({ filter: /.*/, namespace: 'observations' }, () => ({ contents: 'export function startAutomaticMigration(){return globalThis[' + JSON.stringify(key) + ']}', loader: 'js' }));
     } }] });
   const entry = join(dir, 'runtime.mjs'); await writeFile(entry, compiled.outputFiles[0].contents);
