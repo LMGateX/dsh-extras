@@ -29,15 +29,18 @@ test('native SettingsForms exposes and writes feature fields without remounting 
   const settings = f.ctx.get('settings') as any;
   const before = settings.describe().find((row: any) => row.ns === d.name);
   assert.ok(before); assert.equal(before.applies, 'live');
+  assert.equal(before.value.modules.retry.refreshMode, 'inherit');
   for (const id of d.moduleIds) assert.deepEqual(Object.keys(before.value.modules[id]).sort(), [...new Set(['enabled', ...Object.keys((d.modulePlugins[id]!.Config as any).dict)])].sort());
   const next = { modules: {
     'compact-context': { enabled: false, compactionReasoning: { enabled: true, rules: [] }, compactTool: false, statusTool: true, guidance: true, guidanceText: 'Native settings fixture', pressureContext: true, notifyAtRatio: 0.5, pressureStep: 20, retryAttempts: 1, retryDelayMs: 0, ptcTimeoutMs: 300, ptcModelTimeouts: { 'test/model': 700 } },
     retry: { enabled: false, errorCodes: [], providers: ['test'], retryEmptyResponse: false,
-      refreshTimeOnRetry: true, refreshErrorCodes: [], refreshUpstreamCodes: ['stream error'] },
+      refreshMode: 'compact', refreshTimeOnRetry: true, refreshErrorCodes: [], refreshUpstreamCodes: ['stream error'] },
     chime: { enabled: false, soundDone: 'bell-bright', soundBlocked: 'chime-soft', soundQuestion: 'marimba', soundError: 'blip', chimeQuestion: false, chimeError: false, volume: 0, durationMs: 0, debounceMs: 0, quietStyle: 'silent', quietShortMs: 0, dndStart: '22:00', dndEnd: '06:00', restMode: true, minRingMs: 0, banner: false, bannerPlacement: 'center' },
     goalWait: { enabled: false, strategy: 'activation', waitForJobs: false, waitForSubagents: false, maxHoldMs: 99, stopOnCyberPolicy: true },
   }, migration: { auto: false } };
   const owner = f.entry.fiber;
+  await assert.rejects(() => settings.update(d.name, { modules: { retry: { refreshMode: 'both' } } }, before.revision));
+  assert.equal(settings.describe().find((row: any) => row.ns === d.name).revision, before.revision);
   await settings.update(d.name, next, before.revision);
   const after = settings.describe().find((row: any) => row.ns === d.name);
   assert.deepEqual(after.value, next);
