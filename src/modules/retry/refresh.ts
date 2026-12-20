@@ -3,13 +3,13 @@ import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { Context } from '@deepseek-ai/cordis';
 import { isAgentLoopRequest } from '@deepseek-ai/dsh-llm';
 import type { GenerateOptions, LlmFailure } from '@deepseek-ai/dsh-llm';
-import type { LlmRetryEventData } from '@deepseek-ai/dsh-llm-retry';
+import type {} from '@deepseek-ai/dsh-llm-retry';
 import { snapshotJsonValue } from '@deepseek-ai/dsh-util-values';
+import { SessionLogOffset, type Session, type SessionEvent } from '@deepseek-ai/dsh-session';
 import { allowsRefresh } from './matcher.ts';
 import { compactBeforeRetry } from './compaction.ts';
 import type { EffectiveRefreshMode } from '../../retry-refresh-mode.ts';
 
-type Scheduled = Extract<LlmRetryEventData, { mode: 'normal' }>;
 interface Policy {
   mode: EffectiveRefreshMode;
   providers: readonly string[];
@@ -32,7 +32,18 @@ interface Step {
   clock?: { provider: string; iso: string };
   strategy?: 'time' | 'compact';
   awaiting?: { from: number; failure: LlmFailure; provider: string; policyKey: string; maxRetries: number;
-    plan?: Scheduled; started: boolean; invalid: boolean };
+    plan?: SessionEvent<'llm/retry'>; started?: SessionEvent<'llm/retry-started'>; invalid: boolean };
+}
+
+/** Single appends lack a batch publication marker in rc.4. Verify the two exact committed log positions. */
+async function committedRetryPair(session: Session, awaiting: NonNullable<Step['awaiting']>): Promise<boolean> {
+  const { plan, started } = awaiting;
+  if (!plan || !started || plan.seq >= started.seq || started.seq >= session.seq) return false;
+  try {
+    const [scheduled, admitted] = await Promise.all([plan, started].map(event =>
+      session.readEvents(SessionLogOffset(event.seq), SessionLogOffset(event.seq + 1))));
+    return isDeepStrictEqual(scheduled?.[0], plan) && isDeepStrictEqual(admitted?.[0], started) && !awaiting.invalid;
+  } catch { return false; }
 }
 
 /** Change the context for a stock retry, never own its retry decision. */
@@ -84,7 +95,7 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
 
     scope.on('session/event', (session, event) => {
       const agent = scope.agents.get(session.id);
-      if (!agent || agent.session !== session || !session.isOwnSeq(event.seq)) return;
+      if (!agent || agent.session !== session || !session.isOwnSeq(event.seq) || event.seq >= session.seq) return;
       const current = steps.get(agent);
       if (!current) return;
       if (event.type === 'step/start') {
@@ -105,11 +116,11 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
         if (awaiting.plan || plan.mode !== 'normal' || plan.provider !== awaiting.provider || plan.policyKey !== awaiting.policyKey
           || plan.maxRetries !== awaiting.maxRetries || plan.retry < 1 || plan.retry > plan.maxRetries
           || !isDeepStrictEqual(plan.failure, awaiting.failure)) { awaiting.invalid = true; return; }
-        awaiting.plan = plan;
+        awaiting.plan = event;
       } else {
-        const plan = awaiting.plan;
+        const plan = awaiting.plan?.data;
         if (!plan || data.retryId !== plan.retryId || data.retry !== plan.retry || awaiting.started) awaiting.invalid = true;
-        else awaiting.started = true;
+        else awaiting.started = event;
       }
     });
     scope.on('agent/disposed', ({ agent }) => {
@@ -131,13 +142,14 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       const policyKey = JSON.stringify([retryPolicy.mode, retryPolicy.maxRetries, [...retryPolicy.retryableCodes].sort(),
         retryPolicy.initialDelayMs, retryPolicy.maxDelayMs, retryPolicy.jitterRatio]);
       const awaiting: NonNullable<Step['awaiting']> = {
-        from: agent.session.seq, failure, provider, policyKey, maxRetries: retryPolicy.maxRetries, started: false, invalid: false,
+        from: agent.session.seq, failure, provider, policyKey, maxRetries: retryPolicy.maxRetries, invalid: false,
       };
       current.awaiting = awaiting;
       try {
         const action = await next();
-        if (attached && live && action?.kind === 'retry' && !signal.aborted && steps.get(agent) === current
-          && awaiting.started && !awaiting.invalid) {
+        const active = () => attached && live && !signal.aborted && steps.get(agent) === current && current.awaiting === awaiting;
+        if (action?.kind === 'retry' && active() && awaiting.started && !awaiting.invalid
+          && await committedRetryPair(agent.session, awaiting) && active()) {
           const policy = readPolicy();
           if (policy.mode !== 'time' || !enabledFor(policy, provider)) current.clock = undefined;
           const matches = (p: Policy) => enabledFor(p, provider) && matchesError(p, failure, upstream);

@@ -4,7 +4,7 @@ One install, independent enhancements. **一体安装，功能独立开关。**
 
 Workspace-aware model defaults, shared compaction reasoning, native retry management, browser session chimes, goal waiting and host-aligned automatic time-zone reports behind one plugin card. Six genuinely independent single-feature packages are built from the same source, not maintained as forks.
 
-**Native npm baseline (Extras 0.11.1):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
+**Native npm baseline (Extras 0.12.0):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
 
 Upgrading from DSH 0.3.0-alpha.1? If you enabled the experimental Rewind bundle, follow the [upstream removal guide](https://github.com/deepseek-ai/deepseek-harness/blob/3c8592f5417a5cb74e52832ac656260f3a3b58ee/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.md). Extras does not remove or rewrite Rewind selections. Upgrading from DSH 0.3.0-rc.2? The [upstream Chat guide](https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/docs/upgrade-guide/v0.3.0-rc.2/chat-tools/guide.md) explains the built-in Web-only tool allowlist. Use Standard for Extras tools; Extras does not widen the Chat preset or change native Computer Use settings.
 
@@ -16,7 +16,7 @@ Upgrading from DSH 0.3.0-alpha.1? If you enabled the experimental Rewind bundle,
 | dsh-extras-host-timezone | Automatic prompt/schedule-default zones follow the DSH host, without changing native time injection; enable/disable requires full page reload |
 | dsh-extras-model-policy | Workspace defaults for root/all descendant model routes and reasoning, plus standalone shared compaction reasoning |
 | dsh-extras-compact-context | Native-policy compaction tools, independent request reasoning policy, optional status/guidance/pressure and PTC timeouts |
-| dsh-extras-retry | Stream/empty-response classification and native provider retry settings; official DSH retry owns execution |
+| dsh-extras-retry | Stream/empty-response classification, native provider retry settings, and optional retry context strategies; official DSH retry owns execution |
 | dsh-extras-chime | Completion/blocked/question/error sounds, quiet hours, rest mode, sidebar and banners |
 | dsh-extras-goal-wait | Four goal-continuation strategies: activation gate, pinned background-aware replacement, native, or off |
 
@@ -27,10 +27,10 @@ Choose the combined package **or** any subset of distinct splits. Two distributi
 The exact official npm DSH `0.3.0-rc.4` host must already be installed. Do not install an unofficial 0.2.2-rc.1 recovery companion. Choose the intended profile explicitly. The example below is an intentional installation action, never a development/test default; use it only after release verification and a restricted backup of the chosen target:
 
 ```sh
-dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.11.1/dsh-extras-0.11.1.tgz
+dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.12.0/dsh-extras-0.12.0.tgz
 ```
 
-For one capability replace the asset name, e.g. `dsh-extras-retry-0.11.1.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
+For one capability replace the asset name, e.g. `dsh-extras-retry-0.12.0.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
 
 DSH `0.3.0-rc.2` users should retain [Extras 0.10.2](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.2). DSH `0.3.0-rc.1` users should retain [Extras 0.10.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.1). DSH `0.3.0-alpha.1` users should retain [Extras 0.10.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.0). DSH `0.2.3-alpha.4` users should retain [Extras 0.9.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.1). DSH `0.2.3-alpha.3` users should retain [Extras 0.9.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.0). DSH `0.2.3-alpha.2` users should retain [Extras 0.8.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.8.0). DSH `0.2.2-rc.4` users should retain [Extras 0.7.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.1). For DSH `0.2.2-rc.3` use [Extras 0.7.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.0).
 
@@ -124,11 +124,13 @@ The retry module keeps its stream-error classifier and adds a separate provider-
 
 Backoff uses native initial/max delays and jitter with multiplier 2. Fixed delay maps initial=max and jitter=0. Native cancellation, Retry-After handling and durable retry events remain authoritative. The DeepSeek Messages adapter sends `INVALID_TOOL_ARGUMENTS` through native request retry; Extras preserves that code and does not overwrite an explicit provider list. Leaf settings mutations retain secrets, unknown fields, sibling providers and existing retryable-code lists; revisions prevent overwriting concurrent edits. The compact tool extra retry setting is independent and is not silently made unlimited.
 
-### Refresh time on retry / 重试时刷新时间
+### Retry context strategy / 重试上下文策略
 
-In **Retry → Refresh time on retry**, enable the default-off option to append only a Harness-reported UTC timestamp on eligible native normal retries, starting at the first matching failure. Choose exact DSH codes (default `EMPTY_RESPONSE`) or upstream identifiers that the existing classifier has actually mapped. This does not make a code retryable, spend an extra request, or rearm a Goal. The time can enter Session history.
+In **Retry**, choose **Off**, **Append current time**, or **Compact older history**. Without an explicit strategy, `refreshMode` inherits `refreshTimeOnRetry`: an existing `true` still appends a Harness-reported UTC timestamp; otherwise it stays off. Updates do not rewrite existing settings or enable compaction. Reset removes the strategy and trigger-list overrides and restores inheritance. Both strategies use exact DSH codes (default `EMPTY_RESPONSE`) or upstream identifiers that the existing classifier has actually mapped, only on eligible native normal retries. The timestamp can enter session history.
 
-**Retry → 重试时刷新时间**默认关闭。开启后，从第一次命中开始，在符合条件的原生有限重试中仅追加 Harness 报出的 UTC 时间。可按 DSH 错误码（预置 `EMPTY_RESPONSE`）或现有分类器实际映射的上游标识选择，不改变重试资格、次数或 Goal 停止行为。时间提示可能进入会话历史。见[功能契约](docs/RETRY_CONTEXT_REFRESH.md)。
+Compaction asks the current agent’s native Basic engine to summarize older history at most once per step, keeping the native retention tail and the entire current user/tool turn intact. If it cannot prove a safe range, it skips without falling back to the clock. The native primary retry budget stays unchanged. A summary can add model cost and reduce prefix-cache reuse; no improvement in recovery rates is claimed.
+
+**重试上下文策略**可选“关闭”“追加当前时间”或“压缩较早历史”。未显式选择时沿用 `refreshTimeOnRetry`：原先开启则继续追加时间，否则关闭；升级不会自动开启压缩。压缩每步至多尝试一次，完整保留当前轮及原生保留的尾部，没有安全范围就跳过。两种策略只作用于符合条件的原生有限重试，不改变主请求重试预算；摘要可能产生额外开销并降低前缀缓存复用。见[功能契约](docs/RETRY_COMPACTION_0120.md)。
 
 ### Exact-request recovery boundary / 精确请求恢复边界
 

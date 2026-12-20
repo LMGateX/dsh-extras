@@ -19,19 +19,22 @@ function original<T extends object>(service: T): T {
 function servicesFor(agent: Agent) {
   const resolved = compactionScopeFor(agent);
   if (!resolved?.compaction) return undefined;
-  const { scope, preset, compaction } = resolved;
-  // Stock Web supplies the meter and LLM through the Agent scope even when
-  // compaction is isolated. If both lookups disagree, the public preset API
-  // cannot prove which dependency the engine sees in its descendant group.
-  function dependency<K extends 'tokenMeter' | 'llm'>(name: K): Context[K] | undefined {
-    const inherited = scope.get(name);
-    const local = preset?.serviceFor(agent, name);
-    if (local && inherited && original(local) !== original(inherited)) return undefined;
-    return local ?? inherited;
-  }
-  const tokenMeter = dependency('tokenMeter');
-  const llm = dependency('llm');
-  return tokenMeter && llm ? { scope, compaction, tokenMeter, llm } : undefined;
+  const { scope, compaction } = resolved;
+  const engine = original(compaction);
+  // The preset registry locates the engine, not its dependencies. Resolve
+  // the exact active Cordis provision, then read the provider’s injected
+  // meter and LLM as Basic itself does. Sibling provisions may differ.
+  const store = scope.reflect.store;
+  const providers = Object.getOwnPropertySymbols(store).flatMap(key => {
+    const impl = store[key];
+    if (impl?.name !== 'compaction' || !impl.value || original(impl.value) !== engine) return [];
+    const active = impl.ctx.get('compaction');
+    return active && original(active) === engine ? [impl.ctx] : [];
+  });
+  if (providers.length !== 1) return undefined;
+  const owner = providers[0]!;
+  const { tokenMeter, llm } = owner;
+  return tokenMeter && llm ? { scope, owner, compaction, tokenMeter, llm } : undefined;
 }
 
 function openStep(host: Context, agent: Agent, session: Session, turn: number) {
@@ -85,7 +88,7 @@ export async function prepareRetryRegion(
       const current = openStep(host, agent, session, turn);
       if (current?.turnStart !== boundary.turnStart || current.stepStart !== boundary.stepStart) return false;
       const active = servicesFor(agent);
-      if (!active || active.scope !== services.scope || original(active.compaction) !== engine
+      if (!active || active.scope !== services.scope || active.owner !== services.owner || original(active.compaction) !== engine
         || original(active.tokenMeter) !== original(services.tokenMeter) || original(active.llm) !== original(services.llm)) return false;
       const liveSurface = session.surface;
       return liveSurface.contentGeneration === generation && liveSurface.nodes.length === nodes.length

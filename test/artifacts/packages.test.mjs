@@ -13,9 +13,10 @@ const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
 assert.equal(distributions.length, 7, 'combined plus six independent splits');
-assert.equal(version, '0.11.1');
+assert.equal(version, '0.12.0');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
+const nativeImports = source => [...source.matchAll(/(?:\bfrom\s+|\bimport\(\s*)["'](@deepseek-ai\/[^"']+)["']/g)].map(match => match[1]);
 for(const {name,modules} of distributions) test('packed installable distribution: '+name,{timeout:120000},async t=>{
   const archive=join(artifactDir,name+'-'+version+'.tgz');
   assert.equal(createHash('sha256').update(await readFile(archive)).digest('hex'),checksums.get(name+'-'+version+'.tgz'));
@@ -50,6 +51,15 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const listing=execFileSync('tar',['-tzf',archive],{encoding:'utf8'}).split('\n');
   assert.ok(!listing.some(file=>file.includes('node_modules/')||file.includes('.dsh-extras/')||file.includes('.env')));
   const server=await readFile(join(packageDir,'lib/index.js'),'utf8');
+  if (modules.includes('retry') || modules.includes('compact-context')) {
+    const file = 'lib/index.js.LEGAL.txt';
+    assert.ok(listing.includes('package/' + file), 'shared helper attribution is shipped');
+    assert.ok(server.includes('index.js.LEGAL.txt'), 'server code points to the linked legal file');
+    const original = (await readFile(join(root, 'src/modules/compact-context/NOTICE.txt'), 'utf8')).trim();
+    const emitted = await readFile(join(packageDir, file), 'utf8');
+    const notices = [...emitted.matchAll(/\/\*!\n([\s\S]*?)\n \*\//g)].map(match => match[1].replace(/^ \* ?/gm, ''));
+    assert.ok(notices.includes(original), 'linked file preserves the entire upstream copyright and MIT notice');
+  }
   const browser=await readFile(join(packageDir,'lib/client.js'),'utf8');
   assert.ok(browser.includes(name));assert.ok(browser.includes('__ModuleLoader__'));
   const browserMap=JSON.parse(await readFile(join(packageDir,'lib/client.js.map'),'utf8'));
@@ -68,7 +78,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   if(!modules.includes('goalWait'))assert.ok(!server.includes('class GoalWaitGate'));
   assert.ok(!listing.some(file=>file.startsWith('package/node_modules/@deepseek-ai/dsh/')));
   // Host imports resolve against one anchored runtime in the isolated consumer, as DSH does.
-  const imports=[...server.matchAll(/from ["'](@deepseek-ai\/[^"']+)["']/g)].map(match=>match[1]);
+  const imports=nativeImports(server);
   const packages=imports.map(spec=>spec.split('/').slice(0,2).join('/'));
   await mkdir(join(temp,'node_modules','@deepseek-ai'),{recursive:true});
   for(const spec of new Set([...packages, ...Object.keys(pkg.peerDependencies)])) {
@@ -172,6 +182,13 @@ for(const {name,modules} of distributions) test('packed installable distribution
   }
   for (const bundle of ['index.js','migration.js','migrate.js']) {
     const map = JSON.parse(await readFile(join(packageDir, 'lib', bundle + '.map'), 'utf8'));
+    const shared = map.sources.flatMap(source => source.match(/\/shared-compaction\/(.+)$/)?.[1] ?? []);
+    const retryRegionSelected = bundle === 'index.js' && modules.includes('retry');
+    assert.equal(shared.includes('retry-region.ts'), retryRegionSelected, 'one selected Retry region helper in the server entry only');
+    if (!modules.some(id => id === 'compact-context' || id === 'model-policy')) {
+      const retryShared = retryRegionSelected ? ['policy.ts', 'retention.ts', 'retry-region.ts', 'scope.ts'] : [];
+      assert.deepEqual(shared.sort(), retryShared, name + '/' + bundle + ' excludes unrelated shared compaction implementation');
+    }
     for (const [id,directory] of Object.entries({'compact-context':'compact-context',retry:'retry',chime:'chime',goalWait:'goal-wait','model-policy':'model-policy','host-timezone':'host-timezone'})) {
       if (!modules.includes(id)) assert.ok(!map.sources.some(source => source.includes('/modules/' + directory + '/') && !source.endsWith('/reasoning-policy.ts')), name + '/' + bundle + ' excludes ' + id);
     }
@@ -184,6 +201,20 @@ for(const {name,modules} of distributions) test('packed installable distribution
     assert.equal(Object.hasOwn(migration.LEGACY_PACKAGES,id),false);
   }
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-client-modules']), modules.includes('host-timezone'), 'artifact service peer only follows the selected host adapter');
+  assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-compaction-basic']), modules.includes('retry'), 'native Basic engine is an optional host peer only for Retry');
+  if (modules.includes('retry')) {
+    assert.equal(pkg.peerDependencies['@deepseek-ai/dsh-compaction'], '0.3.0-rc.4');
+    const retry = settings => entry.Config({modules:{retry:settings}}).modules.retry;
+    assert.equal(retry({}).refreshTimeOnRetry.get(), false);
+    assert.equal(retry({}).refreshMode.get(), 'inherit');
+    const legacy = retry({refreshTimeOnRetry:true, refreshErrorCodes:[], refreshUpstreamCodes:['stream_timeout']});
+    assert.equal(legacy.refreshMode.get(), 'inherit');
+    assert.equal(legacy.refreshTimeOnRetry.get(), true);
+    assert.deepEqual(legacy.refreshErrorCodes.get(), []);
+    assert.deepEqual(legacy.refreshUpstreamCodes.get(), ['stream_timeout']);
+    for (const mode of ['off', 'time', 'compact']) assert.equal(retry({refreshMode:mode}).refreshMode.get(), mode);
+    assert.throws(() => retry({refreshMode:'unknown'}));
+  }
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-ptc-runtime']), modules.includes('compact-context'), 'PTC timeout runtime peer only follows compact-context');
   assert.equal(Boolean(pkg.peerDependencies['@deepseek-ai/dsh-goal-round-driver']), modules.includes('goalWait'), 'Goal driver peer only follows Goal Wait');
   assert.ok(pkg.peerDependencies['@deepseek-ai/dsh-client-connection'], 'host status authentication uses Connection in every split');
@@ -213,8 +244,8 @@ test('packed server imports declare every external host dependency', () => {
     const archive = join(artifactDir, name + '-' + version + '.tgz');
     const pkg = JSON.parse(execFileSync('tar', ['-xOf', archive, 'package/package.json'], {encoding:'utf8'}));
     const server = execFileSync('tar', ['-xOf', archive, 'package/lib/index.js'], {encoding:'utf8'});
-    for (const match of server.matchAll(/from ["'](@deepseek-ai\/[^"']+)["']/g)) {
-      const dependency = match[1].split('/').slice(0, 2).join('/');
+    for (const specifier of nativeImports(server)) {
+      const dependency = specifier.split('/').slice(0, 2).join('/');
       assert.ok(pkg.dependencies?.[dependency] || pkg.peerDependencies?.[dependency], name + ' must declare ' + dependency);
     }
   }

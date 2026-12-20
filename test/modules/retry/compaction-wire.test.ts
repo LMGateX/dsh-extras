@@ -21,19 +21,27 @@ function streamResponse(item: ReturnType<typeof message> | { type: string; id: s
 }
 
 const scenarios = ['success', 'exhaust', 'bad-summary', 'zero', 'no-older-history', 'cancel', 'off', 'manual-only',
-  'preset', 'preset-missing', 'switch-to-time', 'unload', 'failed-transaction-close'] as const;
+  'preset', 'preset-missing', 'preset-exact-meter', 'switch-to-time', 'unload', 'deadline',
+  'failed-transaction-close', 'already-locked', 'pretend-retry'] as const;
 for (const scenario of scenarios) test(`native Responses retry compaction: ${scenario}`, { timeout: 10_000 }, async t => {
   const budget = scenario === 'zero' ? 0 : scenario === 'exhaust' ? 5 : 2;
   const mode = scenario === 'off' ? 'off' : 'compact';
-  const scoped = scenario === 'preset' || scenario === 'preset-missing';
+  const exactMeter = scenario === 'preset-exact-meter';
+  const scoped = scenario === 'preset' || scenario === 'preset-missing' || exactMeter;
+  const pretend = scenario === 'pretend-retry';
   const changesSettings = scenario === 'switch-to-time' || scenario === 'unload';
+  const deadline = scenario === 'deadline';
+  if (deadline) {
+    const timeout = AbortSignal.timeout;
+    t.mock.method(AbortSignal, 'timeout', (ms: number) => timeout(ms === 60_000 ? 900 : ms));
+  }
   const provider = 'offline-responses', origin = 'https://compact-wire.invalid';
   const key = 'EXTRAS_TEST_ONLY_WIRE_KEY';
   const saved = process.env[key];
   process.env[key] = 'offline-test-key';
   t.after(() => { if (saved === undefined) delete process.env[key]; else process.env[key] = saved; });
   const config = { refreshMode: mode, refreshTimeOnRetry: true };
-  const runtime = await createRuntime({ config, product: !scoped && !changesSettings, persistent: true });
+  const runtime = await createRuntime({ config, product: !scoped && !changesSettings, retry: !pretend, persistent: !pretend });
   t.after(() => runtime.dispose());
   const { ctx } = runtime;
   const dist: Distribution = { name: 'dsh-extras-retry', moduleIds: ['retry'], modulePlugins: { retry } };
@@ -50,13 +58,26 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   } } }).await();
   await ctx.plugin((await load<any>('dsh-token-meter')).default).await();
   const basic = (await load<any>('dsh-compaction-basic')).default;
-  const engineConfig = { auto: scenario !== 'manual-only', headroomTokens: 2000, retainTokens: 0, maxTokens: 1000 };
+  const engineConfig = { auto: scenario !== 'manual-only', headroomTokens: 2000, retainTokens: exactMeter ? 4000 : 0, maxTokens: 1000 };
   if (scoped) {
     fixture!.importTable.set('@deepseek-ai/dsh-compaction-basic', basic);
+    if (exactMeter) {
+      const meter = ctx.get('tokenMeter');
+      fixture!.importTable.set('@deepseek-ai/dsh-token-meter', { inject: [], apply(owner: any) {
+        const service = { measure(...args: unknown[]) {
+          const measurement = meter.measure(...args);
+          return { ...measurement, nodes: measurement.nodes.map((node: any) => ({ ...node, tokens: Math.ceil(node.tokens / 3) })) };
+        } };
+        owner.reflect.provide('tokenMeter', service);
+      } });
+    }
     await ctx.plugin((await load<any>('dsh-agent-preset-registry')).default, { default: 'offline' }).await();
     const presets = ctx.get('agentPresets');
     const plugins = scenario === 'preset-missing' ? [] : [{ id: 'compaction', name: 'cordis:group', group: true,
-      isolate: { compaction: true }, config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: engineConfig }] }];
+      isolate: { compaction: true, ...(exactMeter ? { tokenMeter: true } : {}) }, config: [
+        ...(exactMeter ? [{ id: 'provider-meter', name: '@deepseek-ai/dsh-token-meter' }] : []),
+        { id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: engineConfig },
+      ] }];
     t.after(await presets.register({ id: 'offline', plugins }));
     if (scenario === 'preset-missing') await ctx.plugin(basic, engineConfig).await();
   } else await ctx.plugin(basic, engineConfig).await();
@@ -65,6 +86,21 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   const handle = await ctx.agents.create(options);
   t.after(() => handle.dispose());
   const { agent } = handle;
+  if (pretend) ctx.on('agent/request-error', async ({ failure, retryPolicy, turn, step }: any) => {
+    assert.equal(failure.code, 'EMPTY_RESPONSE');
+    const session = agent.session;
+    const actual = (await session.readEvents(session.seq - 1))[0];
+    assert.equal(actual.type, 'assistant/attempt');
+    const scheduled = session.append('assistant/attempt', actual.data);
+    const started = session.append('assistant/attempt', actual.data);
+    const { mode, maxRetries, retryableCodes, initialDelayMs, maxDelayMs, jitterRatio } = retryPolicy;
+    const retryId = 'no-native-retry-record';
+    const policyKey = JSON.stringify([mode, maxRetries, [...retryableCodes].sort(), initialDelayMs, maxDelayMs, jitterRatio]);
+    ctx.emit('session/event', session, { ...scheduled, type: 'llm/retry',
+      data: { provider, failure, mode, maxRetries, policyKey, turn, step, retryId, retry: 1 } });
+    ctx.emit('session/event', session, { ...started, type: 'llm/retry-started', data: { turn, step, retryId, retry: 1 } });
+    return { kind: 'retry' };
+  });
   if (scenario === 'failed-transaction-close') {
     const nativeAppend = agent.session.append.bind(agent.session);
     t.mock.method(agent.session, 'append', (event: string, ...args: unknown[]) => {
@@ -83,6 +119,7 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   });
 
   const old = 'OLDER_DATA_123 ', recent = 'CURRENT_JOB_987 ', summary = 'SAFE_CHECKPOINT_421';
+  const retained = 'RETAIN_FOR_THIS_ROUTE_654 ';
   let phase: 'warm' | 'tool' | 'retry' = 'warm';
   let auxiliary = 0, summaryActive = false;
   let update: Promise<unknown> | undefined;
@@ -102,6 +139,8 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
       if (changesSettings) {
         update = fixture!.update(settings(scenario === 'unload' ? { enabled: false } : { refreshMode: 'time' }));
         void update.catch(() => {});
+      }
+      if (changesSettings || deadline) {
         return new Promise<never>((_, reject) => {
           const timer = setTimeout(() => reject(new Error('offline fixture did not receive cancellation')), 2_000);
           req.signal.addEventListener('abort', () => {
@@ -119,23 +158,28 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
     const wire = JSON.stringify(entries);
     primary.push({ input: entries, old: wire.includes(old), task: wire.includes(recent), checkpoint: wire.includes(summary),
       clock: wire.includes('Current time reported by the harness:'), tool: entries.some((x: any) => x.type === 'function_call_output' && x.call_id === toolId) });
+    if (scenario === 'already-locked' && primary.length === 1) {
+      agent.session.append('compaction/start', { turn: 2, compactionId: 'offline-preexisting-lock' });
+    }
     return streamResponse(message(primary.length === 1 || scenario === 'exhaust'
       || scenario === 'switch-to-time' && primary.length === 2 ? '' : 'Recovered.'));
   });
 
   if (scenario !== 'no-older-history') await runTurn(handle, old.repeat(2200));
+  if (exactMeter) await runTurn(handle, retained.repeat(2000));
   phase = 'tool';
   await runTurn(handle, recent.repeat(750));
   await update;
-  if (changesSettings) assert.equal(summaryAborted, true, 'accepted settings change must cancel the native summary');
+  if (changesSettings || deadline) assert.equal(summaryAborted, true, 'admission loss or deadline must cancel the native summary');
   const events = await agent.session.readEvents();
   const retries = events.filter((e: any) => e.type === 'llm/retry').map((e: any) => e.data.retry);
   const terminal = events.filter((e: any) => e.type === 'turn/end').at(-1).data.reason;
-  const commits = scenario === 'success' || scenario === 'exhaust' || scenario === 'preset';
+  const commits = scenario === 'success' || scenario === 'exhaust' || scenario === 'preset' || exactMeter;
   const closeFailed = scenario === 'failed-transaction-close';
-  const compacts = commits || changesSettings || closeFailed || scenario === 'bad-summary' || scenario === 'cancel';
+  const locked = scenario === 'already-locked';
+  const compacts = commits || changesSettings || deadline || closeFailed || scenario === 'bad-summary' || scenario === 'cancel';
   assert.equal(executions, 1);
-  const canRetry = !closeFailed && scenario !== 'zero' && scenario !== 'cancel';
+  const canRetry = !closeFailed && !locked && scenario !== 'zero' && scenario !== 'cancel';
   assert.equal(primary.length, scenario === 'exhaust' ? 6 : scenario === 'switch-to-time' ? 3 : canRetry ? 2 : 1);
   assert.equal(auxiliary, Number(compacts));
   assert.ok(primary.every(x => x.task && x.tool && !x.clock));
@@ -144,20 +188,21 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   const started = events.findIndex((e: any) => e.type === 'llm/retry-started');
   const begin = events.findIndex((e: any) => e.type === 'compaction/start');
   const end = events.findIndex((e: any) => e.type === 'compaction/end');
-  assert.equal(begin >= 0, compacts); assert.equal(end >= 0, compacts && !closeFailed);
+  assert.equal(begin >= 0, compacts || locked); assert.equal(end >= 0, compacts && !closeFailed);
   if (compacts) assert.ok(started >= 0 && begin > started && (closeFailed || end > begin));
   if (closeFailed) assert.equal(events.filter((e: any) => e.type === 'compaction/summary').length, 1);
   if (commits) {
     assert.ok(primary.slice(1).every(x => x.checkpoint && !x.old));
+    if (exactMeter) assert.ok(JSON.stringify(primary[1]!.input).includes(retained), 'the Basic provider’s own token prices determine the retained tail');
     assert.equal(events.filter((e: any) => e.type === 'compaction/summary').length, 1);
     assert.ok(end < events.findLastIndex((e: any) => e.type === 'assistant/message' || e.type === 'assistant/attempt'));
   } else {
     for (const attempt of primary.slice(1)) assert.deepEqual(attempt.input, primary[0].input);
   }
-  assert.equal(events.filter((e: any) => e.type === 'step/start').length, scenario === 'no-older-history' ? 2 : 3);
-  assert.deepEqual(retries, scenario === 'exhaust' ? [1, 2, 3, 4, 5] : scenario === 'switch-to-time' ? [1, 2] : scenario === 'zero' ? [] : [1]);
-  assert.equal(terminal.kind, scenario === 'cancel' ? 'aborted' : closeFailed || ['zero', 'exhaust'].includes(scenario) ? 'error' : 'completed');
-  if (closeFailed) assert.match(terminal.error.message, /did not close cleanly/);
+  assert.equal(events.filter((e: any) => e.type === 'step/start').length, scenario === 'no-older-history' ? 2 : exactMeter ? 4 : 3);
+  assert.deepEqual(retries, scenario === 'exhaust' ? [1, 2, 3, 4, 5] : scenario === 'switch-to-time' ? [1, 2] : scenario === 'zero' || pretend ? [] : [1]);
+  assert.equal(terminal.kind, scenario === 'cancel' ? 'aborted' : closeFailed || locked || ['zero', 'exhaust'].includes(scenario) ? 'error' : 'completed');
+  if (closeFailed || locked) assert.match(terminal.error.message, /did not close cleanly/);
   if (scenario === 'success') {
     await handle.dispose();
     const reopened = await ctx.agents.resume({ resumeSessionId: options.sessionId, agentOptions: options.agentOptions });

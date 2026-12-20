@@ -25,6 +25,13 @@ for (const {name, modules} of distributions) test('packed public declaration ent
   for (const [id, directory] of Object.entries(sourceDirectories)) {
     assert.equal(declarationFiles.some(file => file.startsWith('package/lib/types/src/modules/' + directory + '/')), modules.includes(id), 'selected-only declarations: ' + id);
   }
+  assert.equal(declarationFiles.includes('package/lib/types/src/retry-refresh-mode.d.ts'), modules.includes('retry'), 'only Retry exposes its configuration strategy type');
+  assert.ok(!declarationFiles.some(file => /\/(?:retry-region|compaction)\.d\.ts$/.test(file)), 'private Retry compaction implementation does not enter the declaration graph');
+  if (modules.includes('retry')) {
+    const typeEntry = file => execFileSync('tar', ['-xOf', archive, 'package/lib/types/src/' + file], {encoding:'utf8'});
+    assert.match(typeEntry('retry-refresh-mode.d.ts'), /readonly \["inherit", "off", "time", "compact"\]/);
+    assert.match(typeEntry('modules/retry/index.d.ts'), /refreshMode: Volatile<RefreshMode> \| RefreshMode;/, 'resolved strategy is required and limited to supported values');
+  }
   assert.ok(!declarationFiles.some(file => /\/(?:runtime|config|cli|storage|validation)\.d\.ts$/.test(file) && !file.includes('/modules/')), 'unreachable orchestration/CLI/validation declarations pruned');
   for (const file of declarationFiles) {
     const declaration = execFileSync('tar', ['-xOf', archive, file], {encoding:'utf8'});
