@@ -47,14 +47,37 @@ function validate(value: unknown): asserts value is SharedCompactionSnapshot {
         validateCompactionReasoning(policy);
     }
 }
-const initial: SharedCompactionSnapshot = { revision: 0, defaults: resolveCompactionReasoning(), workspaceOverrides: {} };
+// Only our own detached, fully validated values can take the fast path. The
+// native domain replaces its global by identity after durability and exposes
+// that same object in change events, so freeze every level before publication.
+const captures = new WeakMap<SharedCompactionSnapshot, PolicyCapture>();
+interface PolicyCapture { readonly snapshot: SharedCompactionSnapshot; readonly hasOverrides: boolean }
+function immutable(value: SharedCompactionSnapshot): SharedCompactionSnapshot {
+    const overrides = Object.values(value.workspaceOverrides);
+    for (const policy of [value.defaults, ...overrides]) {
+        for (const rule of policy.rules) Object.freeze(rule);
+        Object.freeze(policy.rules);
+        Object.freeze(policy);
+    }
+    Object.freeze(value.workspaceOverrides);
+    Object.freeze(value);
+    captures.set(value, Object.freeze({ snapshot: value, hasOverrides: overrides.length !== 0 }));
+    return value;
+}
+function legacySnapshot(current: SharedCompactionSnapshot, defaults: unknown): SharedCompactionSnapshot {
+    const next = { ...current, revision: current.revision + 1, defaults };
+    validate(next);
+    // Legacy backups may also be held by a native table; never freeze its data.
+    return immutable(structuredClone(next));
+}
+const initial = immutable({ revision: 0, defaults: resolveCompactionReasoning(), workspaceOverrides: {} });
 const schema = z.custom((value: unknown) => { try {
     validate(value);
     return true;
 }
 catch {
     return false;
-} });
+} }).transform((value: SharedCompactionSnapshot) => immutable(structuredClone(value)));
 const legacySchema = z.custom((value: unknown) => { try {
     validateCompactionReasoning(value);
     return true;
@@ -99,6 +122,8 @@ async function irreversibleCommit<T>(onCommit: LegacyCommitObserver | undefined,
 }
 export interface SharedCompactionStore {
     read(): SharedCompactionSnapshot;
+    /** Internal read-only view. Older co-mounted bundles only provide read(). */
+    captureForRequest?(): PolicyCapture;
     write(candidate: SharedCompactionWrite): Promise<SharedCompactionSnapshot>;
     subscribe(listener: () => void): () => void;
     importLegacy(source: 'compact-context' | 'model-policy', policy: CompactionReasoningPolicy, apply?: boolean): Promise<'imported' | 'preserved' | 'conflict'>;
@@ -197,7 +222,19 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
         const legacy = domain.table('legacy');
         const bootstrap = domain.table('bootstrap');
         const adoptions = domain.table('adoptions');
+        function captureForRequest(): PolicyCapture {
+            if (closed) throw new Error('profile authority closed');
+            assertAuthority();
+            // Never cache admission or bypass native quarantine, even at the same revision.
+            const current = domain.global.get();
+            const known = captures.get(current);
+            if (known) return known;
+            validate(current);
+            const snapshot = structuredClone(current);
+            return { snapshot, hasOverrides: Object.keys(snapshot.workspaceOverrides).length !== 0 };
+        }
         return {
+            captureForRequest,
             captureLegacyBootstrap(source, candidate, admitted) {
                 seedKey(source);
                 const snapshot: LegacyBootstrapSnapshot = { policy: resolveCompactionReasoning(candidate.policy), moduleEnabled: candidate.moduleEnabled, consumed: false };
@@ -226,8 +263,7 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                     if (!admitted()) return 'cancelled';
                     const current = domain.global.get(); validate(current);
                     if (current.revision !== 0) return 'preserved';
-                    const next = { ...current, revision: 1, defaults: backup };
-                    validate(next);
+                    const next = legacySnapshot(current, backup);
                     return irreversibleCommit(onCommit, async () => {
                         if (!admitted()) return 'cancelled' as const;
                         await domain.global.set(next); notify(); return 'imported' as const;
@@ -254,7 +290,7 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                         // This final fence ends cancellable admission. A later owner
                         // closure must drain, not relabel a durable write cancelled.
                         if (!admitted()) return 'cancelled' as const;
-                        await domain.global.set({ ...current, revision: 1, defaults: backup });
+                        await domain.global.set(legacySnapshot(current, backup));
                         notify();
                         // A failed acknowledgement rejects honestly with the global
                         // already committed; the immutable pending receipt can retry.
@@ -274,8 +310,8 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                     const previous = adoptions.get(source) as LegacyAdoptionSnapshot | undefined;
                     if (!previous) throw new TypeError('legacy adoption backup unavailable');
                     validateSeed(previous, false);
-                    const next = { ...current, revision: current.revision + 1, defaults: previous.policy };
-                    validate(next); await domain.global.set(next); notify(); return structuredClone(next);
+                    const next = legacySnapshot(current, previous.policy);
+                    await domain.global.set(next); notify(); return structuredClone(next);
                 });
             },
             async importLegacy(source, policy, apply = true) {
@@ -291,9 +327,7 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                         return 'conflict';
                     if (current.revision !== 0)
                         return JSON.stringify(current.defaults) === JSON.stringify(backup) || previous ? 'preserved' : 'conflict';
-                    const next = { ...current, revision: 1, defaults: previous ?? backup };
-                    validate(next);
-                    await domain.global.set(next);
+                    await domain.global.set(legacySnapshot(current, previous ?? backup));
                     notify();
                     return 'imported';
                 });
@@ -306,14 +340,18 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                     const backup = legacy.get(source);
                     if (!backup)
                         throw new TypeError('legacy backup unavailable');
-                    const next = { ...current, revision: current.revision + 1, defaults: backup };
-                    validate(next);
+                    const next = legacySnapshot(current, backup);
                     await domain.global.set(next);
                     notify();
                     return structuredClone(next);
                 });
-            }, read() { if (closed)
-                throw new Error('profile authority closed'); const value = domain.global.get(); validate(value); return structuredClone(value); },
+            },
+            read() {
+                if (closed) throw new Error('profile authority closed');
+                const value = domain.global.get();
+                if (!captures.has(value)) validate(value);
+                return structuredClone(value);
+            },
             write(candidate: SharedCompactionWrite) {
                 // Detach before queuing: a caller cannot mutate a pending candidate.
                 let next: SharedCompactionSnapshot;
@@ -330,7 +368,7 @@ export function openSharedCompactionStore(ctx: Context): Promise<SharedCompactio
                 }
                 const result = queue.then(async () => { if (closed)
                     throw new Error('profile authority closed'); const current = domain.global.get(); validate(current); if (current.revision !== next.revision)
-                    throw new CompactionConflictError(); next.revision++; validate(next); await domain.global.set(next); for (const listener of listeners) {
+                    throw new CompactionConflictError(); next.revision++; validate(next); await domain.global.set(immutable(next)); for (const listener of listeners) {
                     try {
                         listener();
                     }

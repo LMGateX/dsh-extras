@@ -4,6 +4,7 @@ import {mkdtemp, mkdir, rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import { SessionId, buildSessionHeader } from '@deepseek-ai/dsh-session';
+import { symbols } from '@deepseek-ai/cordis';
 import {createRuntime, load, llm, runTurn, startChild} from '../modules/retry/runtime.ts';
 import * as policy from '../../src/modules/model-policy/index.ts';
 import { nativeProfileFixture } from '../native-profile-fixture.ts';
@@ -142,6 +143,91 @@ for (const kind of ['spawn', 'fork']) test('native '+kind+' and deeper resident 
  assert.deepEqual(await resolveSessionIdentity(f.ctx, ordinary.agent.id), {
   workspaceId: f.wb.id, rootSessionId: ordinary.agent.id, descendant: false,
  });
+});
+
+test('live enable shares membership scans but never reuses pre-metadata membership or manual choice', {timeout: 10000}, async t => {
+ const target = {provider:'batch-offline', model:'target'};
+ const f = await fixture(t, {enabled:false, root:target});
+ const agents = await Promise.all(['moved','manual','unchanged'].map(id => f.create(id, f.a)));
+ const started = Promise.withResolvers<void>();
+ const release = Promise.withResolvers<void>();
+ t.after(() => release.resolve());
+ class BatchAdapter extends llm.LlmAdapter {
+  async resolveModel(provider:string, model:string) {
+   started.resolve(); await release.promise; return {provider, id:model, name:model};
+  }
+ }
+ f.ctx.llm.registerAdapter(['batch-offline'], new BatchAdapter());
+ let reads = 0;
+ const members = agents.map(handle => handle.agent.id);
+ const conflicts: string[] = [];
+ // Synthetic membership projections only: native storage refuses duplicate ownership.
+ Object.defineProperty(f.wa, 'sessionIds', {configurable:true, get() { reads++; return members; }});
+ Object.defineProperty(f.wb, 'sessionIds', {configurable:true, get() { reads++; return conflicts; }});
+ f.config.enabled = true;
+ const update = f.ctx.parallel('loader/volatile-update');
+ await started.promise;
+ assert.equal(reads, 2, 'one initial scan of both workspaces');
+ conflicts.push(members[0]);
+ agents[1].agent.model.select({provider:'native',model:'base'});
+ release.resolve(); await update;
+ assert.ok(reads > 2, 'metadata completion must trigger a fresh lookup');
+ assert.deepEqual(agents[0].agent.model.current(), {provider:'native',model:'base'});
+ assert.deepEqual(agents[1].agent.model.current(), {provider:'native',model:'base'});
+ assert.deepEqual(agents[2].agent.model.current(), target);
+});
+
+for (const failure of ['moved', 'exception', 'superseded']) test('metadata recheck invalidates only its own workspace hint: '+failure, {timeout:10000}, async t => {
+ const f = await fixture(t, {enabled:false, root:{provider:'recheck-offline',model:'old'}});
+ const {agent} = await f.create('recheck-'+failure, f.a);
+ let owner = 'a';
+ Object.defineProperty(f.wa, 'sessionIds', {configurable:true, get() {
+  if (owner === 'error') throw new Error('projection unavailable');
+  return owner === 'a' ? [agent.id] : [];
+ }});
+ Object.defineProperty(f.wb, 'sessionIds', {configurable:true, get:()=>owner === 'b' ? [agent.id] : []});
+ const started = Promise.withResolvers<void>();
+ const release = Promise.withResolvers<void>();
+ t.after(() => release.resolve());
+ class RecheckAdapter extends llm.LlmAdapter {
+  async resolveModel(provider:string, model:string) {
+   started.resolve(); await release.promise; return {provider,id:model,name:model};
+  }
+ }
+ f.ctx.llm.registerAdapter(['recheck-offline'], new RecheckAdapter());
+ f.config.enabled = true;
+ const pending = f.ctx.parallel('loader/volatile-update');
+ await started.promise;
+ const next = {provider:'policy',model:'new'};
+ if (failure === 'superseded') {
+  // Hold the old ticket inside its second proof while a new ticket proves B.
+  owner = 'unattached';
+  const pathStarted = Promise.withResolvers<void>();
+  const pathGate = Promise.withResolvers<void>();
+  t.after(() => pathGate.resolve());
+  const registry = f.ctx.workspaceRegistry;
+  t.mock.method(registry[symbols.original] ?? registry, 'resolveByPath', async () => {
+   pathStarted.resolve(); await pathGate.promise; throw new Error('old proof failed');
+  });
+  release.resolve(); await pathStarted.promise;
+  owner = 'b'; f.config.root = next;
+  await f.ctx.parallel('loader/volatile-update');
+  assert.deepEqual(agent.model.current(), next);
+  const manual = {provider:'human',model:'chosen'};
+  agent.model.select(manual);
+  pathGate.resolve(); await pending;
+  f.config.workspaceOverrides = [{workspaceId:f.wa.id,root:null}];
+  await f.ctx.parallel('loader/volatile-update');
+  assert.deepEqual(agent.model.current(), manual, 'A-only edit must leave the newer B ticket alone');
+ } else {
+  owner = failure === 'exception' ? 'error' : 'b';
+  release.resolve(); await pending;
+  assert.deepEqual(agent.model.current(), {provider:'native',model:'base'});
+  owner = 'b';
+  f.config.workspaceOverrides = [{workspaceId:f.wb.id,root:next}];
+  await f.ctx.parallel('loader/volatile-update');
+  assert.deepEqual(agent.model.current(), next, 'B-only edit must not be skipped using stale A');
+ }
 });
 
 test('accepted config updates existing live agents; enable after off is not lost; disable never restores a past choice',async t=>{

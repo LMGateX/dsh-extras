@@ -55,6 +55,9 @@ function coordinator(ctx: Context): Coordinator {
     };
     if (root[KEY])
         return root[KEY];
+    const published = new WeakMap<Participant, string>();
+    let publishCurrent: () => void;
+    const report = (value: ReasoningCapability) => { state.capability = value; publishCurrent(); };
     const state: Coordinator = {
         participants: new Set(), capability: { phase: 'disabled' },
         ready() {
@@ -80,22 +83,27 @@ function coordinator(ctx: Context): Coordinator {
             const waiting = state.storeError || (!!state.opening && !state.store) || (!state.store && canonicalCompactionRequired(root));
             const ambiguous = snapshot?.revision === 0 && (ambiguousSeeds(state) || legacyCompactionSeedStatus(root, snapshot)?.phase === 'conflict');
             const acceptedEnabled = snapshot ? snapshot.defaults.enabled || Object.values(snapshot.workspaceOverrides).some(p => p.enabled) : true;
+            const revision = snapshot?.revision;
             const selected = duplicates || waiting || ambiguous || !acceptedEnabled ? undefined
                 : enabled.find(p => p.options.module === 'compact-context') ?? enabled[0];
+            // Runtime ownership may change long after this executor was installed.
+            // Publish against the latest canonical revision, not the installation one.
+            publishCurrent = publish;
             if (selected !== state.selected) {
                 state.stop?.();
                 state.stop = undefined;
                 state.selected = selected;
                 state.capability = { phase: 'disabled' };
                 if (selected)
-                    state.stop = installCompactionReasoning(root, (callCtx, options) => capturePolicy(selected, callCtx, options), value => { state.capability = value; publish(); });
+                    state.stop = installCompactionReasoning(root, (callCtx, options) => capturePolicy(selected, callCtx, options), report);
             }
-            publish();
+            publishCurrent();
             function capturePolicy(selected: Participant, callCtx: Context, options: GenerateOptions): CompactionReasoningPolicy | Promise<CompactionReasoningPolicy> {
                 if (!state.store)
                     return selected.options.policy;
-                const captured = state.store.read();
-                if (Object.keys(captured.workspaceOverrides).length === 0)
+                const view = state.store.captureForRequest?.();
+                const captured = view ? view.snapshot : state.store.read();
+                if (view ? !view.hasOverrides : Object.keys(captured.workspaceOverrides).length === 0)
                     return captured.defaults;
                 if (typeof options.sessionId !== 'string')
                     return OFF;
@@ -106,7 +114,7 @@ function coordinator(ctx: Context): Coordinator {
             function publish(): void {
                 for (const p of state.participants) {
                     const common = { participating: p.options.policy.enabled, acceptedEnabled,
-                        ...(snapshot ? { revision: snapshot.revision } : {}), ...(p.legacyPolicy ? { legacyPolicy: p.legacyPolicy } : {}) };
+                        ...(revision !== undefined ? { revision } : {}), ...(p.legacyPolicy ? { legacyPolicy: p.legacyPolicy } : {}) };
                     let value: SharedCompactionStatus;
                     if (!p.options.policy.enabled)
                         value = { phase: 'disabled', ...common };
@@ -120,7 +128,11 @@ function coordinator(ctx: Context): Coordinator {
                         value = { ...state.capability, executor: selected?.options.module, ...common };
                     else
                         value = { phase: state.capability.phase === 'unavailable' ? 'unavailable' : 'standby', executor: selected?.options.module, ...common, ...(state.capability.reason ? { reason: state.capability.reason } : {}) };
-                    p.status(value);
+                    const key = JSON.stringify(value);
+                    if (published.get(p) !== key) {
+                        published.set(p, key);
+                        p.status(value);
+                    }
                 }
             }
         },

@@ -23,6 +23,8 @@ export interface NativeMigrationHost {
   handoverAcknowledged?(id: ModuleId, source: Source): boolean;
   /** Optional direct view of the running root module configuration (volatile refs unwrapped). */
   moduleConfig?(id: ModuleId): Values | undefined;
+  /** Authoritative live scalar when provided. Unknown is not a grant or a request for Loader fallback. */
+  moduleEnabled?(id: ModuleId): boolean | undefined;
   /** Internal journal-backed handoff, outside the profile writer lock; never part of status JSON. */
   onLegacyAdopted?(id: ModuleId, acceptedModuleConfig: Values, receipt: LegacyAdoptionReceipt): unknown;
   appReady?: { onReady(listener: () => void): () => void };

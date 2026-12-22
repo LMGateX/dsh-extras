@@ -1,6 +1,6 @@
 import type {Context} from '@deepseek-ai/cordis';
 import {resolveConfig,validateConfig,selectionFor,type ResolvedConfig} from './config.ts';
-import {resolveSessionIdentity,type SessionIdentity} from './workspace.ts';
+import {createSessionIdentityBatch,resolveSessionIdentity,type SessionIdentity} from './workspace.ts';
 import {participateCompaction,type SharedCompactionStatus} from '../../shared-compaction/index.ts';
 import {mountSharedCompactionRoutes} from '../../shared-compaction/routes.ts';
 import {mountLegacyCompactionSeed,adoptLegacyCompactionSeed} from '../../shared-compaction/legacy-seed.ts';
@@ -27,7 +27,7 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
  const requests=new WeakMap<object,number>();
  const pendingSelections=new WeakMap<object,Promise<void>>();
  const c=ctx as any;
- const applyAgent=(agent:any,config:ResolvedConfig,token:number,signal?:AbortSignal,previous?:ResolvedConfig):Promise<void>=>{
+ const applyAgent=(agent:any,config:ResolvedConfig,token:number,signal?:AbortSignal,previous?:ResolvedConfig,batch?:ReturnType<typeof createSessionIdentityBatch>):Promise<void>=>{
   if(!config.enabled) return Promise.resolve();
   const known=identities.get(agent);
   if(previous?.enabled&&known&&JSON.stringify(selectionFor(previous,known.workspaceId,known.descendant))===JSON.stringify(selectionFor(config,known.workspaceId,known.descendant)))return Promise.resolve();
@@ -41,8 +41,20 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
   try {
    const llm=agent.ctx.get('llm');
    if(!agent.model?.select || !llm?.resolveCallConfig) throw new Error('native model selection unavailable');
-   const identity=await resolveSessionIdentity(c,agent.id,signal);
-   if(!identity) throw new Error('native workspace provenance unavailable');
+   const resolve=async(expected?:SessionIdentity)=>{
+    try {
+     const value=await (batch ? batch(agent.id,signal) : resolveSessionIdentity(c,agent.id,signal));
+     if(!value || (expected && (value.workspaceId!==expected.workspaceId || value.rootSessionId!==expected.rootSessionId || value.descendant!==expected.descendant)))
+      throw new Error('native workspace provenance unavailable or changed');
+     return value;
+    } catch(error) {
+     // A failed proof invalidates the unrelated-edit shortcut, but only for its own ticket.
+     if(requests.get(agent)===request) identities.delete(agent);
+     throw error;
+    }
+   };
+   const identity=await resolve();
+   if(!live || token!==generation || requests.get(agent)!==request || signal?.aborted) return;
    identities.set(agent,identity);
    const next=selectionFor(config,identity.workspaceId,identity.descendant);
    // Revalidate the exact target after native metadata awaits, not an unrelated global revision.
@@ -50,6 +62,8 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
    if(!next) return;
    // The native query validates exact provider/model/effort. Do not persist an adapter default.
    await llm.resolveCallConfig(next,signal);
+   if(!live || token!==generation || requests.get(agent)!==request || signal?.aborted) return;
+   await resolve(identity);
    if(!live || token!==generation || requests.get(agent)!==request || selectionRevision()!==beforeRevision || !stillRequested() || signal?.aborted || c.get('agents')?.get(agent.id)!==agent || JSON.stringify(agent.model.current())!==before) return;
    agent.model.select(next);
   } catch {
@@ -61,7 +75,11 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
  const refresh=async(previous?:ResolvedConfig)=>{
   const token=generation; const config=accepted;
   state.modelPolicy=!config.enabled ? {phase:'disabled'} : c.get('agents') && c.get('workspaceRegistry') && c.get('llm') ? {phase:'active'} : {phase:'unavailable',reason:'native agent, workspace or LLM service unavailable'};
-  if(config.enabled) await Promise.all((c.get('agents')?.list() ?? []).map((agent:any)=>applyAgent(agent,config,token,undefined,previous)));
+  if(config.enabled){
+   const agents=c.get('agents')?.list() ?? [];
+   const batch=agents.length>1 ? createSessionIdentityBatch(c) : undefined;
+   await Promise.all(agents.map((agent:any)=>applyAgent(agent,config,token,undefined,previous,batch)));
+  }
  };
  c.on('agent/created',async({agent,signal,source}:any)=>{
   // Default mode never guesses who authored an existing durable native choice.

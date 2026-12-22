@@ -39,6 +39,8 @@ export class GoalWaitGate {
     if (this.#stopping) return
     try {
       const goal = this.#ctx.goals.get(agent)
+      // Neither a hold nor a human override survives a cleared goal.
+      if (goal === undefined) return this.forget(agent)
       if (this.#hasLiveWork(agent)) this.#hold(agent, goal)
       else this.#release(agent, goal)
     } catch (error) {

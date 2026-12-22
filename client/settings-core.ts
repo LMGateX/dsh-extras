@@ -412,6 +412,7 @@ export function createSettingsView(
     const metadata = record(value.metadata);
     const runtime = remote ?? (value.status ?? metadata.status ?? metadata) as SettingsStatus;
     const report = runtime?.report ?? value.report;
+    const reportText = React.useMemo(() => report === undefined ? undefined : JSON.stringify(report, null, 2), [report]);
     const upgrade = remote?.pendingUpgrade;
     return h(CollapseProvider, null, h('div', { 'data-extras-settings': '', 'data-package': descriptor.packageName },
       h('style', null, SETTINGS_CSS),
@@ -425,7 +426,7 @@ export function createSettingsView(
       h(CollapseActions, { t }),
       h('div', { className: 'extras-module-list' },
         ...descriptor.moduleIds.map(id => h(ModuleSection, { key: id, root, id, runtime, liveRuntime: remote }))),
-      report !== undefined && h('details', null, h('summary', null, t("Migration report", "迁移报告")), h('pre', null, JSON.stringify(report, null, 2)))));
+      report !== undefined && h('details', null, h('summary', null, t("Migration report", "迁移报告")), h('pre', null, reportText))));
   }
   function PageEditor({ form, status }: { form: ConfigPageForm; status?: SettingsStatusStore }) {
     const [adapter] = React.useState(() => createPageFormAdapter(form, accepted));

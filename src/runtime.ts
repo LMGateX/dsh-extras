@@ -37,13 +37,17 @@ export function createExtrasPlugin(distribution: Distribution) {
       let unsubscribe = () => {};
       const root = ctx as unknown as Record<string, any>;
       const moduleConfig = (id: ModuleId) => plain<Record<string, unknown>>(config.modules?.[id] ?? {});
+      const moduleEnabled = (id: ModuleId) => plain<boolean | undefined>(config.modules?.[id]?.enabled);
+      const enabledSetting = (id: ModuleId) => {
+        const enabled = moduleEnabled(id);
+        return enabled === undefined ? moduleDefaultEnabled(id) : enabled === true;
+      };
       const retains = (id: ModuleId, current: RunningModule | undefined) => current !== undefined &&
         !current.continuityLost && current.fiber.state === 2 &&
         controller.mayRetainCurrent(id) && current.fingerprint === JSON.stringify(moduleConfig(id));
       for (const id of distribution.moduleIds) distribution.modulePlugins[id]?.mountSettings?.(ctx, distribution.name, () => {
         if (closed) return false;
-        const enabled = moduleConfig(id).enabled;
-        return (enabled === undefined ? moduleDefaultEnabled(id) : enabled === true)
+        return enabledSetting(id)
           && controller?.state().modules[id]?.ready === true && statuses[id]?.phase === 'active';
       }, () => moduleConfig(id));
       const get = (name: string) => ctx.get(name);
@@ -69,6 +73,7 @@ export function createExtrasPlugin(distribution: Distribution) {
         on: (event: string, listener: (...args: any[]) => void) => (ctx.on as any)(event, listener),
         logger: log,
         moduleConfig,
+        moduleEnabled,
         runningDistribution: () => {
           if (closed || !loadedDir || !distribution.releasedVersion || ctx.fiber.state !== 2) return;
           const entries = [...root.loader.entries()].filter(entry => entry.options.id === distribution.name && entry.options.name === distribution.name);
@@ -260,7 +265,7 @@ export function createExtrasPlugin(distribution: Distribution) {
             ...diagnostics(id),
             ...state.modules[id], ...statuses[id],
             ready: (state.modules[id]?.ready === true || retains(id, scopes.get(id))) && statuses[id]?.phase === 'active',
-            enabled: moduleConfig(id).enabled === undefined ? moduleDefaultEnabled(id) : moduleConfig(id).enabled === true,
+            enabled: enabledSetting(id),
           }])),
           report: state.report,
           browserReloadAfter: state.report?.browserReloadAfter,

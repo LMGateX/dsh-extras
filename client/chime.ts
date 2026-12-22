@@ -67,8 +67,8 @@ export function createChimeAdapter(React: ReactRuntime) {
     }): boolean {
       return !input.running
         && input.liveJobs === 0
-        && input.liveChildren === 0
         && (input.failed === true || input.goalPhase !== 'active')
+        && input.liveChildren === 0
     }
 
     /**
@@ -118,8 +118,10 @@ export function createChimeAdapter(React: ReactRuntime) {
       dispose(): void
     } {
       interface Tracked {
-        /** Last observed running state (undefined until the first observation). */
-        running: boolean | undefined
+        /** Last catalog pass containing this top-level id. */
+        generation: number
+        /** Last observed running state. */
+        running: boolean
         /** Last observed goal phase. */
         phase: string | null
         /** Whether this session has been seen running since the page loaded. */
@@ -134,25 +136,26 @@ export function createChimeAdapter(React: ReactRuntime) {
         timer: unknown
         /** Whether a job-roster subscription is held. */
         watched: boolean
-        /** Latest observation, kept so the debounced check reads fresh numbers. */
-        observation: { running: boolean; liveJobs: number; liveChildren: number; goalPhase: string | null }
+        /** Presence, not a count: one owned live job is enough to hold a ring. */
+        liveJob: boolean
         /** Human-facing label, so the banner can name the session. */
         title: string
       }
 
       let disposed = false
       const tracked = new Map<string, Tracked>()
+      let generation = 0
 
       /** The attached roster source; absent when the deployment mounts no job controller. */
       let roster: JobsService | undefined
 
-      /** Latest snapshot of the attached roster source. */
-      let rosterSnapshot: JobsSnapshot | undefined
+      /** Keep only row arrays, not the job service's output observations. */
+      let rosterRows: JobsSnapshot['rows'] = {}
 
       /** Release handle of the roster subscription held per watched session. */
       const releases = new Map<string, () => void>()
 
-      /** The last catalog seen, so a roster frame can re-run the same pass. */
+      /** Latest catalog for lazy child checks. */
       let lastCatalog: SessionListSnapshot = { ids: [], byId: {} }
 
       /** Pending-interaction keys already observed, per top-level session. */
@@ -191,39 +194,11 @@ export function createChimeAdapter(React: ReactRuntime) {
       /** The question ring currently playing, kept so a matching clear can stop it. */
       let activeQuestion: { sessionId: string; key: string; ring: unknown } | undefined
 
-      /** Live jobs owned by one session (an unowned job is visible to every roster). */
-      function liveJobsOf(sessionId: string): number {
-        const rows = rosterSnapshot?.rows?.[sessionId]
-        if (rows === undefined) return 0
-        let live = 0
-        for (const job of rows) {
-          if (job.owner !== sessionId) continue
-          if (LIVE_JOB.includes(String(job.status))) live += 1
-        }
-        return live
-      }
-
-      /**
-       * Whether two roster snapshots carry the same per-session rows.
-       *
-       * The job model rebuilds the snapshot object on every change — including
-       * per-job output observations that only touch `observed` — but it keeps
-       * each session's row ARRAY reference until that session's roster actually
-       * changes. Comparing those references lets the watcher skip a catalog pass
-       * for output-only frames.
-       *
-       * @param left - the rows of the previous snapshot.
-       * @param right - the rows of the incoming snapshot.
-       * @returns true when no session's roster moved.
-       */
-      function sameRosterRows(left: JobsSnapshot['rows'], right: JobsSnapshot['rows']): boolean {
-        if (left === right) return true
-        const keys = Object.keys(left)
-        if (keys.length !== Object.keys(right).length) return false
-        for (const key of keys) {
-          if (left[key] !== right[key]) return false
-        }
-        return true
+      /** Only owned jobs hold the chime. Unowned jobs appear in every roster. */
+      function hasLiveJob(sessionId: string): boolean {
+        const jobs = rosterRows[sessionId]
+        return Array.isArray(jobs) && jobs.some((job: JobRow) =>
+          job.owner === sessionId && LIVE_JOB.includes(String(job.status)))
       }
 
       /** Running direct children per parent, built once per catalog snapshot on demand. */
@@ -335,16 +310,76 @@ export function createChimeAdapter(React: ReactRuntime) {
         }
       }
 
+      // Only idle subscriptions without live jobs expire. One timer covers all
+      // tails; removing the earliest may cause one harmless early recheck.
+      const tails = new Map<string, number>()
+      let tailTimer: unknown
+      let wakeAt = Infinity
+
+      function armTail(deadline: number, now: number): void {
+        if (deadline >= wakeAt) return
+        if (tailTimer !== undefined) deps.clearTimer(tailTimer)
+        wakeAt = deadline
+        tailTimer = deps.setTimer(() => {
+          tailTimer = undefined
+          wakeAt = Infinity
+          if (disposed) return
+          const time = deps.now()
+          let next = Infinity
+          for (const [id, until] of tails) {
+            if (time < until) next = Math.min(next, until)
+            else unwatch(id)
+          }
+          armTail(next, time)
+        }, deadline - now)
+      }
+
+      function cancelTail(sessionId: string): void {
+        if (!tails.delete(sessionId) || tails.size !== 0) return
+        if (tailTimer !== undefined) deps.clearTimer(tailTimer)
+        tailTimer = undefined
+        wakeAt = Infinity
+      }
+
       /** Release one session's roster subscription, if it holds one. */
       function unwatch(sessionId: string): void {
+        cancelTail(sessionId)
         const release = releases.get(sessionId)
         if (release === undefined) return
         releases.delete(sessionId)
+        const state = tracked.get(sessionId)
+        if (state !== undefined) state.watched = false
         try {
           release()
         } catch {
           // The stream is already gone; nothing to release.
         }
+      }
+
+      function syncWatch(id: string, state: Tracked, now: number): void {
+        if (roster === undefined) return
+        const busy = state.running || state.liveJob
+        const deadline = state.lastBusyAt + WATCH_TAIL_MS
+        if (!busy && now >= deadline) {
+          if (state.watched) unwatch(id)
+          return
+        }
+        if (!state.watched) state.watched = watch(id)
+        if (!state.watched || busy) cancelTail(id)
+        else {
+          tails.set(id, deadline)
+          armTail(deadline, now)
+        }
+      }
+
+      /** Catalog notifications never need to rescan an existing job roster. */
+      function refreshJobs(id: string, now: number): void {
+        const state = tracked.get(id)
+        if (state === undefined) return
+        state.liveJob = hasLiveJob(id)
+        if (state.running) state.lastBusyAt = now
+        syncWatch(id, state, now)
+        if (!state.running && (state.sawBusy || state.errorPending)) schedule(id)
       }
 
       /**
@@ -360,30 +395,34 @@ export function createChimeAdapter(React: ReactRuntime) {
       function attachRoster(service: JobsService): () => void {
         let attached = true
         roster = service
-        rosterSnapshot = service.state.getSnapshot()
-        let rows = rosterSnapshot.rows
+        rosterRows = service.state.getSnapshot().rows
         const stop = service.state.subscribe(() => {
-          const snapshot = service.state.getSnapshot()
-          rosterSnapshot = snapshot
-          // Output observations notify this same source without moving any
-          // session's roster; a full catalog pass per output frame is waste.
-          if (sameRosterRows(rows, snapshot.rows)) return
-          rows = snapshot.rows
-          update(lastCatalog)
+          if (disposed || !attached) return
+          const previous = rosterRows
+          const rows = service.state.getSnapshot().rows
+          rosterRows = rows
+          if (previous === rows) return
+          // Output frames share row arrays. Diff both directions: a missing
+          // key also settles work, even when another owner replaced it.
+          const now = deps.now()
+          for (const id of Object.keys(rows)) {
+            if (previous[id] !== rows[id]) refreshJobs(id, now)
+          }
+          for (const id of Object.keys(previous)) {
+            if (!Object.hasOwn(rows, id)) refreshJobs(id, now)
+          }
         })
-        update(lastCatalog)
+        const now = deps.now()
+        for (const id of tracked.keys()) refreshJobs(id, now)
         return () => {
           if (!attached) return
           attached = false
           stop()
           roster = undefined
-          rosterSnapshot = undefined
-          for (const [sessionId, state] of tracked) {
-            if (!state.watched) continue
-            state.watched = false
-            unwatch(sessionId)
-          }
-          update(lastCatalog)
+          rosterRows = {}
+          for (const id of releases.keys()) unwatch(id)
+          const now = deps.now()
+          for (const id of tracked.keys()) refreshJobs(id, now)
         }
       }
 
@@ -421,9 +460,13 @@ export function createChimeAdapter(React: ReactRuntime) {
         if (state === undefined) return
         state.timer = undefined
         if (state.notified) return
-        state.observation.liveChildren = liveChildrenOf(sessionId, childrenIndex())
         const failed = state.errorPending
-        if (!isSettled({ ...state.observation, failed })) return
+        // isSettled checks running, jobs and active goals before reading the
+        // lazy child count. All candidates in this snapshot share one index.
+        if (!isSettled({
+          running: state.running, liveJobs: Number(state.liveJob), goalPhase: state.phase, failed,
+          get liveChildren() { return liveChildrenOf(sessionId, childrenIndex()) },
+        })) return
         state.notified = true
         deps.ring(failed ? 'error' : 'done', { id: sessionId, title: state.title })
       }
@@ -543,8 +586,7 @@ export function createChimeAdapter(React: ReactRuntime) {
         const state = tracked.get(sessionId)
         if (state === undefined) return
         state.errorPending = true
-        const idle = !state.observation.running
-          && liveJobsOf(sessionId) === 0
+        const idle = !state.running && !state.liveJob
           && liveChildrenOf(sessionId, childrenIndex()) === 0
         if (idle) schedule(sessionId)
       }
@@ -581,7 +623,8 @@ export function createChimeAdapter(React: ReactRuntime) {
         if (disposed) return
         lastCatalog = sessions
         const now = deps.now()
-        const seen = new Set<string>()
+        generation += 1
+        let count = 0
         for (const sessionId of sessions.ids) {
           const row = sessions.byId[sessionId]
           if (row === undefined) continue
@@ -589,45 +632,39 @@ export function createChimeAdapter(React: ReactRuntime) {
           // chime of their own. Classification is `origin`, not `parentId`: an
           // ordinary fork can keep its source id and still be a top-level run.
           if (isSubagent(row)) continue
-          seen.add(sessionId)
+          count += 1
           let state = tracked.get(sessionId)
-          const first = state === undefined
-          if (state === undefined) {
-            state = {
-              running: undefined, phase: null, sawBusy: false, notified: false, errorPending: false,
-              lastBusyAt: 0, timer: undefined, watched: false, title: titleOf(row),
-              observation: { running: false, liveJobs: 0, liveChildren: 0, goalPhase: null },
-            }
-            tracked.set(sessionId, state)
-          }
-
           const running = row.running === true
           const phase = phaseOf(row)
-          state.title = titleOf(row)
-          // Mutated in place: the object is private to the watcher, and a pass
-          // runs once per catalog notification batch (the notifier microtask-batches
-          // host frames). The child index is deliberately not built here.
-          state.observation.running = running
-          state.observation.liveJobs = liveJobsOf(sessionId)
-          state.observation.goalPhase = phase
-          if (running) state.lastBusyAt = now
-
-          // The job roster is subscribed only while the session looks alive (or
-          // was a moment ago), so an instance with hundreds of idle sessions opens
-          // no streams at all.
-          const wantsWatch = running || state.observation.liveJobs > 0 || now - state.lastBusyAt < WATCH_TAIL_MS
-          if (wantsWatch && !state.watched) state.watched = watch(sessionId)
-          else if (!wantsWatch && state.watched) {
-            state.watched = false
-            unwatch(sessionId)
+          const title = titleOf(row)
+          if (state === undefined) {
+            // Seed an idle baseline silently; existing jobs still hold a watch.
+            state = {
+              generation, running, phase, title, sawBusy: running, notified: false, errorPending: false,
+              lastBusyAt: running ? now : -Infinity, timer: undefined, watched: false, liveJob: hasLiveJob(sessionId),
+            }
+            tracked.set(sessionId, state)
+            syncWatch(sessionId, state, now)
+            continue
           }
 
-          if (first) {
-            // A page that loads while a session is already idle must not ring for
-            // it: the first observation only seeds the baseline.
-            state.running = running
-            state.phase = phase
-            state.sawBusy = running
+          state.generation = generation
+          state.title = title
+          if (running) state.lastBusyAt = now
+          const previousRunning = state.running
+          const previousPhase = state.phase
+          state.running = running
+          state.phase = phase
+          // Retry failed watches and expire overdue tails on the next frame
+          // even when the browser throttles timers in a background tab.
+          if (roster !== undefined) {
+            const wantsWatch = running || state.liveJob || now < state.lastBusyAt + WATCH_TAIL_MS
+            if (running !== previousRunning || wantsWatch !== state.watched) syncWatch(sessionId, state, now)
+          }
+          // The host may rebuild every row. Compare values, not identity; an
+          // unchanged idle parent can still settle after a child-only change.
+          if (running === previousRunning && phase === previousPhase) {
+            if (!running && !state.notified && (state.sawBusy || state.errorPending)) schedule(sessionId)
             continue
           }
 
@@ -635,7 +672,7 @@ export function createChimeAdapter(React: ReactRuntime) {
           // mark and any pending failure belong to the previous stretch. Merely
           // still running is NOT a new stretch — clearing here on every running
           // frame is what let a blocked-while-running goal ring "done" later.
-          const rising = running && state.running !== true
+          const rising = running && !previousRunning
           if (rising) {
             state.sawBusy = true
             state.notified = false
@@ -652,7 +689,7 @@ export function createChimeAdapter(React: ReactRuntime) {
           // A blocked goal is a stop in its own right and rings at once. The
           // ring marks this stretch notified, so the debounce cannot follow it
           // with a second "done" while the same stretch winds down.
-          if (phase === 'blocked' && state.phase !== 'blocked' && state.phase !== null && !state.notified) {
+          if (phase === 'blocked' && previousPhase !== 'blocked' && previousPhase !== null && !state.notified) {
             deps.ring('blocked', { id: sessionId, title: state.title })
             state.notified = true
             if (state.timer !== undefined) {
@@ -660,12 +697,14 @@ export function createChimeAdapter(React: ReactRuntime) {
               state.timer = undefined
             }
           }
-          state.phase = phase
 
-          if (!running && !state.notified && state.sawBusy) schedule(sessionId)
-          state.running = running
+          if (!running && !state.notified && (state.sawBusy || state.errorPending)) schedule(sessionId)
         }
-        for (const [sessionId, state] of tracked) if (!seen.has(sessionId)) forget(sessionId, state)
+        // ids is unique; comparing against the post-insert size catches even
+        // equal-size replacements without allocating a Set for every batch.
+        if (count !== tracked.size) {
+          for (const [id, state] of tracked) if (state.generation !== generation) forget(id, state)
+        }
       }
 
       return { update, attachRoster, attachUiSession, attachRemote, reportError, dispose() {
@@ -772,7 +811,10 @@ export function createChimeAdapter(React: ReactRuntime) {
     /** Decode one embedded data URL into raw bytes. */
     function decodeBase64(data: string): ArrayBuffer {
       const comma = data.indexOf(',')
-      const binary = atob(comma >= 0 ? data.slice(comma + 1) : data)
+      const encoded = comma >= 0 ? data.slice(comma + 1) : data
+      const bytesCtor = Uint8Array as typeof Uint8Array & { fromBase64?(value: string): Uint8Array<ArrayBuffer> }
+      if (bytesCtor.fromBase64) return bytesCtor.fromBase64(encoded).buffer
+      const binary = atob(encoded)
       const bytes = new Uint8Array(binary.length)
       for (let i = 0; i < binary.length; i += 1) bytes[i] = binary.charCodeAt(i)
       return bytes.buffer
@@ -789,6 +831,7 @@ export function createChimeAdapter(React: ReactRuntime) {
       let context: AudioContext | undefined
       let stopCurrent: (() => void) | undefined
       const buffers = new Map<string, AudioBuffer>()
+      const decoding = new Map<string, Promise<AudioBuffer>>()
 
       function ensure(): AudioContext | undefined {
         if (disposed) return undefined
@@ -824,6 +867,7 @@ export function createChimeAdapter(React: ReactRuntime) {
           generation += 1
           stopCurrent?.()
           buffers.clear()
+          decoding.clear()
           void context?.close().catch(() => {})
           context = undefined
         },
@@ -864,11 +908,19 @@ export function createChimeAdapter(React: ReactRuntime) {
               if (disposed || token !== generation) { resolve(); return }
               let buffer = buffers.get(id)
               if (buffer === undefined) {
+                // Share work only within this AudioContext. Generation still owns playback.
+                let pending = decoding.get(id)
                 try {
-                  buffer = await audio.decodeAudioData(decodeBase64(spec.data))
+                  if (!pending) {
+                    pending = audio.decodeAudioData(decodeBase64(spec.data))
+                    decoding.set(id, pending)
+                  }
+                  buffer = await pending
                 } catch {
                   resolve()
                   return
+                } finally {
+                  if (decoding.get(id) === pending) decoding.delete(id)
                 }
                 if (disposed || token !== generation) { resolve(); return }
                 buffers.set(id, buffer)

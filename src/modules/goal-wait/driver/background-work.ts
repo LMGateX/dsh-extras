@@ -55,10 +55,7 @@ export function createBackgroundPolicy(ctx: Context, source: BackgroundConfigSou
     // for the next registration, the one direction a hold must never go.
     counts.all = Math.max(0, counts.all + delta)
     if (event.job.kind === 'subagent') counts.subagent = Math.max(0, counts.subagent + delta)
-    // Nothing left to count: drop the owner instead of retaining a zero entry
-    // for every session that ever ran one job. A later registration re-seeds
-    // from the registry the next time this owner is asked about.
-    if (counts.all === 0 && counts.subagent === 0 && owner !== undefined) liveJobs.delete(owner)
+    // Zero is an exact answer too. Retirement of the live owner invalidates it.
   }
   /**
    * How many live jobs this policy counts for one owner.
@@ -99,6 +96,9 @@ export function createBackgroundPolicy(ctx: Context, source: BackgroundConfigSou
         for (const agent of new Set(agents)) if (ctx.agents.get(agent.id) === agent) wake(agent)
       })
       stops.push((ctx.on as any)('loader/volatile-update', () => notify(ctx.agents.list()), { global: true }))
+      // Keep zero seeds for cheap repeat checks, but never across live agents
+      // reusing an owner id. A subsequent decision will seed from Jobs again.
+      stops.push(ctx.on('agent/disposed', ({ agent }): undefined => { liveJobs.delete(agent.id) }))
       {
         stops.push(ctx.jobs.events.subscribe({owners: 'all'}, event => {
           if (closed || !('job' in event) || event.job.owner === undefined || !JOB_LIFECYCLE.has(event.type)) return

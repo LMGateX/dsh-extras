@@ -1,5 +1,5 @@
 // Disposable exact-rc.4 integration test. The running archive contains the code under test.
-// node test/release/upgrade-running-extras.mjs RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ]
+// node test/release/upgrade-running-extras.mjs RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ | --manager-from PUBLISHED_TGZ]
 // Use --allow-late-status only to reproduce the behavioral regression against an unpatched archive.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -142,6 +142,41 @@ async function launch({ anchor, cli, caseName, oldVersion, installedVersion, nex
       const withoutRetry = { calls: 1, completed: ['completed'], retryCodes: [], replies: [] };
       await turn(caseName === 'upgrade' ? 'original running generation' : caseName === 'conflict' ? 'fresh installed generation' : firstEnable ? 'fresh generation with Retry initially disabled' : caseName, firstEnable ? withoutRetry : withRetry);
       if (!nextArchive) return; // A cold-upgrade probe exits fully before the parent installs anything.
+      if (caseName === 'manager') {
+        // Exercise the same native manager used by the plugin_manager tool, not an offline file replacement.
+        const manager = ctx.get('pluginManager');
+        assert.ok(manager && ctx.get('hmr'), 'live replacement requires native HMR');
+        const id = (await manager.listPlugins()).find(row => row.moduleName === rowId)?.entryId;
+        assert.ok(id);
+        const original = entry(rowId).fiber;
+        const previousCallback = original.runtime.callback;
+        const patchPath = join(process.env.DSH_PROFILE_DIR, 'cordis.patch.yml');
+        const patchBytes = await sha(patchPath);
+        const apply = async (operation, change) => {
+          const result = await change;
+          console.log(JSON.stringify({ label: operation, application: result.application, reason: result.restartReason, code: result.error?.code }));
+          assert.equal(result.application, 'applied', operation + ': ' + (result.error?.message ?? result.restartReason ?? 'not applied'));
+        };
+        await apply('remove previous bundle', manager.removeBundle(rowId));
+        assert.equal((await manager.listPlugins()).some(row => row.entryId === id), false);
+        assert.equal(original.uid, null, 'the old owner must actually be disposed');
+        await status(s => s.code === 404, 'old status route still present');
+        await apply('install verified tarball', manager.installBundle(nextArchive));
+        assert.equal((await installed()).version, installedVersion);
+        assert.equal((await manager.listPlugins()).find(row => row.entryId === id)?.enabled, true);
+        assert.notEqual(entry(rowId).fiber, original);
+        assert.notEqual(entry(rowId).fiber.runtime.callback, previousCallback, 'old code must not survive a reported reload');
+        assert.equal(runtimeVersion(), installedVersion);
+        assert.equal(await sha(patchPath), patchBytes, 'replacing the package must not mutate the profile patch');
+        // Native selection appends the reinstalled bundle; no sibling may move relative to another.
+        assert.deepEqual((await profileManifest()).dsh.profile.bundles, [...selected.filter(name => name !== rowId), rowId]);
+        assert.deepEqual(retryOverride(), retry(true));
+        const replacement = await status(ready, 'new owner after manager replacement');
+        assert.equal(replacement.pendingUpgrade, undefined);
+        await editor.edit(entry('agent-loop'), raw => ({ ...raw, maxParallelToolCalls: 4 }));
+        await turn('manager replacement after a configuration save', withRetry);
+        return;
+      }
       await run(process.execPath, [cli, ...addArgs(nextArchive, true)], { timeout: 90_000 });
       assert.equal((await installed()).version, installedVersion);
       assert.equal(runtimeVersion(), oldVersion, 'the existing process must keep its old native resolution');
@@ -188,15 +223,16 @@ async function launch({ anchor, cli, caseName, oldVersion, installedVersion, nex
 
 const cleanupMarker = 'extras-release-running-upgrade-';
 async function main([graph, runningArchive, peerArchive, ...options]) {
-  const coldIndex = options.indexOf('--cold-from');
+  const managerMode = options.includes('--manager-from');
+  const coldIndex = options.indexOf(managerMode ? '--manager-from' : '--cold-from');
   let coldArchive;
   if (coldIndex >= 0) {
     const [, file] = options.splice(coldIndex, 2);
-    assert.ok(file, '--cold-from requires the published combined archive path');
+    assert.ok(file, 'upgrade mode requires the published combined archive path');
     coldArchive = resolve(file);
   }
   assert.ok(graph && runningArchive && peerArchive && options.every(value => ['--manual-migration', '--allow-late-status'].includes(value)) && new Set(options).size === options.length,
-    'expected RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ] [--allow-late-status]');
+    'expected RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ | --manager-from PUBLISHED_TGZ] [--allow-late-status]');
   const auto = !options.includes('--manual-migration');
   const strictIdle = !options.includes('--allow-late-status');
   [graph, runningArchive, peerArchive] = [graph, runningArchive, peerArchive].map(file => resolve(file));
@@ -281,6 +317,13 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
       for (const line of output.split('\n').filter(line => line.startsWith('{"label":'))) console.log(line);
     }
     if (published) {
+      if (managerMode) {
+        probe({ caseName: 'manager', oldVersion: published.version, installedVersion: base.version, nextArchive: runningArchive });
+        probe({ caseName: 'restart after manager upgrade', oldVersion: base.version });
+        assert.deepEqual(await digests(), originalDigests);
+        console.log(JSON.stringify({ test: 'native-manager-upgrade', nativeVersion, auto, archive: base.version, from: published.version, status: 'passed' }));
+        return;
+      }
       probe({ caseName: 'published before cold upgrade', oldVersion: published.version });
       native(addArgs(runningArchive, true));
       probe({ caseName: 'candidate after cold upgrade', oldVersion: base.version });

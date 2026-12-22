@@ -34,12 +34,14 @@ test('native compaction inherits canonical defaults for a legal prototype-like w
         workspaceForSession: sessionId => WorkspaceId(sessionId === 'inheritor-session' ? 'toString' : 'another'),
     }, () => {});
     await participant.ready;
+    const publicRead = t.mock.method(store, 'read');
     for (const sessionId of ['inheritor-session', 'custom-session']) {
         const request = { provider: 'route', model: 'model', messages: [], purpose: 'compaction', sessionId } as unknown as GenerateOptions;
         for await (const _ of ctx.llm.stream(request)) {}
     }
     assert.deepEqual(seen.map(options => options.reasoningEffort), ['canonical-default', 'other-workspace']);
     assert.equal(seen.length, 2, 'one native dispatch per compaction request');
+    assert.equal(publicRead.mock.callCount(), 0, 'no full public snapshot clones on the request path');
     assert.deepEqual(store.read(), { revision: 1, defaults: fixed('canonical-default'), workspaceOverrides: { another: fixed('other-workspace') } });
     participant.dispose();
 });
@@ -97,4 +99,26 @@ test('inconsistent initial legacy seeds fail closed until an explicit canonical 
     assert.equal(b.phase, 'active');
     compact.dispose();
     model.dispose();
+});
+
+test('same executor publishes the newest revision once per transition across native LLM reload', async t => {
+    const ctx = new Context();
+    t.after(() => ctx.fiber.dispose());
+    (await nativeProfileFixture(t)).provide(ctx);
+    const llm = ctx.plugin(LlmRuntime); await llm.await();
+    await ctx.plugin(Storage).await();
+    await ctx.plugin(Json, { root: await mkdtemp(join(tmpdir(), 'shared-reload-')) }).await();
+    await ctx.plugin(Domain, { backend: 'json' }).await();
+    const store = await openSharedCompactionStore(ctx);
+    const seen: Array<[string, number | undefined]> = [];
+    const handle = participateCompaction(ctx, { module: 'compact-context', policy: fixed('initial') },
+        status => seen.push([status.phase, status.revision]));
+    await handle.ready;
+    seen.length = 0;
+    await store.write({ expectedRevision: 1, defaults: fixed('new'), workspaceOverrides: {} });
+    handle.update(fixed('initial'));
+    await llm.dispose();
+    await ctx.plugin(LlmRuntime).await();
+    assert.deepEqual(seen, [['active', 2], ['unavailable', 2], ['active', 2]]);
+    handle.dispose();
 });

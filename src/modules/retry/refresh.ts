@@ -94,6 +94,8 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
     }, { prepend: true });
 
     scope.on('session/event', (session, event) => {
+      if (event.type !== 'step/start' && event.type !== 'step/end' && event.type !== 'turn/end'
+        && event.type !== 'llm/retry' && event.type !== 'llm/retry-started') return;
       const agent = scope.agents.get(session.id);
       if (!agent || agent.session !== session || !session.isOwnSeq(event.seq) || event.seq >= session.seq) return;
       const current = steps.get(agent);
@@ -108,7 +110,6 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       }
       const awaiting = current.awaiting;
       if (!attached || !live || !awaiting || event.seq < awaiting.from || current.signal.aborted) return;
-      if (event.type !== 'llm/retry' && event.type !== 'llm/retry-started') return;
       const data = event.data;
       if (data.turn !== current.turn || data.step !== current.step) return;
       if (event.type === 'llm/retry') {
@@ -148,23 +149,28 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       try {
         const action = await next();
         const active = () => attached && live && !signal.aborted && steps.get(agent) === current && current.awaiting === awaiting;
-        if (action?.kind === 'retry' && active() && awaiting.started && !awaiting.invalid
-          && await committedRetryPair(agent.session, awaiting) && active()) {
-          const policy = readPolicy();
-          if (policy.mode !== 'time' || !enabledFor(policy, provider)) current.clock = undefined;
-          const matches = (p: Policy) => enabledFor(p, provider) && matchesError(p, failure, upstream);
-          if (!matches(policy) || policy.mode === 'off') return action;
-          if (policy.mode === 'time' && current.strategy !== 'compact') {
+        if (action?.kind === 'retry' && active() && awaiting.started && !awaiting.invalid) {
+          const candidate = () => {
+            const policy = readPolicy();
+            const enabled = enabledFor(policy, provider);
+            if (policy.mode !== 'time' || !enabled) current.clock = undefined;
+            return enabled && matchesError(policy, failure, upstream) ? policy.mode : undefined;
+          };
+          // A post-backoff miss can veto proof work, never authorize an effect.
+          if (!candidate() || !await committedRetryPair(agent.session, awaiting) || !active() || awaiting.invalid) return action;
+          const mode = candidate();
+          if (mode === 'time' && current.strategy !== 'compact') {
             current.strategy = 'time';
             current.clock = { provider, iso: new Date(Date.now()).toISOString() };
-          } else if (policy.mode === 'compact' && current.strategy === undefined && !compactions.has(agent)) {
+          } else if (mode === 'compact' && current.strategy === undefined && !compactions.has(agent)) {
             current.strategy = 'compact';
             const abort = new AbortController();
             const workSignal = AbortSignal.any([signal, abort.signal, AbortSignal.timeout(60_000)]);
             const admitted = () => {
               const accepted = readPolicy();
               return attached && current.awaiting === awaiting && !awaiting.invalid && steps.get(agent) === current
-                && scope.agents.get(agent.session.id) === agent && accepted.mode === 'compact' && matches(accepted);
+                && scope.agents.get(agent.session.id) === agent && accepted.mode === 'compact'
+                && enabledFor(accepted, provider) && matchesError(accepted, failure, upstream);
             };
             // Set ownership before the first possible await or disposal callback.
             const settled = Promise.resolve().then(() => {

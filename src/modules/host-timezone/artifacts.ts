@@ -37,32 +37,58 @@ function requireHostTimeZone(timeZone: string): void {
   }
 }
 
-/** Prepare only an audited native artifact using a host-derived zone, never a user fixed-zone setting. */
-export function prepareArtifact(id: string, source: string, version: string, timeZone: string, sourceEpoch: string): PreparedArtifact {
+export interface VerifiedArtifact {
+  readonly id: string;
+  readonly source: string;
+  readonly fingerprint: string;
+  prepare(timeZone: string, sourceEpoch: string): PreparedArtifact;
+}
+
+export function verifySourceIdentity(timeZone: string, sourceEpoch: string): void {
+  requireHostTimeZone(timeZone);
+  if (typeof sourceEpoch !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/u.test(sourceEpoch)) throw new Error('host-timezone: source epoch is unavailable');
+}
+
+const SESSION_MARKER = 'exports.createSessionControlStream=createSessionControlStream;exports.inject=inject;exports.scopeOf=scopeOf;return module.exports';
+const SCHEDULE_MARKER = 'SessionScheduleHover))})}exports.apply=apply;exports.inject=inject;return module.exports';
+
+/** Verify fresh native bytes and both anchors without constructing a replacement. */
+export function verifyArtifact(id: string, source: string, version: string): VerifiedArtifact {
   if (version !== '0.3.0-rc.4') throw new Error('host-timezone: unsupported native version');
   const isSession = id === HOST_TIMEZONE_TARGET_IDS[0];
   if (!isSession && id !== HOST_TIMEZONE_TARGET_IDS[1]) throw new Error('host-timezone: unsupported native artifact');
-  const fingerprint = isSession
+  const expected = isSession
     ? '342d90e4843ff89d91e6fba1d7ad9749f102bb375480667a6197025466230054'
     : 'c76488af806f3792aff4ae518a9a042be3b85fb45c55a594c10164732cb4483f';
-  if (createHash('sha256').update(source, 'utf8').digest('hex') !== fingerprint) {
+  const fingerprint = createHash('sha256').update(source, 'utf8').digest('hex');
+  if (fingerprint !== expected) {
     throw new Error('host-timezone: native artifact fingerprint mismatch');
   }
+  requireSingleAnchor(source, isSession ? SESSION_SAMPLER : SCHEDULE_DEFAULT);
+  requireSingleAnchor(source, isSession ? SESSION_MARKER : SCHEDULE_MARKER);
+  return Object.freeze({
+    id, source, fingerprint,
+    prepare: (zone: string, epoch: string) => buildPatches(id, zone, epoch),
+  });
+}
+
+/** Only the immutable generation needs replacement text, never a proof request. */
+function buildPatches(id: string, timeZone: string, sourceEpoch: string): PreparedArtifact {
+  verifySourceIdentity(timeZone, sourceEpoch);
+  const isSession = id === HOST_TIMEZONE_TARGET_IDS[0];
   const before = isSession ? SESSION_SAMPLER : SCHEDULE_DEFAULT;
-  requireSingleAnchor(source, before);
-  requireHostTimeZone(timeZone);
+  const markerBefore = isSession ? SESSION_MARKER : SCHEDULE_MARKER;
   const zone = JSON.stringify(timeZone);
   const after = isSession
     ? 'function resolvedClientTimeZone(){return ' + zone + '}'
     : 'function defaultTiming(){const timeZone=' + zone + ';const start=startInZone(timeZone,Date.now()+3600000).slice(0,16)+":00";const day=Number(start.slice(8,10));const weekday=(new Date(`${start.slice(0,10)}T00:00:00Z`).getUTCDay()+6)%7+1;return{frequency:`once`,interval:`1`,start,timeZone,rrule:``,weekdays:[weekday],monthDay:day,dailyTime:start.slice(11,16)}}';
-  if (typeof sourceEpoch !== 'string' || !/^[A-Za-z0-9._-]{1,128}$/u.test(sourceEpoch)) throw new Error('host-timezone: source epoch is unavailable');
-  const markerBefore = isSession
-    ? 'exports.createSessionControlStream=createSessionControlStream;exports.inject=inject;exports.scopeOf=scopeOf;return module.exports'
-    : 'SessionScheduleHover))})}exports.apply=apply;exports.inject=inject;return module.exports';
-  requireSingleAnchor(source, markerBefore);
   const markerValue = JSON.stringify({ protocol: 'dsh-extras.host-timezone.v1', epoch: sourceEpoch });
   const markerAfter = markerBefore.replace('return module.exports', 'Object.defineProperty(exports,"__dshExtrasHostTimezoneSource",{value:Object.freeze(' + markerValue + ')});return module.exports');
   return Object.freeze({ id, patches: Object.freeze([Object.freeze({ before, after }), Object.freeze({ before: markerBefore, after: markerAfter })]) });
+}
+
+export function prepareArtifact(id: string, source: string, version: string, timeZone: string, sourceEpoch: string): PreparedArtifact {
+  return verifyArtifact(id, source, version).prepare(timeZone, sourceEpoch);
 }
 
 /** Apply exact anchors to a native single-entry or combo body; absent/duplicate anchors fail closed. */

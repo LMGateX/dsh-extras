@@ -43,9 +43,54 @@ test('legacy import is recoverable, preserves false/empty and never overwrites a
     t.after(() => second.ctx.fiber.dispose());
     assert.equal(second.store.read().revision, 2);
     assert.deepEqual(second.store.read().defaults, defaults);
+    const reloaded = second.store.captureForRequest!();
+    assert.equal(second.store.captureForRequest!(), reloaded, 'native schema reload restores immutable fast path');
     assert.equal(await second.store.importLegacy('compact-context', { enabled: false, rules: [] }), 'preserved');
     await assert.rejects(second.store.recoverLegacy('compact-context', 1), /revision conflict/);
     await second.store.recoverLegacy('compact-context', 2);
+    assert.deepEqual(reloaded.snapshot.defaults, defaults, 'recovery cannot change an in-flight policy');
+    assert.deepEqual(second.store.captureForRequest!().snapshot, second.store.read());
     assert.deepEqual(second.store.read().defaults, { enabled: false, rules: [] });
     assert.equal(second.store.read().revision, 3);
+});
+
+test('request captures reuse only validated immutable globals and still check admission on every lookup', async t => {
+    const ctx = new Context();
+    t.after(() => ctx.fiber.dispose());
+    (await nativeProfileFixture(t)).provide(ctx);
+    let denied = false;
+    let current: unknown;
+    const global = {
+        get() { if (denied) throw new Error('quarantined'); return current; },
+        async set(value: unknown) { current = value; },
+    };
+    ctx.provide('storageDomain', { async open(spec: { global: { initial: unknown } }) {
+        current = spec.global.initial;
+        return { global, table: () => ({}), async close() {} };
+    } } as unknown as Domain.DomainFacility);
+    const store = await openSharedCompactionStore(ctx);
+    const capture = store.captureForRequest!;
+    const committed = await store.write({ expectedRevision: 0, defaults, workspaceOverrides: { another: defaults } });
+    const first = capture();
+    assert.equal(first.hasOverrides, true);
+    assert.equal(capture(), first);
+    assert.throws(() => { first.snapshot.workspaceOverrides.another.rules[0].mode = 'inherit'; }, TypeError);
+    assert.throws(() => { first.snapshot.defaults.rules.pop(); }, TypeError);
+    committed.defaults.enabled = false;
+    store.read().workspaceOverrides.another.enabled = false;
+    assert.equal(capture().snapshot.defaults.enabled, true);
+    assert.equal(capture().snapshot.workspaceOverrides.another.enabled, true);
+    denied = true;
+    assert.throws(capture, /quarantined/);
+    denied = false;
+    current = committed; // Simulate a replacement outside the store at the very same revision.
+    const replacement = capture();
+    assert.equal(replacement.snapshot.defaults.enabled, false);
+    committed.defaults.enabled = true;
+    assert.equal(replacement.snapshot.defaults.enabled, false);
+    assert.equal(capture().snapshot.defaults.enabled, true);
+    committed.defaults.rules.push(...committed.defaults.rules);
+    assert.throws(capture, /duplicate/);
+    await ctx.fiber.dispose();
+    assert.throws(capture, /closed/);
 });

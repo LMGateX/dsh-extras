@@ -109,6 +109,39 @@ for (const scenario of [
   const stop = s.start(); await flush(); assert.equal(s.getSnapshot().modules.chime?.ready, scenario.ready); stop(); assert.equal(c.timers.size, 0);
 });
 
+test('equal normalized status retains identity without hiding fences, upgrade, failure or recovery', async () => {
+  const c = clock();
+  const modules = { chime: { ready: true, enabled: true, phase: 'active' } };
+  const report = { browserReloadAfter: 10, notes: ['first'] };
+  const pendingUpgrade = { runningVersion: 'old', installedVersion: 'new' };
+  let raw: unknown = { modules, report };
+  const source = createStatusStore('row', { ...c, legacyAtBoot: false, pageServedAt: 20,
+    fetch: (async () => ({ ok: true, json: async () => structuredClone(raw) })) as any });
+  let count = 0;
+  const off = source.subscribe(() => { count++; });
+  const stop = source.start();
+  const poll = async (value: unknown) => { raw = value; c.next(); await flush(); return source.getSnapshot(); };
+  try {
+    await flush();
+    const first = source.getSnapshot();
+    for (let i = 0; i < 59; i++) {
+      assert.equal(await poll({ report, modules, pendingUpgrade: {} }), first);
+    }
+    assert.equal(count, 1);
+    const upgraded = await poll({ modules, report, pendingUpgrade });
+    assert.equal(upgraded.report, first.report);
+    assert.deepEqual(upgraded.pendingUpgrade, pendingUpgrade);
+    const fenced = await poll({ modules, report: { ...report, browserReloadAfter: 20 }, pendingUpgrade });
+    assert.equal(fenced.modules.chime?.phase, 'reload-required');
+    const failure = await poll(null);
+    assert.ok(failure.error);
+    assert.equal(await poll(null), failure);
+    assert.equal((await poll({ modules, report })).modules.chime?.ready, true);
+    assert.equal(count, 5);
+    off(); await poll(null); assert.equal(count, 5);
+  } finally { off(); stop(); }
+});
+
 test('status only publishes a validated pending upgrade and clears it after a fresh generation', async () => {
   const c = clock();
   const modules = { retry: { phase: 'active', ready: true, enabled: true } };

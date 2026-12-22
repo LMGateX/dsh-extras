@@ -46,6 +46,16 @@ export function capturePageProof(rowId: string): number | undefined {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value : undefined;
 }
 
+/** Compare JSON projections, including new fields, independent of object insertion order. */
+export function sameJson(left: unknown, right: unknown): boolean {
+  if (Object.is(left, right)) return true;
+  if (!left || !right || typeof left !== 'object' || typeof right !== 'object') return false;
+  if (Array.isArray(left) !== Array.isArray(right)) return false;
+  const keys = Object.keys(left);
+  return keys.length === Object.keys(right).length && keys.every(key => Object.hasOwn(right, key)
+    && sameJson((left as Record<string, unknown>)[key], (right as Record<string, unknown>)[key]));
+}
+
 export function createStatusStore(rowId: string, environment?: Partial<StatusEnvironment>) {
   const env: StatusEnvironment = {
     fetch: (...args) => globalThis.fetch(...args),
@@ -61,7 +71,13 @@ export function createStatusStore(rowId: string, environment?: Partial<StatusEnv
   let timer: unknown;
   let controller: AbortController | undefined;
   const listeners = new Set<() => void>();
-  const publish = (next: ExtrasStatus) => { snapshot = next; for (const listener of listeners) listener(); };
+  const publish = (next: ExtrasStatus) => {
+    // Compare only after applying the page fence and normalizing upgrade/error state.
+    if (next.report !== undefined && sameJson(snapshot.report, next.report)) next.report = snapshot.report;
+    if (sameJson(snapshot, next)) return;
+    snapshot = next;
+    for (const listener of listeners) listener();
+  };
   function accept(raw: unknown): ExtrasStatus {
     if (!raw || typeof raw !== 'object' || !raw || typeof (raw as any).modules !== 'object' || (raw as any).modules === null || Array.isArray((raw as any).modules)) throw new Error('Invalid status');
     const { pendingUpgrade, ...received } = raw as ExtrasStatus;

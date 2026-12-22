@@ -71,6 +71,15 @@ interface Installation {
 export function installCompactionReasoning(ctx: Context, policy: CompactionReasoningPolicy | ((ctx: Context, options: GenerateOptions) => CompactionReasoningPolicy | Promise<CompactionReasoningPolicy>), status: (value: ReasoningCapability) => void): () => void {
     let disposed = false;
     let requestRejected = false;
+    let lastPhase: ReasoningCapability['phase'] | undefined;
+    let lastReason: string | undefined;
+    const report = (phase: ReasoningCapability['phase'], reason?: string): void => {
+        if (phase === lastPhase && reason === lastReason)
+            return;
+        lastPhase = phase;
+        lastReason = reason;
+        status(reason === undefined ? { phase } : { phase, reason });
+    };
     const observers: (() => unknown)[] = [];
     const installed = new Map<LlmRuntime, Installation>();
     const restoreAll = (): void => {
@@ -90,7 +99,7 @@ export function installCompactionReasoning(ctx: Context, policy: CompactionReaso
     };
     const fail = (error: unknown): void => {
         restoreAll();
-        status({ phase: 'unavailable', reason: error instanceof CompatibilityError ? error.message : 'runtime compatibility probe failed' });
+        report('unavailable', error instanceof CompatibilityError ? error.message : 'runtime compatibility probe failed');
     };
     const install = (raw: unknown): void => {
         if (!(raw instanceof LlmRuntime))
@@ -173,8 +182,10 @@ export function installCompactionReasoning(ctx: Context, policy: CompactionReaso
             return;
         try {
             const required = new Set<unknown>();
-            for (const key of Reflect.ownKeys(ctx[Context.root].reflect.store)) {
-                const impl = ctx[Context.root].reflect.store[key as symbol];
+            // Silent replacements in other isolates still require a full check.
+            const store = ctx[Context.root].reflect.store;
+            for (const key of Reflect.ownKeys(store)) {
+                const impl = store[key as symbol];
                 if (impl?.name === 'llm' && impl.value != null)
                     required.add(rawService(impl.value));
             }
@@ -187,7 +198,10 @@ export function installCompactionReasoning(ctx: Context, policy: CompactionReaso
                 }
             for (const raw of required)
                 install(raw);
-            status(installed.size ? { phase: 'active' } : { phase: 'unavailable', reason: 'no native LLM runtime is available' });
+            if (installed.size)
+                report('active');
+            else
+                report('unavailable', 'no native LLM runtime is available');
         }
         catch (error) {
             fail(error);

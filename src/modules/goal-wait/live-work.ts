@@ -16,9 +16,8 @@ import { createDescendantBuckets, detachDescendant, indexDescendant, seedDescend
  * rebuilding this map from the whole registry on each call paid Theta(A^2)
  * allocations to answer a question about one chain. The index is seeded from
  * the registry the first time a realm asks and then maintained by the
- * lifecycle events the host already emits. A disposal drops the seed, because
- * a removed node can sit anywhere in any chain and re-seeding from the live
- * registry is always exact.
+ * lifecycle events the host already emits. Only an unknown descendant
+ * disposal invalidates the seed.
  */
 const indexes = new WeakMap<Context, DescendantBuckets>()
 
@@ -102,22 +101,22 @@ function jobsFor(ctx: Context): JobsIndex | undefined {
   return index
 }
 
-/** Live jobs one owner has, counted once and then maintained by events. */
-function liveJobCount(ctx: Context, agent: Agent): number {
+/** Only an event-maintained count needs to enumerate every live job. */
+export function hasLiveJobs(ctx: Context, agent: Agent): boolean {
   const index = jobsFor(ctx)
-  if (index === undefined) return 0
+  if (index === undefined) return false
   const owner = String(agent.session.id)
   if (!index.watching) {
-    return index.service.list(owner).filter(job => job.owner === owner && (job.status === 'running' || job.status === 'stopping')).length
+    return index.service.list(owner).some(job => job.owner === owner && (job.status === 'running' || job.status === 'stopping'))
   }
   const known = index.live.get(owner)
-  if (known !== undefined) return known
+  if (known !== undefined) return known > 0
   let count = 0
   for (const job of index.service.list(owner)) {
     if (job.owner === owner && (job.status === 'running' || job.status === 'stopping')) count += 1
   }
   index.live.set(owner, count)
-  return count
+  return count > 0
 }
 
 /**
@@ -141,27 +140,11 @@ export function hasLiveSubagents(ctx: Context, agent: Agent): boolean {
   const index = indexFor(ctx)
   seedDescendantsOnce(index, () => ctx.agents.list(), isSubagentDescendant)
 
-  const root = String(agent.session.id)
-  const first = index.children.get(root)
-  if (first === undefined || first.size === 0) return false
-  const visited = new Set<string>()
-  const pending = [root]
-  while (pending.length > 0) {
-    const parentId = pending.pop()
-    if (parentId === undefined) continue
-    for (const child of index.children.get(parentId) ?? []) {
-      if (visited.has(child.id)) continue
-      // The index drops an entry together with its disposal; membership is
-      // exactly "still live", answered without a registry round trip.
-      if (!index.live.has(child)) continue
-      visited.add(child.id)
-      pending.push(String(child.session.id))
-    }
+  // Any reachable deeper descendant requires a live direct child, which
+  // already qualifies, even when idle. Never traverse through a dead node.
+  const children = index.children.get(String(agent.session.id))
+  if (children !== undefined) {
+    for (const child of children) if (index.live.has(child)) return true
   }
-  return visited.size > 0
-}
-
-/** Whether the session owns a background job that has not settled. */
-export function hasLiveJobs(ctx: Context, agent: Agent): boolean {
-  return liveJobCount(ctx, agent) > 0
+  return false
 }

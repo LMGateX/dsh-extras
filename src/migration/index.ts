@@ -1,5 +1,5 @@
 import { isDeepStrictEqual } from 'node:util';
-import { dryRunMigration, moduleConfigAdopted, previewMigration, rollbackMigration, runMigration } from './engine.ts';
+import { dryRunMigration, previewMigration, rollbackMigration, runMigration, runningModuleEnabled } from './engine.ts';
 import type { BootstrapOptions, MigrationController, MigrationReport, MigrationState, NativeMigrationHost } from './types.ts';
 export * from './types.ts';
 export { inspectMigration } from './discovery.ts';
@@ -26,7 +26,7 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
   const seenPolicies = new Map(options.auto === false ? options.moduleIds.map(id => [id, policySnapshot(id)] as const) : []);
   const policyRevisions = new Map(options.moduleIds.map(id => [id, 0]));
   const plannedConfigNotAdopted = 'running Extras configuration has not adopted planned settings';
-  const lastEnabled = new Map(options.moduleIds.map(id => [id, moduleConfigAdopted(host, options, id, { enabled: true })]));
+  const lastEnabled = new Map(options.moduleIds.map(id => [id, runningModuleEnabled(host, options, id) === true]));
   const enableRevision = new Map(options.moduleIds.map(id => [id, 0]));
   const recovering = new Set<BootstrapOptions['moduleIds'][number]>();
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -51,7 +51,7 @@ export function startAutomaticMigration(host: NativeMigrationHost, options: Boot
     let changed = false;
     const modules = { ...state.modules };
     for (const id of options.moduleIds) {
-      const enabled = moduleConfigAdopted(host, options, id, { enabled: true });
+      const enabled = runningModuleEnabled(host, options, id) === true;
       const previous = lastEnabled.get(id);
       lastEnabled.set(id, enabled);
       // A falling edge fences a staged continuation immediately. Outside staged

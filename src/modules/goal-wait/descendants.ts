@@ -2,12 +2,8 @@
 /**
  * Live descendant buckets: which live agents one session still owns.
  *
- * Both continuation strategies ask that question, and both answer it from
- * buckets keyed by the parent session id instead of rescanning the registry at
- * every decision. What they ask differs — the gate walks a chain at any depth,
- * the ported driver answers from a direct owned child — so only the upkeep is
- * shared: an insert, an exact removal that takes the subtree bucket with it, and
- * the re-seed a removal the index never saw still needs.
+ * The activation gate indexes by parent session id instead of rescanning the
+ * registry at every decision. Replacement delegates tree work to the host.
  *
  * @module
  */
@@ -54,8 +50,12 @@ export function detachDescendant(buckets: DescendantBuckets, agent: Agent, accep
   if (!accepts(agent)) return true
   buckets.live.delete(agent)
   const parentId = agent.session.header.parentSession
-  const known = parentId !== undefined && buckets.children.get(parentId)?.delete(agent) === true
-  return buckets.children.delete(String(agent.session.id)) || known
+  const siblings = parentId === undefined ? undefined : buckets.children.get(parentId)
+  const known = siblings?.delete(agent) === true
+  if (known && siblings?.size === 0 && parentId !== undefined) buckets.children.delete(parentId)
+  // An outgoing bucket alone does not prove we saw this exact agent.
+  buckets.children.delete(String(agent.session.id))
+  return known
 }
 
 /**

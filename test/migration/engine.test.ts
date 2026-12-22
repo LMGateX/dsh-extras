@@ -9,7 +9,7 @@ import { parse, parseDocument } from 'yaml';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { writeFileSync } from 'node:fs';
 import { inspectMigration, dryRunMigration, runMigration, rollbackMigration, startAutomaticMigration } from '../../src/migration/index.ts';
-import { previewMigration } from '../../src/migration/engine.ts';
+import { moduleConfigAdopted, previewMigration, runningModuleEnabled } from '../../src/migration/engine.ts';
 import { profilePaths, withProfileLock } from '../../src/migration/storage.ts';
 import type { Distribution, LoaderEntry, NativeMigrationHost } from '../../src/migration/types.ts';
 
@@ -36,6 +36,27 @@ async function fixture(work: (f: {host: NativeMigrationHost; dir:string; root:st
   const host:NativeMigrationHost={profileContext:{dir,patchPath:join(dir,'cordis.patch.yml'),installAnchor:anchor,home,overlayPaths:[]},loader:{entries:()=>entries},get:()=>({}),handoverAcknowledged:()=>true};
   try {await work({host,dir,root,entries});} finally {process.env.HOME=oldHome;process.env.DSH_HOME=oldDsh;await rm(root,{recursive:true,force:true});}
 }
+
+test('enable scalar is authoritative; older adapters fall back to the live target without traversing unrelated rules', async () => fixture(async ({ host, entries }) => {
+  const unrelated = { get() { throw new Error('unrelated policy read'); } };
+  const retry = { enabled: { get: () => true }, providers: unrelated };
+  entries.push({ id: target.rowId, options: { id: target.rowId, name: target.rowId },
+    fiber: { effectiveConfig: { modules: { get: () => ({ retry, chime: unrelated }) } } } });
+  host.moduleConfig = () => undefined;
+  assert.equal(runningModuleEnabled(host, target, 'retry'), true);
+  Object.defineProperty(retry, 'enabled', { enumerable: false });
+  assert.equal(runningModuleEnabled(host, target, 'retry'), undefined);
+  Object.defineProperty(retry, 'enabled', { enumerable: true });
+  host.moduleConfig = () => ({ enabled: false, providers: [] });
+  assert.equal(runningModuleEnabled(host, target, 'retry'), false);
+  assert.equal(moduleConfigAdopted(host, target, 'retry', { enabled: false, providers: [] }), true);
+  assert.equal(moduleConfigAdopted(host, target, 'retry', { enabled: false, providers: ['different'] }), false);
+  host.moduleConfig = () => { throw new Error('unexpected full configuration read'); };
+  host.moduleEnabled = () => undefined;
+  assert.equal(runningModuleEnabled(host, target, 'retry'), undefined);
+  host.moduleEnabled = () => false;
+  assert.equal(runningModuleEnabled(host, target, 'retry'), false);
+}));
 
 test('staged upgrade preserves a verified saved owner without authorizing writes or recovery rebinding', async () => fixture(async ({host, dir, entries}) => {
   const packageLink = join(dir, 'node_modules', target.rowId);

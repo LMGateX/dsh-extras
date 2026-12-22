@@ -93,8 +93,11 @@ test('chime: one running root, no Jobs, other roots idle, new catalog wrapper ea
 test('chime: quiet session and roster lease after ten minutes without notifications', async () => {
   const { createChimeAdapter } = await import('../../client/chime.ts');
   let now = 1_000_000, leases = 0;
+  const timers = new Map();
   const watcher = createChimeAdapter({}).createWatcher({
     now: () => now, readSettings: () => ({ debounceMs: 0 }), ring() {},
+    setTimer(callback, delay) { timers.set(callback, now + delay); return callback; },
+    clearTimer(timer) { timers.delete(timer); },
   });
   const detach = watcher.attachRoster({
     state: { getSnapshot: () => ({ rows: {} }), subscribe: () => () => {} },
@@ -104,6 +107,9 @@ test('chime: quiet session and roster lease after ten minutes without notificati
   try {
     update(true); update(false);
     now += 600_001;
+    for (const [callback, deadline] of [...timers]) {
+      if (deadline <= now) { timers.delete(callback); callback(); }
+    }
     const beforeNotification = leases;
     update(false);
     console.log({ beforeNotification, afterNotification: leases });
@@ -158,11 +164,18 @@ test('shared settings: equal revisions, one rule per workspace, no network', asy
     off();
     assert.equal(form.getSnapshot().status, 'ready');
     console.log({ bytes: Buffer.byteLength(body), identicalRefreshes: warmup + runs, publications });
+    // New bodies on every poll: include UTF-8 decoding and comparison, not network time.
+    // Native Response also supports the JSON-only reader on the reference release.
+    const bytes = new TextEncoder().encode(body);
+    const text = createSharedCompactionSource(async () => new Response(bytes));
+    await text.refresh('dsh-extras');
+    await measure(`shared identical text overrides=${count}`, () => text.refresh());
+    assert.equal(text.form().getSnapshot().status, 'ready');
   }
 });
 
 test('workspace provenance: simultaneous lookups for children of one live root', async () => {
-  const { resolveSessionIdentity } = await import('../../src/modules/model-policy/workspace.ts');
+  const { resolveSessionIdentity, createSessionIdentityBatch } = await import('../../src/modules/model-policy/workspace.ts');
   let membershipReads = 0;
   const rows = Array.from({ length: 100 }, (_, i) => ({
     id: `w${i}`, get sessionIds() { membershipReads++; return i === 0 ? ['root'] : []; },
@@ -175,6 +188,12 @@ test('workspace provenance: simultaneous lookups for children of one live root',
   const results = await Promise.all(Array.from({ length: 20 }, (_, i) => resolveSessionIdentity(ctx, `c${i}`)));
   assert.ok(results.every(result => result?.workspaceId === 'w0' && result.descendant));
   console.log({ children: results.length, workspaces: rows.length, membershipReads });
+  if (createSessionIdentityBatch) {
+    membershipReads = 0;
+    const resolve = createSessionIdentityBatch(ctx);
+    assert.deepEqual(await Promise.all(results.map((_, i) => resolve(`c${i}`))), results);
+    console.log({ batchMembershipReads: membershipReads });
+  }
 });
 
 test('compaction: injected Cordis property reads with and without the optional adapter', async t => {

@@ -160,18 +160,37 @@ function liveLegacySource(host: NativeMigrationHost, source: Source): boolean {
 function liveLegacy(host: NativeMigrationHost, decision: Decision): boolean {
   return !!decision.source && liveLegacySource(host, decision.source);
 }
+function unwrap(value: unknown): unknown {
+  if (value && typeof value === 'object' && typeof (value as { get?: unknown }).get === 'function') return unwrap((value as { get(): unknown }).get());
+  return value;
+}
 function plain(value: unknown): unknown {
-  if (value && typeof value === 'object' && typeof (value as { get?: unknown }).get === 'function') return plain((value as { get(): unknown }).get());
+  value = unwrap(value);
   if (Array.isArray(value)) return value.map(plain);
   if (isRecord(value)) return Object.fromEntries(Object.entries(value).map(([key, child]) => [key, plain(child)]));
   return value;
 }
+// Match plain()’s own enumerable fields without walking sibling policies.
+function loaderField(parent: unknown, key: string): unknown {
+  return isRecord(parent) && Object.prototype.propertyIsEnumerable.call(parent, key) ? unwrap(parent[key]) : undefined;
+}
+function loaderModule(host: NativeMigrationHost, target: Distribution, id: ModuleId): Values | undefined {
+  for (const entry of host.loader.entries()) {
+    if (entry.options.id !== target.rowId || entry.options.name !== (target.packageName ?? target.rowId)) continue;
+    const root = unwrap(entry.fiber?.effectiveConfig);
+    const value = loaderField(loaderField(root, 'modules'), id);
+    return isRecord(value) ? value : undefined;
+  }
+}
 function runningModuleConfig(host: NativeMigrationHost, target: Distribution, id: ModuleId): Values | undefined {
-  const entry = [...host.loader.entries()].find(value => value.options.id === target.rowId && value.options.name === (target.packageName ?? target.rowId));
-  const root = plain(entry?.fiber?.effectiveConfig);
-  const modules = isRecord(root) && isRecord(root.modules) ? root.modules : {};
-  const value = host.moduleConfig?.(id) ?? modules[id];
+  const value = host.moduleConfig?.(id) ?? plain(loaderModule(host, target, id));
   return isRecord(value) ? value : undefined;
+}
+export function runningModuleEnabled(host: NativeMigrationHost, target: Distribution, id: ModuleId): unknown {
+  if (host.moduleEnabled) return host.moduleEnabled(id);
+  const direct = host.moduleConfig?.(id);
+  if (direct != null) return isRecord(direct) ? direct.enabled : undefined;
+  return loaderField(loaderModule(host, target, id), 'enabled');
 }
 export function moduleConfigAdopted(host: NativeMigrationHost, target: Distribution, id: ModuleId, desired: Values): boolean {
   const actual = runningModuleConfig(host, target, id);
@@ -210,10 +229,10 @@ async function observeOwners(host: NativeMigrationHost, journal: Journal, curren
   journal.owners ??= {};
   for (const decision of journal.plan.decisions) {
     if (!decision.config || decision.phase === 'conflict' || journal.rollback?.[decision.moduleId]?.done) continue;
-    const actual = runningModuleConfig(host, journal.plan.target, decision.moduleId);
+    const enabled = runningModuleEnabled(host, journal.plan.target, decision.moduleId);
     const requested = current.explicit[decision.moduleId]?.enabled ?? decision.enabled;
     // Disabled startup owns no feature. An unknown config with an enabled request is conservative.
-    if (actual?.enabled === false || actual?.enabled !== true && requested !== true) continue;
+    if (enabled === false || enabled !== true && requested !== true) continue;
     const owners = journal.owners[decision.moduleId] ??= [];
     if (!owners.includes(processOrigin())) { owners.push(processOrigin()); changed = true; }
   }
@@ -308,7 +327,7 @@ function stagedMigrationReport(host: NativeMigrationHost, target: Distribution, 
       continue;
     }
     const decision = journal ? recorded : desired;
-    const actuallyEnabled = moduleConfigAdopted(host, target, id, { enabled: true });
+    const actuallyEnabled = runningModuleEnabled(host, target, id) === true;
     const matches = !!decision?.config && stagedConfigMatches(host, target, input, decision);
     const retain = rootIsActive && enabled && actuallyEnabled && matches && (journal ? result?.ready === true : desired?.phase === 'fresh')
       && (auto || !desired?.source);

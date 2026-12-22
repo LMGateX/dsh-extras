@@ -5,7 +5,7 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
-import { HOST_TIMEZONE_TARGET_IDS, prepareArtifact, applyArtifactPatches, type PreparedArtifact } from './artifacts.ts';
+import { HOST_TIMEZONE_TARGET_IDS, verifyArtifact, verifySourceIdentity, applyArtifactPatches, type PreparedArtifact, type VerifiedArtifact } from './artifacts.ts';
 
 /** The only user policy is opt-in: there is deliberately no fixed zone input. */
 export interface Config { enabled: boolean }
@@ -26,7 +26,7 @@ interface Entry { id: string; url: string; rev: string; [key: string]: unknown }
 interface Batch { url: string; rev: string; entries: string[]; [key: string]: unknown }
 interface Graph { rev: string; release?: { version: string }; entries: Entry[]; batches: Batch[]; [key: string]: unknown }
 interface ClientModules { graph(): Graph; graphFor(principal: unknown): Graph; clientPath(id: string): string | undefined; fetchBundle(request: Request): Promise<Response>; onGraphChanged(listener: () => void): () => void; onRebuilt(listener: (id: string, rev: string) => void): () => void }
-interface Artifact { readonly id: string; readonly source: string; readonly prepared: PreparedArtifact; readonly fingerprint: string }
+interface Artifact extends VerifiedArtifact { readonly prepared: PreparedArtifact }
 interface Mapping { readonly source: string; readonly targetIds: readonly string[] }
 interface SourceGeneration {
   readonly epoch: string;
@@ -36,7 +36,7 @@ interface SourceGeneration {
   readonly mappings: ReadonlyMap<string, Mapping>;
   readonly references: ReadonlyMap<string, string>;
 }
-interface Mount { active: boolean; artifacts: readonly Artifact[]; source?: SourceGeneration }
+interface Mount { active: boolean; artifacts: readonly VerifiedArtifact[]; source?: SourceGeneration }
 const PAGE_DESCRIPTOR = '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__';
 const PROTOCOL = 'dsh-extras.host-timezone.v1';
 const states = new WeakMap<object, State>();
@@ -96,7 +96,7 @@ function combo(source: string, graph: Graph): { source: string; ids: string[] } 
 async function verifyHost(anchor: unknown): Promise<void> {
   if (typeof anchor !== 'string' || !isAbsolute(anchor)) throw new Error('native-install-anchor-unavailable');
   const require = createRequire(anchor);
-  for (const id of ['@deepseek-ai/dsh', '@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-client-connection']) {
+  await Promise.all(['@deepseek-ai/dsh', '@deepseek-ai/dsh-client-modules', '@deepseek-ai/dsh-host-webserver', '@deepseek-ai/dsh-client-connection'].map(async id => {
     const manifestPath = require.resolve(id + '/package.json');
     const manifest = JSON.parse(await readFile(manifestPath, 'utf8')) as { name?: string; version?: string };
     if (manifest.name !== id || manifest.version !== VERSION) throw new Error('unsupported-native-host-version');
@@ -105,16 +105,16 @@ async function verifyHost(anchor: unknown): Promise<void> {
       const source = await readFile(join(dirname(manifestPath), 'lib/client.browser.js'));
       if (createHash('sha256').update(source).digest('hex') !== '46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc') throw new Error('unsupported-native-connection-artifact');
     }
-  }
+  }));
 }
-async function artifactsOf(native: ClientModules, graph: Graph, zone: string, epoch: string): Promise<Artifact[]> {
+async function artifactsOf(native: ClientModules, graph: Graph): Promise<VerifiedArtifact[]> {
   return Promise.all(graph.entries.filter(entry => TARGETS.has(entry.id)).map(async ({ id }) => {
     const path = native.clientPath(id);
     if (!path || basename(path) !== 'client.js' || basename(dirname(path)) !== 'lib') throw new Error('unsupported-native-client-path');
     const [source, manifestText] = await Promise.all([readFile(path, 'utf8'), readFile(join(dirname(path), '..', 'package.json'), 'utf8')]);
     const manifest = JSON.parse(manifestText) as { name?: string; version?: string };
     if (manifest.name !== id || manifest.version !== VERSION) throw new Error('unsupported-native-package');
-    return { id, source, prepared: prepareArtifact(id, source, manifest.version, zone, epoch), fingerprint: hash(source) };
+    return verifyArtifact(id, source, manifest.version);
   }));
 }
 function stripTrailer(source: string): string {
@@ -135,11 +135,11 @@ function targetStamp(native: ClientModules, graph: Graph): string {
   return JSON.stringify(graph.entries.filter(entry => TARGETS.has(entry.id)).map(entry => [entry.id, entry.url, entry.rev, native.clientPath(entry.id)]));
 }
 /** Finalize all mappings before publishing a generation; no native graph or prior generation is mutated. */
-function sourceGeneration(native: ClientModules, graph: Graph, baseline: readonly Artifact[], zone: string, epoch = randomUUID()): SourceGeneration {
+function sourceGeneration(native: ClientModules, graph: Graph, baseline: readonly VerifiedArtifact[], zone: string, epoch = randomUUID()): SourceGeneration {
   const artifacts = Object.freeze(graph.entries.filter(entry => TARGETS.has(entry.id)).map(({ id }) => {
     const artifact = baseline.find(item => item.id === id);
     if (!artifact) throw new Error('unverified-new-target-artifact');
-    return Object.freeze({ ...artifact, prepared: prepareArtifact(id, artifact.source, VERSION, zone, epoch) });
+    return Object.freeze({ ...artifact, prepared: artifact.prepare(zone, epoch) });
   }));
   const mappings = new Map<string, Mapping>();
   const references = new Map<string, string>();
@@ -186,12 +186,15 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
       const graph = graphOf(native.graph());
       const zone = hostZone();
       const epoch = randomUUID();
-      mount.artifacts = Object.freeze(await artifactsOf(native, graph, zone, epoch));
+      mount.artifacts = Object.freeze(await artifactsOf(native, graph));
       mount.source = sourceGeneration(native, graph, mount.artifacts, zone, epoch);
       if (!live || ticket !== revision || !requested(config)) return;
       const current = (generation: SourceGeneration): boolean => live && mount.active && mounted === mount && mount.source === generation && requested(config);
-      const assertCurrent = (generation: SourceGeneration): void => {
-        if (!current(generation) || hostZone() !== generation.zone || targetStamp(native, graphOf(native.graph())) !== generation.stamp) throw new Error('source-generation-expired');
+      const assertCurrent = (generation: SourceGeneration): Graph => {
+        if (!current(generation) || hostZone() !== generation.zone) throw new Error('source-generation-expired');
+        const graph = graphOf(native.graph());
+        if (targetStamp(native, graph) !== generation.stamp) throw new Error('source-generation-expired');
+        return graph;
       };
       const ready = (generation: SourceGeneration) => {
         state.capabilities.hostTimezone = { phase: 'standby', reason: 'needs-full-reload' };
@@ -209,14 +212,17 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
         }
         return generation;
       };
-      const validate = async (generation: SourceGeneration): Promise<Artifact[]> => {
+      const validate = async (generation: SourceGeneration): Promise<void> => {
+        const graph = assertCurrent(generation);
+        // Independent reads, fresh for each request. Fence both completions: neither
+        // a rebuild nor a host-zone change can authorize the captured generation.
+        const [artifacts] = await Promise.all([
+          artifactsOf(native, graph).then(items => { assertCurrent(generation); return items; }),
+          verifyHost(c.get('profileContext')?.installAnchor).then(() => assertCurrent(generation)),
+        ]);
         assertCurrent(generation);
-        await verifyHost(c.get('profileContext')?.installAnchor);
-        assertCurrent(generation);
-        const artifacts = await artifactsOf(native, graphOf(native.graph()), generation.zone, generation.epoch);
-        assertCurrent(generation);
+        verifySourceIdentity(generation.zone, generation.epoch);
         if (artifacts.length !== generation.artifacts.length || artifacts.some(item => item.fingerprint !== generation.artifacts.find(old => old.id === item.id)?.fingerprint)) throw new Error('native-artifact-changed');
-        return artifacts;
       };
       const resource = async (request: Request): Promise<Response> => {
         const generation = mount.source;
@@ -229,7 +235,7 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
         if (!proof && !mapping) return reply(404);
         let failureStage: FailureStage = 'host-and-artifact-verification';
         try {
-          const artifacts = await validate(generation);
+          await validate(generation);
           if (proof) { assertCurrent(generation); return reply(204); }
           failureStage = 'native-source-advertisement';
           const nativeSource = mapping!.source;
@@ -243,7 +249,7 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
           failureStage = 'native-resource-body';
           const body = await response.text();
           assertCurrent(generation);
-          const selected = artifacts.filter(item => mapping!.targetIds.includes(item.id));
+          const selected = generation.artifacts.filter(item => mapping!.targetIds.includes(item.id));
           failureStage = 'native-response-fingerprint';
           for (const artifact of selected) if (body.split(nativeBody(artifact.source)).length !== 2) throw new Error('native-response-fingerprint-mismatch');
           failureStage = 'target-patch-anchors';

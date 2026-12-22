@@ -21,6 +21,7 @@ interface ClientApi {
     attachUiSession(service: unknown): () => void;
     attachRemote(service: unknown): () => void;
     reportError(sessionId: string): void;
+    dispose(): void;
   };
   createEditor(form: ConfigForm): {
     getSnapshot(): { status: string; writable: boolean; values: Record<string, string | boolean>; dirty: boolean; saving: boolean; error: string; conflict: boolean };
@@ -222,6 +223,7 @@ interface Harness {
   attachRemote(): void;
   detachRemote(): void;
   setDebounce(ms: number): void;
+  dispose(): void;
   /** Make a future ring for this session return no token, like a silenced playRing. */
   silence(sessionId: string): void;
 }
@@ -259,6 +261,7 @@ function harness(): Harness {
   return {
     clock, rings, ringed, stops, jobs, questions, remote,
     update: (sessions) => watcher.update(sessions),
+    dispose: () => watcher.dispose(),
     attach: () => {
       detach = watcher.attachRoster(jobs.service);
     },
@@ -351,7 +354,7 @@ test('a busy session that stops rings once after the quiet period', () => {
   h.update(sessionsOf({ a: { running: true, title: '修复登录' } }));
   assert.deepEqual(h.jobs.watched, ['a']);
   h.update(sessionsOf({ a: { running: false, title: '修复登录' } }));
-  assert.equal(h.clock.pending(), 1);
+  assert.equal(h.clock.pending(), 2, 'one debounce and one tail expiry');
   h.clock.advance(1500);
   assert.deepEqual(h.rings, ['done']);
   // The banner needs to name the session, so the ring carries its label.
@@ -390,7 +393,7 @@ test('an output-only roster frame does not rerun the settle pass', () => {
   assert.equal(h.clock.pending(), 0, 'output-only roster frames must not schedule a pass');
   // A real roster change still lands and lets the chime ring after the quiet period.
   h.jobs.set({ a: [{ status: 'completed', owner: 'a' }] });
-  assert.equal(h.clock.pending(), 1);
+  assert.equal(h.clock.pending(), 2, 'one debounce and one tail expiry');
   h.clock.advance(1500);
   assert.deepEqual(h.rings, ['done']);
 });
@@ -433,6 +436,94 @@ test('losing the roster service releases its subscriptions', () => {
   h.update(sessionsOf({ a: { running: false } }));
   h.clock.advance(1500);
   assert.deepEqual(h.rings, ['done']);
+});
+
+test('roster deltas touch only changed owners, including deletions and reattachment', () => {
+  const h = harness();
+  h.attach();
+  h.setDebounce(0);
+  let otherReads = 0;
+  let catalogReads = 0;
+  const other = [{ owner: 'b', get status() { otherReads++; return 'running'; } }];
+  const busy = [{ owner: 'a', status: 'running' }];
+  h.jobs.set({ a: busy, b: other });
+  h.update(sessionsOf({ a: { running: true }, b: { running: true } }));
+  const idle = sessionsOf({ a: {}, b: {} });
+  Object.defineProperty(idle.byId.b!, 'displayTitle', { get() { catalogReads++; return 'B'; } });
+  h.update(idle);
+  h.update({ ...idle });
+  assert.equal(otherReads, 1, 'catalog frames reuse live job facts');
+  catalogReads = 0;
+  h.jobs.set({ a: [...busy], b: other });
+  h.jobs.set({ b: other, c: [] });
+  assert.equal(otherReads, 1, 'stable job array was not traversed');
+  assert.equal(catalogReads, 0, 'a roster change does not reprocess catalog titles');
+  assert.deepEqual(h.ringed.map(r => r.id), ['a']);
+  h.detach();
+  assert.deepEqual(h.ringed.map(r => r.id), ['a', 'b']);
+  h.attach();
+  assert.equal(otherReads, 2);
+});
+
+test('one tail timer releases silent owners and preserves resumed sessions and live jobs', () => {
+  const h = harness();
+  h.attach();
+  h.setDebounce(0);
+  h.update(sessionsOf({ a: { running: true }, b: { running: true }, c: { running: true }, quiet: {} }));
+  h.update(sessionsOf({ a: {}, b: {}, c: {}, quiet: {} }));
+  assert.deepEqual(h.jobs.watched, ['a', 'b', 'c']);
+  assert.equal(h.clock.pending(), 1);
+  h.clock.advance(1000);
+  h.update(sessionsOf({ a: {}, b: { running: true }, c: {} }));
+  h.jobs.set({ c: [{ owner: 'c', status: 'running' }] });
+  h.clock.advance(599000);
+  assert.deepEqual(h.jobs.released, ['a']);
+  h.jobs.set({});
+  assert.deepEqual(h.jobs.released, ['a', 'c']);
+  h.update(sessionsOf({ b: { running: true } }));
+  h.update(sessionsOf({ b: {} }));
+  assert.equal(h.clock.pending(), 1);
+  h.dispose();
+  assert.equal(h.clock.pending(), 0);
+  assert.deepEqual(h.jobs.released, ['a', 'c', 'b']);
+  h.detach();
+  assert.equal(h.jobs.released.length, 3);
+});
+
+test('a blocked settle check skips child indexing until it can affect the outcome', () => {
+  const h = harness();
+  h.attach();
+  h.attachRemote();
+  h.setDebounce(0);
+  h.update(sessionsOf({ a: { running: true, phase: 'active' }, b: { running: true } }));
+  h.jobs.set({ b: [{ owner: 'b', status: 'running' }] });
+  let reads = 0;
+  const idle = sessionsOf({ a: { phase: 'active' }, b: {} });
+  Object.defineProperty(idle.byId.a!.projectionValues!, 'subagentCatalog', { get() { reads++; return []; } });
+  h.update(idle);
+  assert.equal(reads, 0);
+  h.remote.emit('a');
+  h.jobs.set({});
+  assert.deepEqual(h.rings, ['error', 'done']);
+  assert.equal(reads, 1);
+});
+
+test('equal-size catalog replacement forgets a removed parent despite a retained fallback row', () => {
+  const h = harness();
+  h.attach();
+  h.attachUiSession();
+  h.update(sessionsOf({ a: { running: true } }));
+  h.questions.set({ a: { key: 'ask', kind: 'approval' } });
+  h.update(sessionsOf({ a: {} }));
+  const fallback = sessionsOf({ a: {}, b: { running: true } });
+  h.update({ ...fallback, ids: ['b'] });
+  assert.deepEqual(h.jobs.released, ['a']);
+  assert.deepEqual(h.stops, [1]);
+  assert.equal(h.clock.pending(), 0);
+  h.update(sessionsOf({ b: { origin: 'subagent', running: true } }));
+  assert.deepEqual(h.jobs.released, ['a', 'b']);
+  h.clock.advance(600000);
+  assert.deepEqual(h.rings, ['question']);
 });
 
 test('a working subagent holds the chime', () => {
@@ -809,7 +900,7 @@ function applyHarness() {
   };
 }
 
-test('apply adopts the job roster when the service arrives after activation', () => {
+test('apply adopts the job roster when the service arrives after activation', t => {
   // The client boot mounts the API controllers in sequence, so the chime's apply
   // runs while ctx.get('jobs') is still undefined. The roster must be picked up
   // through ctx.inject, or the chime rings at every turn end with a live job.
@@ -829,6 +920,7 @@ test('apply adopts the job roster when the service arrives after activation', ()
   });
   try {
     const h = applyHarness();
+    t.after(() => h.dispose());
     client.apply(h.ctx);
     const jobs = fakeJobs();
     h.setSessions(sessionsOf({ a: { running: true } }));

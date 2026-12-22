@@ -1,9 +1,70 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import * as retryPlugin from '../../../src/modules/retry/index.ts';
+import { mountRetryRefresh } from '../../../src/modules/retry/refresh.ts';
 import { createRuntime, events, llm, MockAdapter, runTurn } from './runtime.ts';
 
 const report = 'Current time reported by the harness: ';
+
+test('unrelated session events skip agent lookup', () => {
+  let observe!: (session: unknown, event: { type: string }) => void;
+  let lookups = 0;
+  const scope = {
+    effect() {},
+    on(name: string, handler: typeof observe) {
+      if (name === 'session/event') observe = handler;
+    },
+    agents: { get() { lookups++; } },
+    systemPrompt: { context() {} },
+    inject(_: unknown, mount: (child: unknown) => void) { mount(this); },
+  };
+  mountRetryRefresh(scope as any, () => { throw new Error('unexpected policy read'); });
+  observe({}, { type: 'user/message' });
+  observe({}, { type: 'assistant/message' });
+  assert.equal(lookups, 0);
+  for (const type of ['step/start', 'step/end', 'turn/end', 'llm/retry', 'llm/retry-started']) observe({}, { type });
+  assert.equal(lookups, 5);
+});
+
+test('only post-backoff candidates read committed positions; effects need fresh policy and both records', async t => {
+  const runtime = await createRuntime({ product: false });
+  try {
+    let enabled = false;
+    let codes: string[] = [], providers: string[] = [];
+    await runtime.ctx.plugin((scope: any) => retryPlugin.apply(scope, {
+      ...retryPlugin.Config({}), refreshTimeOnRetry: { get: () => enabled },
+      refreshErrorCodes: { get: () => codes }, providers: { get: () => providers },
+    })).await();
+    for (const route of ['off', 'code-miss', 'route-miss', 'enable', 'changed', 'missing']) {
+      enabled = route !== 'off' && route !== 'enable';
+      codes = route === 'code-miss' ? [] : ['TIMEOUT'];
+      providers = route === 'route-miss' ? ['elsewhere'] : [];
+      const handle = await runtime.createAgent({ sessionId: route, route, adapter: {
+        failure: { code: 'TIMEOUT', message: 'offline' },
+      } });
+      const session = handle.agent.session;
+      runtime.ctx.on('session/event', (source: any, event: any) => {
+        if (source === session && event.type === 'llm/retry' && route === 'enable') enabled = true;
+      });
+      const reads: number[][] = [];
+      const read = session.readEvents.bind(session);
+      t.mock.method(session, 'readEvents', async (from: number, to: number) => {
+        reads.push([from, to]);
+        const records = await read(from, to);
+        if (route === 'changed') codes = [];
+        if (route === 'missing' && records[0]?.type === 'llm/retry-started') return [];
+        return records;
+      });
+      const state = await runTurn(handle);
+      assert.equal(state.requests.length, 2, route);
+      const pair = state.events.filter(e => e.type === 'llm/retry' || e.type === 'llm/retry-started');
+      assert.equal(pair.length, 2, route);
+      const expected = ['enable', 'changed', 'missing'].includes(route) ? pair.map(e => [e.seq, e.seq + 1]) : [];
+      assert.deepEqual(reads, expected, route);
+      assert.equal(JSON.stringify(state.requests[1]!.messages).includes(report), route === 'enable', route);
+    }
+  } finally { await runtime.dispose(); }
+});
 
 test('an auxiliary call sharing the session and signal cannot replace loop provenance', async () => {
   const runtime = await createRuntime({ config: {

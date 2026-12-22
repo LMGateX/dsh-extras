@@ -1,7 +1,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { Context } from '@deepseek-ai/cordis';
-import { createRequire } from 'node:module';
+import { createRequire, syncBuiltinESMExports } from 'node:module';
+import { createHash } from 'node:crypto';
+import fs from 'node:fs/promises';
 import { readFile, mkdtemp, mkdir, writeFile, rm } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
@@ -425,6 +427,41 @@ for(const hold of ['fetch','body'] as const)test('resource identity fence reject
   f.native.fetchBundle=nativeFetch;
   const after=f.table().find(row=>row.name==='__DSH_BOOT__').value.entries[0].url;
   assert.equal((await f.request(after)).status,200);
+});
+
+test('each proof starts independent reads together and verifies both targets once without rebuilding patches', async t => {
+  const f = await fixture(t);
+  const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
+  const hashes = new Map<string, number>();
+  const prototype = Object.getPrototypeOf(createHash('sha256'));
+  const update = prototype.update;
+  t.mock.method(prototype, 'update', function(this: unknown, data: unknown, ...args: unknown[]) {
+    for (const [id, source] of f.sources) if (source === data) hashes.set(id, (hashes.get(id) ?? 0) + 1);
+    return Reflect.apply(update, this, [data, ...args]);
+  });
+  const stringify = t.mock.method(JSON, 'stringify');
+  const reads = t.mock.method(fs, 'readFile');
+  syncBuiltinESMExports();
+  try {
+    for (const count of [1, 2]) {
+      reads.mock.resetCalls();
+      const pending = f.request(page.proofUrl);
+      // Observe issuance before any I/O can finish, not elapsed wall time.
+      const started = reads.mock.calls.map(call => call.arguments[0]);
+      assert.equal((await pending).status, 204);
+      for (const path of f.paths.values()) assert.ok(started.includes(path));
+      assert.equal(started.filter(path => String(path).endsWith('package.json')).length, 6);
+      assert.equal(reads.mock.callCount(), 9);
+      for (const id of ids) assert.equal(hashes.get(id), count);
+    }
+    const markerCount = () => stringify.mock.calls.filter(call => call.arguments[0]?.protocol === page.protocol).length;
+    assert.equal(markerCount(), 0);
+    f.rebuilt(ids[0]!);
+    assert.equal(markerCount(), 2, 'generation changes still build both markers');
+  } finally {
+    reads.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test('proof revalidates target bytes and versions on disk instead of trusting cached preparation',async t=>{

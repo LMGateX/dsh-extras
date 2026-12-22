@@ -2,10 +2,42 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as chime from '../../src/modules/chime/index.ts';
 import * as context from '../../src/modules/compact-context/index.ts';
+import { createExtrasPlugin } from '../../src/runtime.ts';
 import type { Distribution } from '../../src/types.ts';
 import { loaderFixture, until } from './loader-harness.ts';
 
 const distribution: Distribution = { name: 'dsh-extras-chime', moduleIds: ['chime'], modulePlugins: { chime } };
+
+test('owner GET reads only live enable scalars, without enumerating Loader or expanding volatile policies', async t => {
+  const d: Distribution = { name: 'dsh-extras', moduleIds: ['chime', 'compact-context'], modulePlugins: { chime, 'compact-context': context } };
+  const plugin = createExtrasPlugin(d);
+  let policyReads = 0, enableReads = 0;
+  const f = await loaderFixture(t, d, { modules: { 'compact-context': { enabled: false } }, migration: { auto: false } }, undefined, [], {
+    ...plugin,
+    apply(ctx, config) {
+      const fields = config.modules['compact-context'];
+      plugin.apply(ctx, { ...config, modules: { ...config.modules, 'compact-context': {
+        ...fields,
+        compactionReasoning: { get() { policyReads++; return fields.compactionReasoning.get(); } },
+        enabled: { get() { enableReads++; return fields.enabled.get(); } },
+      } } });
+    },
+  });
+  await f.ready();
+  assert.ok(policyReads > 0);
+  policyReads = enableReads = 0;
+  const entries = t.mock.method(f.loader, 'entries');
+  try {
+    for (let i = 0; i < 3; i++) {
+      const { modules } = f.status();
+      assert.equal(modules['compact-context'].enabled, false);
+      assert.equal(modules.chime.enabled, true);
+    }
+    assert.equal(enableReads, 6, 'one synchronous admission check and one output read per request');
+    assert.equal(policyReads, 0);
+    assert.equal(entries.mock.callCount(), 0);
+  } finally { entries.mock.restore(); }
+});
 
 test('status route uses actual native owner cookies, Host and Origin admission and GET-only policy', { timeout: 10000 }, async t => {
   const f = await loaderFixture(t, distribution, { modules: { chime: { enabled: true } }, migration: { auto: false } });

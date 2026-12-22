@@ -4,11 +4,15 @@ One install, independent enhancements. **一体安装，功能独立开关。**
 
 Workspace-aware model defaults, shared compaction reasoning, native retry management, browser session chimes, goal waiting and host-aligned automatic time-zone reports behind one plugin card. Six genuinely independent single-feature packages are built from the same source, not maintained as forks.
 
-**Native npm baseline (Extras 0.12.1):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
+**Native npm baseline (Extras 0.13.0):** Node `^24.22.3 || >=26.13.1`; exact official DSH `0.3.0-rc.4`, Cordis `4.2.1`. This release uses actual published npm DSH packages. The [official tag](https://github.com/deepseek-ai/deepseek-harness/releases/tag/dsh-v0.3.0-rc.4) resolves to `22a53e17f6b4c38096bfa655da76c46f2f9887b3`. The published Goal driver entry retains SHA256 `8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c`. Unknown or changed driver bytes still fail closed. `CONTENT_REFUSED` remains permanent in Extras classification. Extras itself is not published to npm.
 
 Upgrading from DSH 0.3.0-alpha.1? If you enabled the experimental Rewind bundle, follow the [upstream removal guide](https://github.com/deepseek-ai/deepseek-harness/blob/3c8592f5417a5cb74e52832ac656260f3a3b58ee/docs/upgrade-guide/v0.3.0-alpha.1/client-ui-rewind-removed/guide.md). Extras does not remove or rewrite Rewind selections. Upgrading from DSH 0.3.0-rc.2? The [upstream Chat guide](https://github.com/deepseek-ai/deepseek-harness/blob/22a53e17f6b4c38096bfa655da76c46f2f9887b3/docs/upgrade-guide/v0.3.0-rc.2/chat-tools/guide.md) explains the built-in Web-only tool allowlist. Use Standard for Extras tools; Extras does not widen the Chat preset or change native Computer Use settings.
 
 ## Distributions
+
+**0.13.0:** Less work on unchanged status and policy refreshes, automatic cleanup for idle job subscriptions and empty descendant indexes, and cheaper retry and model lookups. Policies, sound assets, configuration and native ownership stay unchanged. No external audio downloads are needed.
+
+**0.13.0 性能更新：** 减少状态与策略未变化时的重复处理，回收闲置作业订阅和空的后代索引，降低重试和模型查询开销。无需调整配置，提示音仍可离线使用。
 
 | Package | Capabilities |
 | --- | --- |
@@ -24,17 +28,17 @@ Choose the combined package **or** any subset of distinct splits. Two distributi
 
 ## Install
 
-**Upgrading an existing Extras installation from 0.12.0 or earlier?** Finish ongoing work and stop the DSH process using the target profile **before** running the upgrade command. Start DSH normally afterward and refresh the Web page. Refreshing the page alone does not load the installed version. Installing 0.12.1 cannot fix an older process that is still running.
+**Upgrading an existing Extras installation from 0.12.0 or earlier?** Finish ongoing work and stop the DSH process using the target profile **before** running the upgrade command. Start DSH normally afterward and refresh the Web page. Refreshing the page alone does not load the installed version. Installing 0.13.0 cannot fix an older process that is still running.
 
 **从 0.12.0 或更早版本升级？** 请等正在执行的任务结束，先停止使用目标配置的 DSH 进程，再安装新版。安装后正常启动 DSH 并刷新网页；仅刷新网页不会加载新版。
 
 The exact official npm DSH `0.3.0-rc.4` host must already be installed. Do not install an unofficial 0.2.2-rc.1 recovery companion. Choose the intended profile explicitly. The example below is an intentional installation action, never a development/test default; use it only after release verification and a restricted backup of the chosen target:
 
 ```sh
-dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.12.1/dsh-extras-0.12.1.tgz
+dsh plugin --profile web add https://github.com/LMGateX/dsh-extras/releases/download/v0.13.0/dsh-extras-0.13.0.tgz
 ```
 
-For one capability replace the asset name, e.g. `dsh-extras-retry-0.12.1.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
+For one capability replace the asset name, e.g. `dsh-extras-retry-0.13.0.tgz`. Verify downloads against release SHA256SUMS. The matching DSH runtime must already exist; packages do not install a second host runtime.
 
 DSH `0.3.0-rc.2` users should retain [Extras 0.10.2](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.2). DSH `0.3.0-rc.1` users should retain [Extras 0.10.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.1). DSH `0.3.0-alpha.1` users should retain [Extras 0.10.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.10.0). DSH `0.2.3-alpha.4` users should retain [Extras 0.9.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.1). DSH `0.2.3-alpha.3` users should retain [Extras 0.9.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.9.0). DSH `0.2.3-alpha.2` users should retain [Extras 0.8.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.8.0). DSH `0.2.2-rc.4` users should retain [Extras 0.7.1](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.1). For DSH `0.2.2-rc.3` use [Extras 0.7.0](https://github.com/LMGateX/dsh-extras/releases/tag/v0.7.0).
 
