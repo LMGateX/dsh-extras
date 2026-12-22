@@ -44,10 +44,15 @@ async function writeProbe(temp: string) {
     dsh: { bundle: { patch: 'cordis.patch.yml' }, client: { platform: 'web', inject: ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-api-remotes'] } } }));
   const llmUrl = pathToFileURL(require.resolve('@deepseek-ai/dsh-llm')).href;
   await writeFile(join(dir, 'index.js'), `import { randomUUID } from 'node:crypto';
+import { channel } from 'node:diagnostics_channel';
 import { LlmAdapter } from ${JSON.stringify(llmUrl)};
 export const inject = ['agents','subagents','llm','webServer','clientModules'];
 export function apply(ctx) {
   const sources=[]; let calls=0; let parent; let activation;
+  const compute = channel('dsh-extras.compute');
+  let completed = 0;
+  const count = event => { if (event.kind === 'timezone' && event.offloaded) completed++; };
+  ctx.effect(() => { compute.subscribe(count); return () => { compute.unsubscribe(count); }; });
   class Offline extends LlmAdapter {
     async resolveModel(provider,model){return {provider,id:model,name:model,context:{contextWindow:100000},defaultMaxTokens:100};}
     async *stream(options){calls++; if(options.provider!=='htz-offline')throw new Error('Nonlocal model forbidden');
@@ -68,7 +73,7 @@ export function apply(ctx) {
   }}));
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/htz-native-fixture/set-los-angeles',resource:async()=>{process.env.TZ='America/Los_Angeles';return Response.json({timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone});}}));
   ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/htz-native-fixture/graph',resource:async()=>Response.json(ctx.clientModules.graph())}));
-  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/htz-native-fixture/evidence',resource:async()=>Response.json({sources,calls,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})}));
+  ctx.effect(()=>ctx.webServer.register({kind:'exact',path:'/htz-native-fixture/evidence',resource:async()=>Response.json({sources,calls,completed,timeZone:Intl.DateTimeFormat().resolvedOptions().timeZone})}));
   ctx.on('dispose',async()=>{await activation?.dispose();await parent?.dispose();});
 }
 `);
@@ -351,7 +356,9 @@ for (const [name, browserZone] of [['dsh-extras', 'America/New_York'], ['dsh-ext
     for (const entry of originalTargets) assert.equal((await f.page.request.get(new URL(entry.url, f.page.url()).href)).status(), 200, 'disabled adapter restores original native resource');
     const evidence = await f.page.evaluate(async () => (await (await fetch('/htz-native-fixture/evidence')).json()));
     assert.equal(evidence.timeZone, hostZone); assert.ok(evidence.calls > 0, 'real child performed only registered deterministic local provider calls');
+    if (process.env.DSH_EXTRAS_REQUIRE_WORKER === '1') assert.ok(evidence.completed > 0, 'expected a real packed Worker reply');
     console.log('Native host-timezone evidence:', JSON.stringify({ distribution: name, browserZone, hostZone,
+      completedWorkerTasks: evidence.completed,
       localProviderCalls: evidence.calls, durableSourceZones: [...new Set(evidence.sources.map((row: any) => row.source.clientTimeZone))], promptCalls: f.wires.filter(row => ['session.prompt', 'subagents.prompt'].includes(row.channel)).map(row => ({ endpoint: row.channel, zone: row.value.payload.args.request.clientTimeZone })) }));
   });
 

@@ -18,7 +18,7 @@
  */
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { CompactionResult } from '@deepseek-ai/dsh-compaction';
-import type { Context } from '@deepseek-ai/cordis';
+import { symbols, type Context } from '@deepseek-ai/cordis';
 import type { Session } from '@deepseek-ai/dsh-session';
 import type {} from '@deepseek-ai/dsh-token-meter';
 import type { ToolDefinition, ToolRunContext } from '@deepseek-ai/dsh-tools';
@@ -30,7 +30,7 @@ import { pressurePercent, pressureText, readPressure } from './pressure.ts';
 import { readPolicy } from './policy.ts';
 import { contextForAgent } from './scope.ts';
 import { installPtcTimeoutOverride } from './ptc-timeout.ts';
-import { selectNativeRetentionRange } from './manual.ts';
+import { planRetention } from './manual.ts';
 import { buildStatus, renderStatus } from './status.ts';
 import { participateCompaction, mountSharedCompactionRoutes, type SharedCompactionStatus } from '../../shared-compaction/index.ts';
 import type { ReasoningCapability } from './reasoning-runtime.ts';
@@ -245,16 +245,20 @@ type AttemptOutcome =
   | { kind: 'failed'; reason: string; retryable?: boolean }
   | { kind: 'retry' };
 
-/**
- * Below the native pressure threshold, compact through the native transaction
- * using the backend's resolved retention. This is the compatibility shim for
- * the missing public manual trigger; it contains no plugin retention policy.
- */
-async function attemptNativeRetention(input: {
+interface Attempt {
+  host: Context;
+  lifetime: AbortSignal;
   ctx: Context;
   agent: Agent;
   signal: AbortSignal;
-}): Promise<AttemptOutcome> {
+}
+
+function original<T extends object>(service: T): T {
+  return (Reflect.get(service, symbols.original) as T | undefined) ?? service;
+}
+
+/** Below the pressure threshold, use the backend's own retention and transaction. */
+async function attemptNativeRetention(input: Attempt): Promise<AttemptOutcome> {
   const { ctx, agent, signal } = input;
   const session = agent.session;
   let policy;
@@ -277,8 +281,32 @@ async function attemptNativeRetention(input: {
   }
   let range;
   try {
-    range = selectNativeRetentionRange(session, measurement, policy.retainTokens);
+    const { host, lifetime } = input;
+    signal.throwIfAborted();
+    if (lifetime.aborted) return { kind: 'failed', reason: 'compaction was cancelled' };
+    const selection = planRetention(host, session, measurement, policy.retainTokens, signal, lifetime);
+    if (typeof selection === 'function') {
+      const { provider, model } = agent.options;
+      const frontier = session.seq;
+      const generation = session.surface.contentGeneration;
+      const engine = original(ctx.compaction);
+      const config = Reflect.get(engine, 'config');
+      const submit = engine.compactRegion;
+      const meter = original(ctx.tokenMeter);
+      const llm = original(ctx.llm);
+      range = await selection();
+      signal.throwIfAborted();
+      if (lifetime.aborted) return { kind: 'failed', reason: 'compaction was cancelled' };
+      const active = contextForAgent(host, agent);
+      if (agent.session !== session || session.seq !== frontier || session.surface.contentGeneration !== generation
+        || agent.options.provider !== provider || agent.options.model !== model
+        || !active.compaction || original(active.compaction) !== engine || Reflect.get(engine, 'config') !== config
+        || engine.compactRegion !== submit || original(active.tokenMeter) !== meter || original(active.llm) !== llm) {
+        return { kind: 'failed', reason: 'the conversation changed while selecting history; try again' };
+      }
+    } else range = selection;
   } catch (error) {
+    if (signal.aborted) signal.throwIfAborted();
     return { kind: 'failed', reason: `could not select a native retained-tail range: ${errorMessage(error)}` };
   }
   if (range === null) return { kind: 'empty' };
@@ -297,11 +325,7 @@ async function attemptNativeRetention(input: {
  * method auto-compaction uses); if it declines, fall back to the native
  * retained-tail selection so the model can compact below the threshold.
  */
-async function attemptCompaction(input: {
-  ctx: Context;
-  agent: Agent;
-  signal: AbortSignal;
-}): Promise<AttemptOutcome> {
+async function attemptCompaction(input: Attempt): Promise<AttemptOutcome> {
   const { ctx, agent, signal } = input;
   try {
     const result = await ctx.compaction.compactIfNeeded(agent, 'pressure', signal);
@@ -320,15 +344,15 @@ async function attemptCompaction(input: {
  * are returned immediately.
  */
 async function runAttempts(
-  ctx: Context,
-  agent: Agent,
-  signal: AbortSignal,
+  input: Attempt,
   config: ResolvedConfig,
 ): Promise<AttemptOutcome> {
+  const { signal } = input;
   for (let retry = 0; ; retry += 1) {
     let outcome: AttemptOutcome = { kind: 'failed', reason: 'compaction did not run' };
     for (let surfaceAttempt = 0; surfaceAttempt < 2; surfaceAttempt += 1) {
-      outcome = await attemptCompaction({ ctx, agent, signal });
+      if (input.lifetime.aborted) return { kind: 'failed', reason: 'compaction was cancelled' };
+      outcome = await attemptCompaction(input);
       if (outcome.kind !== 'retry') break;
     }
     if (outcome.kind !== 'failed' || outcome.retryable !== true || retry >= config.retryAttempts) {
@@ -365,7 +389,7 @@ function renderCompactResult(value: CompactResult): string {
 }
 
 /** Build the compact tool definition. */
-function compactTool(ctx: Context, config: ResolvedConfig): ToolDefinition {
+function compactTool(ctx: Context, config: ResolvedConfig, lifetime: AbortSignal): ToolDefinition {
   return {
     name: COMPACT_TOOL,
     description: compactDescription(),
@@ -402,7 +426,7 @@ function compactTool(ctx: Context, config: ResolvedConfig): ToolDefinition {
       if (scoped.compaction === undefined || scoped.compaction === null) {
         return failed('no compaction backend is available for this agent; select a preset with a native compaction engine');
       }
-      const outcome = await runAttempts(scoped, agent, exec.signal, config);
+      const outcome = await runAttempts({ host: ctx, ctx: scoped, agent, signal: exec.signal, lifetime }, config);
       if (outcome.kind === 'retry') {
         return failed('the conversation changed while the summary was being written; try again');
       }
@@ -525,7 +549,9 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
   const build = (next: ResolvedConfig): void => {
     teardown();
     restorePtc = installPtcTimeoutOverride(ctx, next);
-    const compact = next.compactTool ? compactTool(ctx, next) : undefined;
+    const lifetime = new AbortController();
+    const compact = next.compactTool ? compactTool(ctx, next, lifetime.signal) : undefined;
+    if (compact) register(() => lifetime.abort());
     if (compact) register(ctx.tools.register(compact));
     if (compact && next.guidance) {
       const policyText = next.guidanceText.trim() === '' ? GUIDANCE : next.guidanceText;

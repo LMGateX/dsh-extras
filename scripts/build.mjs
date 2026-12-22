@@ -1,5 +1,6 @@
 import { checkNativeHost } from './native-host.mjs';
 import { build } from 'esbuild';
+import { createHash } from 'node:crypto';
 import { mkdir, readFile, writeFile, copyFile, cp, rm, access } from 'node:fs/promises';
 import { resolve, join, dirname } from 'node:path';
 import { createRequire } from 'node:module';
@@ -10,6 +11,31 @@ await checkNativeHost(root);
 const source = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
 const rootRequire = createRequire(join(root, 'package.json'));
 const hostRequire = createRequire(rootRequire.resolve('@deepseek-ai/dsh/package.json'));
+
+// Build a separate self-contained ESM entry: never load Cordis or another Host in a Worker.
+async function buildCompute(modules, out) {
+  const kernels = [];
+  if (modules.includes('compact-context')) kernels.push(['compact', 'modules/compact-context']);
+  if (modules.includes('compact-context') || modules.includes('model-policy')) kernels.push(['policy', 'shared-compaction']);
+  if (modules.includes('host-timezone')) kernels.push(['timezone', 'modules/host-timezone']);
+  if (!kernels.length) return '';
+  const contents = [
+    `import {listen} from './src/compute/worker.ts';`,
+    ...kernels.map(([id, path]) => `import {compute as ${id}} from './src/${path}/compute-task.ts';`),
+    `listen({${kernels.map(([id]) => id).join(',')}});`,
+  ].join('\n');
+  const result = await build({stdin: {contents, resolveDir: root, sourcefile: 'extras-compute-entry.ts', loader: 'ts'},
+    bundle: true, write: false, metafile: true, platform: 'node', format: 'esm', target: 'node24', legalComments: 'inline'});
+  if (Object.keys(result.metafile.inputs).some(path => path.includes('node_modules/')) ||
+      Object.values(result.metafile.outputs).some(out => out.imports.some(i => !i.path.startsWith('node:')))) {
+    throw new Error('Worker kernels must be pure, with only built-in dependencies');
+  }
+  const bytes = result.outputFiles[0].contents;
+  const file = 'compute-' + createHash('sha256').update(bytes).digest('hex') + '.js';
+  await writeFile(join(out, 'lib', file), bytes);
+  return './' + file;
+}
+
 // Common native services/anchor lookups are not always visible to the bundler.
 const commonHostSupport = ['cordis-plugin-loader', 'dsh-app-boot', 'dsh-atomic-write', 'dsh-client-connection', 'dsh-host-webserver', 'dsh-hmr'];
 for (const { name, modules } of distributions) {
@@ -23,7 +49,8 @@ for (const { name, modules } of distributions) {
   const modulePlugins = modules.map((id, index) => JSON.stringify(id) + ':' + aliases[index]).join(',');
   const server = imports + '\nimport {createExtrasPlugin} from "./src/runtime.ts";\nconst p=createExtrasPlugin({name:' + JSON.stringify(name) + ',releasedVersion:' + JSON.stringify(source.version) + ',moduleIds:' + JSON.stringify(modules) + ',modulePlugins:{' + modulePlugins + '}});\nexport const name=p.name,inject=p.inject,Config=p.Config,apply=p.apply;';
   const hostBuild = {metafile: true, bundle: true, platform: 'node', format: 'esm', target: 'node24', external: ['@deepseek-ai/*', 'yaml'], sourcemap: true, legalComments: 'linked'};
-  const serverBuild = await build({...hostBuild, stdin: {contents: server, resolveDir: root, sourcefile: 'extras-server-entry.ts', loader: 'ts'}, outfile: join(out, 'lib/index.js')});
+  const define = {__EXTRAS_WORKER__: JSON.stringify(await buildCompute(modules, out))};
+  const serverBuild = await build({...hostBuild, define, stdin: {contents: server, resolveDir: root, sourcefile: 'extras-server-entry.ts', loader: 'ts'}, outfile: join(out, 'lib/index.js')});
   const migrationBuild = await build({...hostBuild, entryPoints: [join(root, 'src/migration/index.ts')], outfile: join(out, 'lib/migration.js')});
   const cliBuild = await build({...hostBuild, entryPoints: [join(root, 'src/migration/cli.ts')], outfile: join(out, 'lib/migrate.js')});
   const hasChime = modules.includes('chime');

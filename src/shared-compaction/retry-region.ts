@@ -63,19 +63,32 @@ export async function prepareRetryRegion(
     if (engine.config?.auto !== true) return undefined;
     const frontier = session.seq;
     const surface = session.surface;
-    const nodes = [...surface.nodes];
+    const visible = surface.nodes;
+    if (visible.length < 2) return undefined;
     const generation = surface.contentGeneration;
-    const first = nodes.length > 0 && surface.systemNodes[0]?.seq === nodes[0] ? 1 : 0;
-    // Surface order is authoritative. A replacement can have a newer seq at
-    // an older position: stop at the first node that cannot be proved older.
-    const currentTurnFrom = nodes.findIndex((seq, index) => index >= first && seq >= boundary.turnStart);
-    if (currentTurnFrom <= first) return undefined;
+    // Locate the first unproven position while taking the required snapshot.
+    // A replacement can put a newer sequence at an older position. Position
+    // zero is checked separately below, since it may be a system message.
+    const nodes = new Array<typeof visible[number]>(visible.length);
+    nodes[0] = visible[0];
+    let currentTurnFrom = -1;
+    for (let i = 1; i < visible.length; i++) {
+      const seq = visible[i];
+      nodes[i] = seq;
+      if (currentTurnFrom < 0 && seq >= boundary.turnStart) currentTurnFrom = i;
+    }
+    if (currentTurnFrom < 0) return undefined;
 
-    const [{ BasicCompactionEngine }, [turnEvent], [stepEvent]] = await Promise.all([
+    // systemNodes scans the entire log surface. Only the first event matters.
+    const [{ BasicCompactionEngine }, [turnEvent], [stepEvent], [head]] = await Promise.all([
       import('@deepseek-ai/dsh-compaction-basic'),
       session.readEvents(SessionLogOffset(boundary.turnStart), SessionLogOffset(boundary.turnStart + 1)),
       session.readEvents(SessionLogOffset(boundary.stepStart), SessionLogOffset(boundary.stepStart + 1)),
+      session.readEvents(SessionLogOffset(nodes[0]), SessionLogOffset(nodes[0] + 1)),
     ]);
+    if (!head || head.seq !== nodes[0]) return undefined;
+    const first = head.type === 'system/message' ? 1 : 0;
+    if (nodes[first] >= boundary.turnStart || currentTurnFrom <= first) return undefined;
     if (turnEvent?.type !== 'turn/start' || turnEvent.seq !== boundary.turnStart || turnEvent.data.turn !== turn
       || stepEvent?.type !== 'step/start' || stepEvent.seq !== boundary.stepStart
       || stepEvent.data.turn !== turn || stepEvent.data.step !== step) return undefined;
@@ -91,8 +104,10 @@ export async function prepareRetryRegion(
       if (!active || active.scope !== services.scope || active.owner !== services.owner || original(active.compaction) !== engine
         || original(active.tokenMeter) !== original(services.tokenMeter) || original(active.llm) !== original(services.llm)) return false;
       const liveSurface = session.surface;
-      return liveSurface.contentGeneration === generation && liveSurface.nodes.length === nodes.length
-        && liveSurface.nodes.every((seq, index) => seq === nodes[index]);
+      const live = liveSurface.nodes;
+      if (liveSurface.contentGeneration !== generation || live.length !== nodes.length) return false;
+      for (let i = 0; i < live.length; i++) if (live[i] !== nodes[i]) return false;
+      return true;
     };
     if (!verifies()) return undefined;
     // This reads Basic's exact routed retention once, not its pressure/pruning path.

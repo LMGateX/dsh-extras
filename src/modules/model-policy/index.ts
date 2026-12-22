@@ -1,5 +1,6 @@
 import type {Context} from '@deepseek-ai/cordis';
-import {resolveConfig,validateConfig,selectionFor,type ResolvedConfig} from './config.ts';
+import {resolveConfig,validateConfig,type ResolvedConfig} from './config.ts';
+import {indexSelections,type ModelSelection} from './policy.ts';
 import {createSessionIdentityBatch,resolveSessionIdentity,type SessionIdentity} from './workspace.ts';
 import {participateCompaction,type SharedCompactionStatus} from '../../shared-compaction/index.ts';
 import {mountSharedCompactionRoutes} from '../../shared-compaction/routes.ts';
@@ -12,12 +13,21 @@ export const inject: string[]=[];
 type Capability={phase:'disabled'|'active'|'unavailable';reason?:string};
 type State={modelPolicy:Capability;compactionReasoning:SharedCompactionStatus};
 const states=new WeakMap<object,State>();
+function accept(raw: Record<string, unknown>) {
+ const config=resolveConfig(raw);
+ validateConfig(config);
+ return {...config, selection:indexSelections(config)};
+}
+type Accepted = ReturnType<typeof accept>;
+function sameTarget(a: ModelSelection | null, b: ModelSelection | null) {
+ return a===b || (a!==null && b!==null && a.provider===b.provider && a.model===b.model && a.reasoningEffort===b.reasoningEffort);
+}
 export function runtimeStatus(ctx:Context):{capabilities:State} {const s=states.get(ctx.fiber);return {capabilities:s ? structuredClone(s) : {modelPolicy:{phase:'disabled'},compactionReasoning:{phase:'disabled'}}};}
 /** Workspace defaults are applied only at awaited creation and accepted policy updates.
  * No request/pre-step interceptor: explicit later native selections remain authoritative.
  */
 export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Promise<void> {
- let accepted=resolveConfig(rawConfig);validateConfig(accepted);
+ let accepted=accept(rawConfig);
  const state:State={modelPolicy:{phase:'disabled'},compactionReasoning:{phase:'disabled'}};states.set(ctx.fiber,state);
  const participation=(config:ResolvedConfig)=>({...config.compactionReasoning,enabled:config.enabled&&config.compactionReasoning.enabled});
  const compaction=participateCompaction(ctx,{module:'model-policy',policy:participation(accepted)},value=>{state.compactionReasoning=value;});
@@ -27,10 +37,10 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
  const requests=new WeakMap<object,number>();
  const pendingSelections=new WeakMap<object,Promise<void>>();
  const c=ctx as any;
- const applyAgent=(agent:any,config:ResolvedConfig,token:number,signal?:AbortSignal,previous?:ResolvedConfig,batch?:ReturnType<typeof createSessionIdentityBatch>):Promise<void>=>{
+ const applyAgent=(agent:any,config:Accepted,token:number,signal?:AbortSignal,previous?:Accepted,batch?:ReturnType<typeof createSessionIdentityBatch>):Promise<void>=>{
   if(!config.enabled) return Promise.resolve();
   const known=identities.get(agent);
-  if(previous?.enabled&&known&&JSON.stringify(selectionFor(previous,known.workspaceId,known.descendant))===JSON.stringify(selectionFor(config,known.workspaceId,known.descendant)))return Promise.resolve();
+  if(previous?.enabled&&known&&sameTarget(previous.selection(known.workspaceId,known.descendant),config.selection(known.workspaceId,known.descendant)))return Promise.resolve();
   const request=(requests.get(agent)??0)+1;requests.set(agent,request);
   // Track the entire operation, including uncached asynchronous provenance resolution.
   const task=(async()=>{
@@ -56,9 +66,9 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
    const identity=await resolve();
    if(!live || token!==generation || requests.get(agent)!==request || signal?.aborted) return;
    identities.set(agent,identity);
-   const next=selectionFor(config,identity.workspaceId,identity.descendant);
+   const next=config.selection(identity.workspaceId,identity.descendant);
    // Revalidate the exact target after native metadata awaits, not an unrelated global revision.
-   stillRequested=()=>accepted.enabled&&JSON.stringify(selectionFor(accepted,identity.workspaceId,identity.descendant))===JSON.stringify(next);
+   stillRequested=()=>accepted.enabled&&sameTarget(accepted.selection(identity.workspaceId,identity.descendant),next);
    if(!next) return;
    // The native query validates exact provider/model/effort. Do not persist an adapter default.
    await llm.resolveCallConfig(next,signal);
@@ -72,7 +82,7 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
   })();
   pendingSelections.set(agent,task);return task;
  };
- const refresh=async(previous?:ResolvedConfig)=>{
+ const refresh=async(previous?:Accepted)=>{
   const token=generation; const config=accepted;
   state.modelPolicy=!config.enabled ? {phase:'disabled'} : c.get('agents') && c.get('workspaceRegistry') && c.get('llm') ? {phase:'active'} : {phase:'unavailable',reason:'native agent, workspace or LLM service unavailable'};
   if(config.enabled){
@@ -93,7 +103,7 @@ export async function apply(ctx:Context,rawConfig:Record<string,unknown>={}):Pro
   return undefined;
  });
  c.on('loader/volatile-update',async()=>{
-  let next:ResolvedConfig;try{next=resolveConfig(rawConfig);validateConfig(next);}catch{return;}
+  let next:Accepted;try{next=accept(rawConfig);}catch{return;}
   const previous=accepted;accepted=next;if(previous.enabled!==next.enabled)generation++;compaction.update(participation(next));await refresh(previous);
  });
  ctx.effect(()=>()=>{live=false;generation++;compaction.dispose();states.delete(ctx.fiber);});

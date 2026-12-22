@@ -5,7 +5,9 @@ import { readFile } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join } from 'node:path';
 import { createRequire } from 'node:module';
 import { isDeepStrictEqual } from 'node:util';
-import { HOST_TIMEZONE_TARGET_IDS, verifyArtifact, verifySourceIdentity, applyArtifactPatches, type PreparedArtifact, type VerifiedArtifact } from './artifacts.ts';
+import { HOST_TIMEZONE_TARGET_IDS, verifyArtifact, verifySourceIdentity, type PreparedArtifact, type VerifiedArtifact } from './artifacts.ts';
+import { compute, type ComboResult, type ProofResult, type Script } from './compute-task.ts';
+import { ComputeDisposed, runCompute } from '../../compute/dispatch.ts';
 
 /** The only user policy is opt-in: there is deliberately no fixed zone input. */
 export interface Config { enabled: boolean }
@@ -14,6 +16,9 @@ export const name = 'extras-host-timezone';
 export const inject = ['clientModules', 'webServer', 'profileContext'];
 const VERSION = '0.3.0-rc.4';
 const PREFIX = '/extras/host-timezone';
+// The pinned session script alone is ~100 KiB. Batch only schedule-sized work.
+const MIN_SCRIPT_CHARS = 384 * 1024;
+const MAX_TASK_BYTES = 16 * 1024 * 1024;
 const TARGETS = new Set<string>(HOST_TIMEZONE_TARGET_IDS);
 // None of the protected page's proof participants may run in another Realm.
 const SAME_REALM_REQUIRED = new Set([...HOST_TIMEZONE_TARGET_IDS, '@deepseek-ai/dsh-client-connection', 'dsh-extras', 'dsh-extras-host-timezone']);
@@ -107,23 +112,15 @@ async function verifyHost(anchor: unknown): Promise<void> {
     }
   }));
 }
-async function artifactsOf(native: ClientModules, graph: Graph): Promise<VerifiedArtifact[]> {
+async function readScripts(native: ClientModules, graph: Graph): Promise<Script[]> {
   return Promise.all(graph.entries.filter(entry => TARGETS.has(entry.id)).map(async ({ id }) => {
     const path = native.clientPath(id);
     if (!path || basename(path) !== 'client.js' || basename(dirname(path)) !== 'lib') throw new Error('unsupported-native-client-path');
     const [source, manifestText] = await Promise.all([readFile(path, 'utf8'), readFile(join(dirname(path), '..', 'package.json'), 'utf8')]);
     const manifest = JSON.parse(manifestText) as { name?: string; version?: string };
     if (manifest.name !== id || manifest.version !== VERSION) throw new Error('unsupported-native-package');
-    return verifyArtifact(id, source, manifest.version);
+    return { id, source, version: manifest.version };
   }));
-}
-function stripTrailer(source: string): string {
-  return source.replace(/(?:\r?\n)?[/][/][#] sourceMappingURL=[^\r\n]*(?:\r?\n)?$/u, '');
-}
-function nativeBody(source: string): string {
-  let result = stripTrailer(source.replace(/(?:\r?\n)?[/][/][#] sourceURL=[^\r\n]*(?:\r?\n)?$/u, ''));
-  if (!result.endsWith('\n')) result += '\n';
-  return result;
 }
 function unavailable(state: State, reason: string): void {
   state.capabilities.hostTimezone = { phase: 'unavailable', reason };
@@ -186,7 +183,8 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
       const graph = graphOf(native.graph());
       const zone = hostZone();
       const epoch = randomUUID();
-      mount.artifacts = Object.freeze(await artifactsOf(native, graph));
+      const scripts = await readScripts(native, graph);
+      mount.artifacts = Object.freeze(scripts.map(({ id, source, version }) => verifyArtifact(id, source, version)));
       mount.source = sourceGeneration(native, graph, mount.artifacts, zone, epoch);
       if (!live || ticket !== revision || !requested(config)) return;
       const current = (generation: SourceGeneration): boolean => live && mount.active && mounted === mount && mount.source === generation && requested(config);
@@ -212,15 +210,24 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
         }
         return generation;
       };
-      const validate = async (generation: SourceGeneration): Promise<void> => {
+      const validate = async (generation: SourceGeneration, signal: AbortSignal): Promise<void> => {
         const graph = assertCurrent(generation);
         // Independent reads, fresh for each request. Fence both completions: neither
         // a rebuild nor a host-zone change can authorize the captured generation.
-        const [artifacts] = await Promise.all([
-          artifactsOf(native, graph).then(items => { assertCurrent(generation); return items; }),
+        const [scripts] = await Promise.all([
+          readScripts(native, graph).then(items => { assertCurrent(generation); return items; }),
           verifyHost(c.get('profileContext')?.installAnchor).then(() => assertCurrent(generation)),
         ]);
         assertCurrent(generation);
+        signal.throwIfAborted();
+        const chars = scripts.reduce((n, script) => n + script.source.length, 0);
+        const bytes = 2 * chars + 4096; // Two pinned IDs, versions, and fixed-size SHA-256 results.
+        const result = chars >= MIN_SCRIPT_CHARS && bytes <= MAX_TASK_BYTES
+          ? await runCompute<ProofResult>(ctx, 'timezone', { scripts }, { bytes, signal })
+          : undefined;
+        signal.throwIfAborted();
+        assertCurrent(generation);
+        const artifacts = result?.value ?? compute({ scripts });
         verifySourceIdentity(generation.zone, generation.epoch);
         if (artifacts.length !== generation.artifacts.length || artifacts.some(item => item.fingerprint !== generation.artifacts.find(old => old.id === item.id)?.fingerprint)) throw new Error('native-artifact-changed');
       };
@@ -235,12 +242,19 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
         if (!proof && !mapping) return reply(404);
         let failureStage: FailureStage = 'host-and-artifact-verification';
         try {
-          await validate(generation);
+          await validate(generation, request.signal);
+          if (request.signal.aborted) return reply(503);
           if (proof) { assertCurrent(generation); return reply(204); }
           failureStage = 'native-source-advertisement';
           const nativeSource = mapping!.source;
-          const advertised = [...native.graph().entries, ...native.graph().batches].some(row => (row.url.startsWith('/') ? row.url : '/' + row.url) === nativeSource);
-          if (!advertised) throw new Error('native-graph-changed');
+          const assertAdvertised = () => {
+            const graph = assertCurrent(generation);
+            if (![...graph.entries, ...graph.batches].some(row => (row.url.startsWith('/') ? row.url : '/' + row.url) === nativeSource)) {
+              failureStage = 'native-source-advertisement';
+              throw new Error('native-graph-changed');
+            }
+          };
+          assertAdvertised();
           failureStage = 'native-resource-fetch';
           const response = await native.fetchBundle(new Request(new URL(nativeSource, url.origin), { method: 'GET', signal: request.signal }));
           assertCurrent(generation);
@@ -248,17 +262,32 @@ export async function apply(ctx: Context, config: Partial<Config> = {}): Promise
           if (response.status !== 200 || !/^(?:text|application)[/]javascript(?:;|$)/u.test(response.headers.get('content-type') ?? '')) throw new Error('native-resource-unavailable');
           failureStage = 'native-resource-body';
           const body = await response.text();
-          assertCurrent(generation);
+          if (request.signal.aborted) return reply(503);
+          assertAdvertised();
           const selected = generation.artifacts.filter(item => mapping!.targetIds.includes(item.id));
           failureStage = 'native-response-fingerprint';
-          for (const artifact of selected) if (body.split(nativeBody(artifact.source)).length !== 2) throw new Error('native-response-fingerprint-mismatch');
-          failureStage = 'target-patch-anchors';
-          const patched = stripTrailer(applyArtifactPatches(body, selected.map(item => item.prepared)));
-          assertCurrent(generation);
-          const headers = { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', etag: '"host-timezone-' + hash(patched) + '"' };
+          const targets = selected.map(({ source, prepared }) => ({ source, prepared }));
+          const input = { body, targets };
+          // UTF-16 input + output, pinned native targets and room for both marker patches.
+          const bytes = 4 * body.length + 2 * targets.reduce((n, target) => n + target.source.length, 0) + 32 * 1024;
+          const result = body.length >= MIN_SCRIPT_CHARS && bytes <= MAX_TASK_BYTES
+            ? await runCompute<ComboResult>(ctx, 'timezone', input, { bytes, signal: request.signal })
+            : undefined;
+          if (request.signal.aborted) return reply(503);
+          assertAdvertised();
+          const output = result?.value ?? compute(input);
+          if ('failure' in output) {
+            failureStage = output.failure;
+            throw new Error(output.failure);
+          }
+          const { patched, digest } = output;
+          if (!result) assertAdvertised(); // Recheck even after a long local fallback.
+          const headers = { 'content-type': 'text/javascript; charset=utf-8', 'cache-control': 'no-store', 'x-content-type-options': 'nosniff', etag: '"host-timezone-' + digest + '"' };
           return new Response(request.method === 'HEAD' ? null : patched, { status: 200, headers });
         } catch (error) {
-          if (current(generation)) {
+          // The pool lease can be released before Cordis runs the mount disposer.
+          if (error instanceof ComputeDisposed) return reply(503);
+          if (!request.signal.aborted && current(generation)) {
             unavailable(state, 'native-artifact-or-host-zone-changed-needs-full-reload');
             // Only fixed native-stage identifiers escape; never publish raw errors or filesystem paths.
             state.details.hostTimezone.failureStage = error instanceof Error && error.message === 'source-generation-expired' ? 'source-generation-expired' : failureStage;

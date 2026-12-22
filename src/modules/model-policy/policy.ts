@@ -41,8 +41,18 @@ export function resolveConfig(raw: Record<string, any> = {}): ResolvedConfig {
 }
 /** Omission inherits global; explicit null means leave native selection alone. */
 export function selectionFor(config: ResolvedConfig, workspaceId: string, descendant: boolean): ModelSelection | null {
+  return resolveRole(config, config.workspaceOverrides.find(item => item.workspaceId === workspaceId), descendant);
+}
+
+/** Only index the detached, validated config owned by one accepted update.
+ * Registry membership and native selection are always resolved independently. */
+export function indexSelections(config: ResolvedConfig) {
+  const overrides = new Map(config.workspaceOverrides.map(row => [row.workspaceId, row]));
+  return (workspaceId: string, descendant: boolean) => resolveRole(config, overrides.get(workspaceId), descendant);
+}
+
+function resolveRole(config: ResolvedConfig, override: WorkspaceOverride | undefined, descendant: boolean): ModelSelection | null {
   const role = descendant ? 'descendants' : 'root';
-  const override = config.workspaceOverrides.find(item => item.workspaceId === workspaceId);
   const value = override && Object.hasOwn(override,role) ? override[role] : config[role];
   return value ? {provider:value.provider,model:value.model,...(value.reasoningEffort == null ? {} : {reasoningEffort:value.reasoningEffort})} : null;
 }

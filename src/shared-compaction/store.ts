@@ -51,17 +51,36 @@ function validate(value: unknown): asserts value is SharedCompactionSnapshot {
 // native domain replaces its global by identity after durability and exposes
 // that same object in change events, so freeze every level before publication.
 const captures = new WeakMap<SharedCompactionSnapshot, PolicyCapture>();
-interface PolicyCapture { readonly snapshot: SharedCompactionSnapshot; readonly hasOverrides: boolean }
+interface PolicyCapture {
+    readonly snapshot: SharedCompactionSnapshot;
+    readonly hasOverrides: boolean;
+    /** Present only on validated, deeply frozen captures produced by this version. */
+    readonly encodingBytes?: number;
+}
 function immutable(value: SharedCompactionSnapshot): SharedCompactionSnapshot {
-    const overrides = Object.values(value.workspaceOverrides);
-    for (const policy of [value.defaults, ...overrides]) {
-        for (const rule of policy.rules) Object.freeze(rule);
+    // Account for cloned rules, JSON punctuation and escaped UTF-16 output while
+    // freezing, without walking the graph again when serving a settings read.
+    let encodingBytes = 1024;
+    function freeze(policy: CompactionReasoningPolicy) {
+        for (const rule of policy.rules) {
+            const chars = (rule.scope === 'all' ? 0 : rule.provider.length)
+                + (rule.scope === 'provider-model' ? rule.model.length : 0)
+                + (rule.mode === 'fixed' ? rule.effort.length : 0);
+            encodingBytes += 1024 + 32 * chars;
+            Object.freeze(rule);
+        }
         Object.freeze(policy.rules);
         Object.freeze(policy);
     }
+    freeze(value.defaults);
+    const ids = Object.keys(value.workspaceOverrides);
+    for (const id of ids) {
+        encodingBytes += 1024 + 32 * id.length;
+        freeze(value.workspaceOverrides[id]);
+    }
     Object.freeze(value.workspaceOverrides);
     Object.freeze(value);
-    captures.set(value, Object.freeze({ snapshot: value, hasOverrides: overrides.length !== 0 }));
+    captures.set(value, Object.freeze({ snapshot: value, hasOverrides: ids.length !== 0, encodingBytes }));
     return value;
 }
 function legacySnapshot(current: SharedCompactionSnapshot, defaults: unknown): SharedCompactionSnapshot {

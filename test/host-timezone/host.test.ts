@@ -429,30 +429,135 @@ for(const hold of ['fetch','body'] as const)test('resource identity fence reject
   assert.equal((await f.request(after)).status,200);
 });
 
-test('each proof starts independent reads together and verifies both targets once without rebuilding patches', async t => {
+test('cancelling a large combo after body delivery discards the response without revoking other tabs', async t => {
+  const f = await fixture(t);
+  const url = f.table().find(row => row.name === '__DSH_BOOT__').value.batches[0].url;
+  const controller = new AbortController();
+  const body = [...f.sources.values()].join('\n;\n');
+  f.native.fetchBundle = async () => {
+    const response = new Response(body, { headers: { 'content-type': 'text/javascript' } });
+    response.text = async () => { controller.abort(); return body; };
+    return response;
+  };
+  const route = f.routes.get('/extras/host-timezone');
+  const response = await route.resource(new Request(new URL(url, 'http://isolated.invalid/'), { signal: controller.signal }));
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.status, 'needs-full-reload');
+});
+
+test('a withdrawn batch URL cannot serve a computed script even if target entry revisions did not change', async t => {
+  const f = await fixture(t, true, { configure: ({ graph }) => {
+    graph.batches[0].url = graph.batches[0].url.replace('native-v1', 'batch-v1');
+  } });
+  const url = f.table().find(row => row.name === '__DSH_BOOT__').value.batches[0].url;
+  const fetchBundle = f.native.fetchBundle.bind(f.native);
+  f.native.fetchBundle = async request => {
+    const response = await fetchBundle(request);
+    f.graph.batches[0]!.url = f.graph.batches[0]!.url.replace('batch-v1', 'batch-v2');
+    return response;
+  };
+  const response = await f.request(url);
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+});
+
+test('disposing the Cordis owner during combo processing cannot publish a fallback script', async t => {
+  const f = await fixture(t);
+  const url = f.table().find(row => row.name === '__DSH_BOOT__').value.batches[0].url;
+  const fetchBundle = f.native.fetchBundle.bind(f.native);
+  let disposed: Promise<unknown> | undefined;
+  f.native.fetchBundle = async request => {
+    const response = await fetchBundle(request);
+    const body = await response.text();
+    response.text = () => {
+      const delivered = Promise.resolve(body);
+      void delivered.then(() => queueMicrotask(() => { disposed = Promise.resolve(f.fiber.dispose()); }));
+      return delivered;
+    };
+    return response;
+  };
+  const response = await f.request(url);
+  await disposed;
+  assert.equal(response.status, 503);
+  assert.equal(response.headers.get('cache-control'), 'no-store');
+  assert.equal(f.routes.has('/extras/host-timezone'), false);
+});
+
+test('large combo completion cannot outlive a target rebuild queued after native body delivery', async t => {
+  const f = await fixture(t);
+  const url = f.table().find(row => row.name === '__DSH_BOOT__').value.batches[0].url;
+  const fetchBundle = f.native.fetchBundle.bind(f.native);
+  f.native.fetchBundle = async request => {
+    const response = await fetchBundle(request);
+    const body = await response.text();
+    response.text = () => {
+      const delivered = Promise.resolve(body);
+      void delivered.then(() => queueMicrotask(() => f.rebuilt(ids[0]!)));
+      return delivered;
+    };
+    return response;
+  };
+  assert.equal((await f.request(url)).status, 503);
+  assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.status, 'needs-full-reload');
+  f.native.fetchBundle = fetchBundle;
+  const next = f.table().find(row => row.name === '__DSH_BOOT__').value.batches[0].url;
+  const response = await f.request(next);
+  assert.equal(response.status, 200);
+  assert.equal(response.headers.get('etag'), '"host-timezone-' + createHash('sha256').update(await response.text()).digest('hex') + '"');
+});
+
+test('aborted source proof cannot approve or poison another tab while checking both targets', async t => {
   const f = await fixture(t);
   const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
-  const hashes = new Map<string, number>();
+  const controller = new AbortController();
+  const route = f.routes.get('/extras/host-timezone');
+  const proof = route.resource(new Request(new URL(page.proofUrl, 'http://isolated.invalid/'), { signal: controller.signal }));
+  controller.abort();
+  assert.equal((await proof).status, 503);
+  assert.equal((await f.request(page.proofUrl)).status, 204);
+  assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.status, 'needs-full-reload');
+});
+
+test('a session-only page still verifies fresh bytes and applies the single patch locally', async t => {
+  const id = ids[0]!;
+  const f = await fixture(t, true, { configure: ({ graph, sources }) => {
+    const url = 'plugins/??' + id + '/client.js&rev=native-v1';
+    graph.entries = [{ id, url, rev: 'native-v1' }];
+    graph.batches = [{ phase: 'application', url, rev: 'native-v1', entries: [id] }];
+    sources.delete(ids[1]!);
+  } });
+  const rows = f.table();
+  const page = rows.find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
+  assert.deepEqual(page.targets, [id]);
   const prototype = Object.getPrototypeOf(createHash('sha256'));
-  const update = prototype.update;
-  t.mock.method(prototype, 'update', function(this: unknown, data: unknown, ...args: unknown[]) {
-    for (const [id, source] of f.sources) if (source === data) hashes.set(id, (hashes.get(id) ?? 0) + 1);
-    return Reflect.apply(update, this, [data, ...args]);
-  });
+  const update = t.mock.method(prototype, 'update');
+  for (let count = 1; count <= 2; count++) {
+    assert.equal((await f.request(page.proofUrl)).status, 204);
+    assert.equal(update.mock.calls.filter((call: {arguments: unknown[]}) => call.arguments[0] === f.sources.get(id)).length, count);
+  }
+  const response = await f.request(rows.find(row => row.name === '__DSH_BOOT__').value.batches[0].url);
+  assert.equal(response.status, 200);
+  assert.equal((await response.text()).split('__dshExtrasHostTimezoneSource').length - 1, 1);
+});
+
+test('each proof starts independent reads together and reads both targets once without rebuilding patches', async t => {
+  const f = await fixture(t);
+  const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
   const stringify = t.mock.method(JSON, 'stringify');
   const reads = t.mock.method(fs, 'readFile');
   syncBuiltinESMExports();
   try {
-    for (const count of [1, 2]) {
+    for (let count = 0; count < 2; count++) {
       reads.mock.resetCalls();
       const pending = f.request(page.proofUrl);
       // Observe issuance before any I/O can finish, not elapsed wall time.
       const started = reads.mock.calls.map(call => call.arguments[0]);
       assert.equal((await pending).status, 204);
-      for (const path of f.paths.values()) assert.ok(started.includes(path));
+      for (const path of f.paths.values()) assert.equal(started.filter(item => item === path).length, 1);
       assert.equal(started.filter(path => String(path).endsWith('package.json')).length, 6);
-      assert.equal(reads.mock.callCount(), 9);
-      for (const id of ids) assert.equal(hashes.get(id), count);
+      const nativeReads = reads.mock.calls.filter(call => /(?:package[.]json|client(?:[.]browser)?[.]js)$/.test(String(call.arguments[0])));
+      assert.equal(nativeReads.length, 9);
     }
     const markerCount = () => stringify.mock.calls.filter(call => call.arguments[0]?.protocol === page.protocol).length;
     assert.equal(markerCount(), 0);
@@ -464,7 +569,7 @@ test('each proof starts independent reads together and verifies both targets onc
   }
 });
 
-test('proof revalidates target bytes and versions on disk instead of trusting cached preparation',async t=>{
+for (const id of ids) test('proof revalidates bytes and versions on disk for ' + id,async t=>{
   const root=await mkdtemp(join(tmpdir(),'host-zone-proof-'));
   assert.equal(dirname(root),tmpdir());
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -472,18 +577,18 @@ test('proof revalidates target bytes and versions on disk instead of trusting ca
   const path=join(root,'lib/client.js');
   const manifest=join(root,'package.json');
   const f=await fixture(t,true,{configure:async({paths,sources}:any)=>{
-    await writeFile(manifest,JSON.stringify({name:ids[0],version:'0.3.0-rc.4'}));
-    await writeFile(path,sources.get(ids[0]));
-    paths.set(ids[0],path);
+    await writeFile(manifest,JSON.stringify({name:id,version:'0.3.0-rc.4'}));
+    await writeFile(path,sources.get(id));
+    paths.set(id,path);
   }});
   const page=f.table().find(row=>row.name==='__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
   assert.equal((await f.request(page.proofUrl)).status,204);
-  await writeFile(path,f.sources.get(ids[0]!)+'\n// changed bytes\n');
+  await writeFile(path,f.sources.get(id)+'\n// changed bytes\n');
   assert.equal((await f.request(page.proofUrl)).status,503);
-  await writeFile(path,f.sources.get(ids[0]!)!);
-  await writeFile(manifest,JSON.stringify({name:ids[0],version:'0.2.2-rc.3'}));
+  await writeFile(path,f.sources.get(id)!);
+  await writeFile(manifest,JSON.stringify({name:id,version:'0.2.2-rc.3'}));
   assert.equal((await f.request(page.proofUrl)).status,503);
-  await writeFile(manifest,JSON.stringify({name:ids[0],version:'0.2.2-rc.99'}));
+  await writeFile(manifest,JSON.stringify({name:id,version:'0.2.2-rc.99'}));
   assert.equal((await f.request(page.proofUrl)).status,503);
 });
 

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {mkdtemp, rm, readFile, mkdir, readdir, symlink, writeFile, realpath} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {verifyPublicTypes} from './public-types-consumer.mjs';
+import {verifyCompute} from './verify-compute.mjs';
 import {execFileSync} from 'node:child_process';
 import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
@@ -13,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
 const artifactDir = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root,'artifacts'));
 assert.equal(distributions.length, 7, 'combined plus six independent splits');
-assert.equal(version, '0.13.0');
+assert.equal(version, '0.14.0');
 const checksums = new Map((await readFile(join(artifactDir,'SHA256SUMS'),'utf8')).trim().split('\n').map(line => line.split('  ').reverse()));
 const hostRequire = createRequire(createRequire(join(root,'package.json')).resolve('@deepseek-ai/dsh/package.json'));
 const nativeImports = source => [...source.matchAll(/(?:\bfrom\s+|\bimport\(\s*)["'](@deepseek-ai\/[^"']+)["']/g)].map(match => match[1]);
@@ -51,6 +52,7 @@ for(const {name,modules} of distributions) test('packed installable distribution
   const listing=execFileSync('tar',['-tzf',archive],{encoding:'utf8'}).split('\n');
   assert.ok(!listing.some(file=>file.includes('node_modules/')||file.includes('.dsh-extras/')||file.includes('.env')));
   const server=await readFile(join(packageDir,'lib/index.js'),'utf8');
+  await verifyCompute(packageDir,modules,server);
   if (modules.includes('retry') || modules.includes('compact-context')) {
     const file = 'lib/index.js.LEGAL.txt';
     assert.ok(listing.includes('package/' + file), 'shared helper attribution is shipped');

@@ -1,6 +1,9 @@
 // Adapted from dsh-tool-compact-context; original MIT license retained in NOTICE.txt.
 import type { Session } from '@deepseek-ai/dsh-session';
-import { nativeKeepFrom, type NativeRange, type NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
+import { setImmediate } from 'node:timers/promises';
+import { runCompute } from '../../compute/dispatch.ts';
+import { compute, fold } from './compute-task.ts';
+import { assertMeasuredSurface, pricedTail, type NativeRange, type NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
 export type { NativeRange, NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
 
 /** Tool-call balance delta of one surface event. */
@@ -20,23 +23,41 @@ function eventDelta(event: unknown): number {
   return 0;
 }
 
-/**
- * Find the greatest tool-pairing-balanced cut at or before index `cut`.
- * One forward pass records the last zero-open position, so choosing a cut near
- * many parallel tool results does not rescan the prefix for every candidate.
- */
-function balancedCutAtOrBefore(session: Session, cut: number): number {
-  const surface = session.surface.nodes;
-  let open = 0;
-  let lastBalanced = 0;
-  for (let index = 0; index < cut; index += 1) {
-    const event = session.eventAt(surface[index]);
-    if (event === undefined) throw new Error('tool-pairing balance: surface event is missing');
-    open += eventDelta(event);
-    if (open < 0) throw new Error('tool-pairing balance: tool result has no preceding open call');
-    if (open === 0) lastBalanced = index + 1;
+// A single balanced prefix, not a cached retention decision. Appends preserve
+// its balance; replacements and projected content changes advance the generation.
+const prefixes = new WeakMap<Session, { surface: Session['surface']; generation: number; cut: number; end: number }>();
+
+function selection(session: Session, measurement: NativeSurfaceMeasurement, retainTokens: number) {
+  if (measurement.nodes.length === 0) return null;
+  const projection = session.surface;
+  const { nodes: surface, contentGeneration: generation } = projection;
+  const tail = pricedTail(measurement, retainTokens);
+  const prefix = prefixes.get(session);
+  const offset = prefix && prefix.surface === projection && prefix.generation === generation && prefix.cut <= tail
+    && surface[prefix.cut - 1] === prefix.end ? prefix.cut : 0;
+  const length = tail - offset;
+  const first = session.eventAt(surface[0])?.type === 'system/message' ? 1 : 0;
+  if (tail <= first) {
+    assertMeasuredSurface(surface, measurement);
+    return null;
   }
-  return lastBalanced;
+  const delta = (index: number) => {
+    const event = session.eventAt(surface[offset + index]);
+    if (event === undefined) throw new Error('tool-pairing balance: surface event is missing');
+    return eventDelta(event);
+  };
+  const range = (balanced: number): NativeRange | null => {
+    assertMeasuredSurface(session.surface.nodes, measurement);
+    if (!Number.isSafeInteger(balanced) || balanced > length) throw new Error('tool-pairing balance: invalid cut');
+    if (balanced < 0) throw new Error('tool-pairing balance: tool result has no preceding open call');
+    const cut = offset + balanced;
+    if (cut >= 8192 && Number.isSafeInteger(generation) && generation >= 0
+      && projection === session.surface && generation === projection.contentGeneration) {
+      prefixes.set(session, { surface: projection, generation, cut, end: surface[cut - 1] });
+    }
+    return cut <= first ? null : { start: surface[first], end: surface[cut - 1] };
+  };
+  return { length, delta, range };
 }
 
 /**
@@ -54,12 +75,48 @@ export function selectNativeRetentionRange(
   measurement: NativeSurfaceMeasurement,
   retainTokens: number,
 ): NativeRange | null {
-  if (measurement.nodes.length === 0) return null;
-  const surface = session.surface.nodes;
-  let keepFrom = nativeKeepFrom(surface, measurement, retainTokens);
-  const first = session.eventAt(surface[0])?.type === 'system/message' ? 1 : 0;
-  if (keepFrom <= first) return null;
-  keepFrom = balancedCutAtOrBefore(session, keepFrom);
-  if (keepFrom <= first) return null;
-  return { start: surface[first], end: surface[keepFrom - 1] };
+  const plan = selection(session, measurement, retainTokens);
+  return plan && plan.range(compute(plan));
+}
+
+/** Keep short selections synchronous. Slice mandatory event reads, never clone messages. */
+export function planRetention(
+  ctx: object, session: Session, measurement: NativeSurfaceMeasurement, retainTokens: number, signal: AbortSignal,
+  lifetime: AbortSignal,
+): NativeRange | null | (() => Promise<NativeRange | null>) {
+  const plan = selection(session, measurement, retainTokens);
+  if (!plan || plan.length < 65_536) return plan && plan.range(compute(plan));
+  return async () => {
+    const pending = AbortSignal.any([signal, lifetime]);
+    pending.throwIfAborted();
+    const local = async () => {
+      let state = { open: 0, balanced: 0 };
+      for (let i = 0; i < plan.length && state.open >= 0; i += 8192) {
+        if (i) await setImmediate();
+        pending.throwIfAborted();
+        state = fold(plan, i, Math.min(i + 8192, plan.length), state);
+      }
+      return plan.range(state.balanced);
+    };
+    // Bound scratch space even for pathological histories.
+    if (plan.length > 1_000_000) return local();
+    const deltas = new Float64Array(plan.length);
+    let changes = 0;
+    for (let i = 0; i < plan.length; i++) {
+      if (i && i % 8192 === 0) {
+        await setImmediate();
+        pending.throwIfAborted();
+      }
+      deltas[i] = plan.delta(i);
+      if (deltas[i] !== 0) changes++;
+    }
+    if (changes < 8192) return plan.range(compute(deltas));
+    const reply = await runCompute<number>(ctx, 'compact', deltas, {
+      owner: session.id, signal: pending, transfer: [deltas.buffer], bytes: deltas.byteLength + 1024,
+    });
+    pending.throwIfAborted();
+    // An exited worker may already own the buffer. Re-read only on that failure path.
+    if (!reply && deltas.length === 0) return local();
+    return plan.range(reply?.value ?? compute(deltas));
+  };
 }
