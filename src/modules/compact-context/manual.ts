@@ -100,23 +100,26 @@ export function planRetention(
     };
     // Bound scratch space even for pathological histories.
     if (plan.length > 1_000_000) return local();
-    const deltas = new Float64Array(plan.length);
-    let changes = 0;
-    for (let i = 0; i < plan.length; i++) {
-      if (i && i % 8192 === 0) {
-        await setImmediate();
-        pending.throwIfAborted();
-      }
-      deltas[i] = plan.delta(i);
-      if (deltas[i] !== 0) changes++;
-    }
-    if (changes < 8192) return plan.range(compute(deltas));
-    const reply = await runCompute<number>(ctx, 'compact', deltas, {
-      owner: session.id, signal: pending, transfer: [deltas.buffer], bytes: deltas.byteLength + 1024,
+    let deltas: Float64Array | undefined;
+    const reply = await runCompute<number>(ctx, 'compact', undefined, {
+      owner: session.id, signal: pending, bytes: plan.length * Float64Array.BYTES_PER_ELEMENT + 1024,
+      async prepare(revoked) {
+        const input = deltas = new Float64Array(plan.length);
+        let changes = 0;
+        for (let i = 0; i < input.length; i++) {
+          if (i && i % 8192 === 0) {
+            await setImmediate();
+            if (revoked()) return;
+          }
+          input[i] = plan.delta(i);
+          if (input[i] !== 0) changes++;
+        }
+        if (changes >= 8192) return {payload: input, transfer: [input.buffer]};
+      },
     });
     pending.throwIfAborted();
-    // An exited worker may already own the buffer. Re-read only on that failure path.
-    if (!reply && deltas.length === 0) return local();
-    return plan.range(reply?.value ?? compute(deltas));
+    if (reply) return plan.range(reply.value);
+    // No admission, or a failed Worker already owns the buffer: read in bounded slices.
+    return deltas?.length ? plan.range(compute(deltas)) : local();
   };
 }

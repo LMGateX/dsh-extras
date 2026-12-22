@@ -13,11 +13,12 @@ interface RouteRecord {
     off: () => unknown;
 }
 // Share only the immutable JSON, never the owner decision or live legacy status.
-const encodings = new WeakMap<SharedCompactionSnapshot, Promise<string | undefined>>();
+const encodings = new WeakMap<SharedCompactionSnapshot, Promise<string>>();
 function encode(ctx: Context, snapshot: SharedCompactionSnapshot, bytes: number) {
     const pending = encodings.get(snapshot);
     if (pending) return pending;
-    const work = runCompute<string>(ctx, 'policy', snapshot, { bytes }).then(result => result?.value);
+    // Coalesce local fallback as well: a saturated pool must not multiply JSON work.
+    const work = runCompute<string>(ctx, 'policy', snapshot, { bytes }).then(result => result?.value ?? compute(snapshot));
     encodings.set(snapshot, work);
     void work.catch(() => encodings.delete(snapshot));
     return work;
@@ -99,9 +100,6 @@ export function mountSharedCompactionRoutes(ctx: Context, path: string): void {
                                 if (current !== snapshot) {
                                     snapshot = current;
                                     body = undefined;
-                                } else if (body === undefined) {
-                                    body = compute(snapshot);
-                                    encodings.set(snapshot, Promise.resolve(body));
                                 }
                             }
                             const legacyImport = legacyCompactionSeedStatus(root, snapshot);

@@ -87,6 +87,34 @@ test('backlog rotates owners; queued cancellation leaves transferable storage un
   assert.equal((moved?.value as any).payload[0], 17);
 });
 
+test('no input allocation before the initial quota is known or when the memory budget is taken', async t => {
+  const ready = Promise.withResolvers<void>();
+  const gate = Promise.withResolvers<void>();
+  const a = client();
+  const pool = new ElasticPool(Object.assign(() => ({capacity: 2, byteLimit: bytes}), {ready: ready.promise}));
+  t.after(() => pool.release(a));
+  let prepared = 0;
+  const run = () => pool.submit(a, 'echo', null, {bytes, async prepare() {
+    prepared++;
+    await gate.promise;
+    return {payload: {ok: true}};
+  }});
+  const first = run();
+  assert.equal(pool.stats().workers, 0);
+  assert.equal(prepared, 0);
+  ready.resolve();
+  await until(() => prepared === 1);
+  assert.equal(pool.stats().bytes, bytes);
+  assert.equal(await run(), undefined);
+  assert.equal(prepared, 1);
+  gate.resolve();
+  assert.deepEqual(((await first)?.value as any).payload, {ok: true});
+  assert.equal(pool.stats().bytes, 0);
+  const zero = new ElasticPool(() => ({capacity: 0, byteLimit: bytes}));
+  assert.equal(await zero.submit(a, 'echo', null, {bytes, async prepare() { assert.fail('no scratch on one CPU'); }}), undefined);
+  await zero.release(a);
+});
+
 for (const kind of ['exit', 'error']) test(`Worker ${kind} opens a per-entry cooldown`, async () => {
   const pool = new ElasticPool(() => ({capacity: 1, byteLimit: bytes * 2}));
   const a = client();

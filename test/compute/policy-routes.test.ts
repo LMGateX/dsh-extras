@@ -46,11 +46,16 @@ test('large shared policy reads require current owner and current route, even af
     const peer = f.ctx.plugin({ name: 'policy-peer', apply(ctx: Context) { mountSharedCompactionRoutes(ctx, '/policy'); } });
     await peer.await();
     await fork.dispose();
+    const snapshot = store.captureForRequest!().snapshot;
+    const stringifies = t.mock.method(JSON, 'stringify');
     for (const res of await Promise.all([get(), get()])) {
         assert.equal(res.code, 200);
         assert.deepEqual(JSON.parse(res.body).workspaceOverrides, expected.workspaceOverrides);
     }
     assert.equal(calls.length, 1, 'one shared large encoding while the peer survives');
+    const localCalls = stringifies.mock.calls.filter(call => call.arguments[0] === snapshot).length;
+    stringifies.mock.restore();
+    assert.equal(localCalls, calls[0] ? 0 : 1, 'coalesce the fallback too when offload is unavailable');
     t.diagnostic(`policy worker offloaded: ${calls[0]}`);
     const headers = { host: f.host, cookie: f.ownerCookie };
     const pending = get(headers);

@@ -35,15 +35,15 @@ async function cpuQuota() {
 
 function systemResources() {
   let quota = Infinity
-  let refreshAt = 0
-  return (): Resources => {
-    // Demand-driven refresh; never block dispatch or keep an idle timer.
-    if (process.platform === "linux" && performance.now() >= refreshAt) {
-      refreshAt = Infinity
-      void cpuQuota().then(value => { quota = value }).catch(() => {}).finally(() => {
-        refreshAt = performance.now() + 2000
-      })
-    }
+  let refreshAt = Infinity
+  const refresh = async () => {
+    refreshAt = Infinity
+    try { quota = await cpuQuota() } catch { /* Keep the last known limit. */ }
+    refreshAt = performance.now() + 2000
+  }
+  const ready = process.platform === "linux" ? refresh() : undefined
+  const read = (): Resources => {
+    if (performance.now() >= refreshAt) void refresh()
     const cores = cpus()
     let total = 0
     let idle = 0
@@ -57,12 +57,13 @@ function systemResources() {
       free: freemem(), available: process.availableMemory(),
     }
   }
+  return Object.assign(read, {ready})
 }
 
-export function createResourceSampler(read: () => Resources = systemResources()) {
+export function createResourceSampler(read: (() => Resources) & {ready?: Promise<void>} = systemResources()) {
   let previous: CpuTimes | undefined
   const pressure = [0, 0, 0]
-  return (running = 0) => {
+  const sample = (running = 0) => {
     const { cpu, parallelism, quota = Infinity, free, available } = read()
     if (!cpu || !previous || cpu.count !== previous.count || !cpu.count) {
       pressure.fill(0)
@@ -87,4 +88,5 @@ export function createResourceSampler(read: () => Resources = systemResources())
     const cpuSlots = cores - Math.ceil(cores / 4) - Math.round(cores * external)
     return { capacity: Math.max(0, Math.min(slots, cpuSlots)), byteLimit }
   }
+  return Object.assign(sample, {ready: read.ready})
 }

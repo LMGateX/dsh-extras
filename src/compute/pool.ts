@@ -1,7 +1,11 @@
 import { Worker } from 'node:worker_threads';
 
 export interface Lease {file: string; closed: boolean}
-export interface Options {bytes: number; owner?: string; signal?: AbortSignal; transfer?: ArrayBuffer[]}
+export interface Options {
+  bytes: number; owner?: string; signal?: AbortSignal; transfer?: ArrayBuffer[];
+  /** Materialize large derived inputs only while holding an admission credit. */
+  prepare?: (revoked: () => boolean) => Promise<{payload: unknown; transfer?: ArrayBuffer[]} | undefined>;
+}
 type Budget = {capacity: number; byteLimit: number};
 type Result = {value: unknown} | undefined;
 interface Task {
@@ -20,6 +24,8 @@ export class ElasticPool {
   private readonly leases = new Set<Lease>();
   private readonly slots = new Set<Slot>();
   private readonly pending = new Set<Task>();
+  private readonly preparing = new Map<Promise<void>, Lease>();
+  private ready?: Promise<void>;
   private readonly queues = new Map<string, Task[]>();
   private readonly cooldown = new Map<string, number>();
   private used = 0;
@@ -30,8 +36,9 @@ export class ElasticPool {
   private monitor?: NodeJS.Timeout;
   private expand?: NodeJS.Timeout;
 
-  constructor(sample: (running: number) => Budget, timing: {sampleMs?: number; idleMs?: number; timeoutMs?: number} = {}) {
+  constructor(sample: ((running: number) => Budget) & {ready?: Promise<void>}, timing: {sampleMs?: number; idleMs?: number; timeoutMs?: number} = {}) {
     this.sample = sample;
+    this.ready = sample.ready?.then(() => { this.ready = undefined; this.nextSample = 0; });
     this.sampleMs = timing.sampleMs ?? 500;
     this.idleMs = timing.idleMs ?? 5000;
     this.timeoutMs = timing.timeoutMs ?? 5000;
@@ -57,14 +64,42 @@ export class ElasticPool {
     catch { this.budget = {capacity: 0, byteLimit: 0}; }
   }
 
+  private admits(lease: Lease, options: Options) {
+    if (lease.closed || options.signal?.aborted) return false;
+    this.refresh();
+    const {capacity, byteLimit} = this.budget;
+    return capacity >= 1 && this.pending.size + this.preparing.size < capacity * 5
+      && Number.isSafeInteger(options.bytes) && options.bytes > 0 && options.bytes <= 16 * 1024 ** 2
+      && this.used + options.bytes <= byteLimit && performance.now() >= (this.cooldown.get(lease.file) ?? 0);
+  }
+
   async submit(lease: Lease, kind: string, payload: unknown, options: Options): Promise<Result> {
     if (lease.closed || options.signal?.aborted) return;
     this.leases.add(lease);
-    this.refresh();
-    const {capacity, byteLimit} = this.budget;
-    if (capacity < 1 || this.pending.size >= capacity * 5 || !Number.isSafeInteger(options.bytes)
-      || options.bytes <= 0 || options.bytes > 16 * 1024 ** 2 || this.used + options.bytes > byteLimit
-      || performance.now() < (this.cooldown.get(lease.file) ?? 0)) return;
+    if (!this.admits(lease, options)) return;
+    if (this.ready || options.prepare) {
+      const credit = Promise.withResolvers<void>();
+      this.preparing.set(credit.promise, lease);
+      this.used += options.bytes;
+      try {
+        if (this.ready) await this.ready;
+        this.refresh();
+        const revoked = () => lease.closed || !!options.signal?.aborted;
+        if (revoked() || !this.budget.capacity || this.used > this.budget.byteLimit) return;
+        if (options.prepare) {
+          const input = await options.prepare(revoked);
+          if (!input) return;
+          payload = input.payload;
+          options = {...options, transfer: input.transfer, prepare: undefined};
+        }
+      } finally {
+        this.used -= options.bytes;
+        this.preparing.delete(credit.promise);
+        credit.resolve();
+      }
+      // Transfer the credit synchronously; availability can change while preparing.
+      if (!this.admits(lease, options)) return;
+    }
     const key = options.owner ?? kind;
     return new Promise(resolve => {
       const cancel = () => this.abort(task);
@@ -98,11 +133,15 @@ export class ElasticPool {
     task.resolve(result);
   }
 
-  private abort(task: Task) {
+  private discard(task: Task) {
     if (!this.pending.has(task)) return;
     const assigned = [...this.slots].find(slot => slot.task === task);
     if (assigned) this.stop(assigned);
     else { this.dequeue(task); this.finish(task); }
+  }
+
+  private abort(task: Task) {
+    this.discard(task);
     this.pump();
   }
 
@@ -192,17 +231,15 @@ export class ElasticPool {
   async release(lease: Lease) {
     lease.closed = true;
     this.leases.delete(lease);
-    for (const task of [...this.pending]) {
-      if (task.lease !== lease) continue;
-      const slot = [...this.slots].find(s => s.task === task);
-      if (slot) this.stop(slot);
-      else { this.dequeue(task); this.finish(task); }
-    }
+    for (const task of [...this.pending]) if (task.lease === lease) this.discard(task);
     if (![...this.leases].some(other => other.file === lease.file)) {
       this.cooldown.delete(lease.file);
       for (const slot of this.slots) if (slot.file === lease.file) this.stop(slot);
     }
     this.pump();
-    await Promise.all([...this.slots].filter(s => s.file === lease.file).map(s => s.stopping));
+    await Promise.all([
+      ...[...this.preparing].filter(([, owner]) => owner === lease).map(([credit]) => credit),
+      ...[...this.slots].filter(s => s.file === lease.file).map(s => s.stopping),
+    ]);
   }
 }
