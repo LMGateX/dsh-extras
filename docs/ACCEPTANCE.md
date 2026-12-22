@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For 0.14.0 execute [E1–E4](ELASTIC_0140.md) on the exact rc.4 host. Require real packed compute replies on a multicore test host and test the local path under a constrained budget. No DSH or Agent scheduler changes.
+
 For Extras 0.13.0 execute [PERF-1 through PERF-5](PERFORMANCE_0130.md) with the existing applicable rc.4 gates.
 
 For Extras 0.12.1 apply [UP-1 through UP-5](RUNNING_UPGRADE_0121.md#acceptance) using the exact DSH 0.3.0-rc.4 and shipped artifacts. Check both the surviving process and fresh boot.

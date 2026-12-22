@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-23 — Extras 0.14.0: plugin-only adaptive parallelism
+
+The user explicitly excludes all DSH changes. On stock rc.4, `@deepseek-ai/dsh-agent-loop/src/agent.ts` owns `kick` and `step`; `@deepseek-ai/dsh-subagent/src/manager.ts` owns live children. Extras has neither authority nor need to replace those owners. Cordis `ctx.effect` owns cleanup and native hooks continue to determine scheduling. [Elastic delivery](ELASTIC_0140.md) governs plugin-owned CPU work only; retain all 0.13.0 behavior, isolation, ownership, seven-package and exact-host gates. Use the previous verified retirement procedure only after isolated upgrade and release verification. No host fork, npm publication, GitHub Actions, live tests or automatic restart.
+
 ## 2026-12-22 — Extras 0.13.0: verified owner retirement for local installation
 
 The user requested one integrated release, verified local installation and a fast-forward of local main. [PERF-5](PERFORMANCE_0130.md) retains the stopped-owner requirement of [UP-5](RUNNING_UPGRADE_0121.md). For users with an affected older generation, stopping the entire Host remains the general recommendation. A narrowly tested alternative for this installation is to stop the Extras owner itself through the native rc.4 manager with HMR active, **before** changing its package. Never overwrite an affected mounted owner.
