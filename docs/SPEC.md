@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.13.0 apply the [performance and release contract](PERFORMANCE_0130.md) on the exact rc.4 baseline.
+
 For Extras 0.12.1 apply the [running-version upgrade contract](RUNNING_UPGRADE_0121.md) in addition to all applicable feature and safety gates.
 
 For Extras 0.12.0 apply the [approved retry compaction contract](RETRY_COMPACTION_0120.md), retaining applicable earlier gates.

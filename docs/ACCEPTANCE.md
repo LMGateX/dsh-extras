@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For Extras 0.13.0 execute [PERF-1 through PERF-5](PERFORMANCE_0130.md) with the existing applicable rc.4 gates.
+
 For Extras 0.12.1 apply [UP-1 through UP-5](RUNNING_UPGRADE_0121.md#acceptance) using the exact DSH 0.3.0-rc.4 and shipped artifacts. Check both the surviving process and fresh boot.
 
 For Extras 0.12.0 run [retry context strategy acceptance](RETRY_COMPACTION_0120.md#acceptance), including actual packed combined and Retry forms, same-host upgrade from 0.11.1 and remote verification before authorized installation.
