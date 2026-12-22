@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-22 — Extras 0.13.0: verified owner retirement for local installation
+
+The user requested one integrated release, verified local installation and a fast-forward of local main. [PERF-5](PERFORMANCE_0130.md) retains the stopped-owner requirement of [UP-5](RUNNING_UPGRADE_0121.md). For users with an affected older generation, stopping the entire Host remains the general recommendation. A narrowly tested alternative for this installation is to stop the Extras owner itself through the native rc.4 manager with HMR active, **before** changing its package. Never overwrite an affected mounted owner.
+
+Evidence: in disposable rc.4 Web, toggling just the row off, installing a different tarball and toggling on reported applied but still resolved the old version. The [manager upgrade probe](../test/release/upgrade-running-extras.mjs) instead requires successful native bundle removal, loss of the old Fiber UID and status route, then installation from a verified local tarball, a different callback, current resolution, unmodified settings patch, native retry after an unrelated save and a fresh boot. The old package and restricted profile backup must be available for rollback. This temporarily interrupts Extras and appends it after other bundles; use only with independent neighboring rows, no override-order conflict and no overlapping owner. If retirement cannot be established, stop and coordinate a stopped Host instead. No other bundle is toggled; no automatic restart or release-gate waiver.
+
 ## 2026-12-20 — Extras 0.12.1: preserve running ownership during staged upgrades
 
 The [running-version upgrade contract](RUNNING_UPGRADE_0121.md) follows a reproduction on the exact official DSH 0.3.0-rc.4 Web host: after the 0.11.1 package was replaced by 0.12.0 on disk, the original process still retried empty replies until saving an unrelated native setting triggered a recheck and unloaded Retry. An empty `stop` then completed without a reply or retry. The prior packed upgrade test used a fresh process for each version and did not cover this window.

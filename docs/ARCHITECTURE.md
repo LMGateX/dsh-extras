@@ -44,7 +44,7 @@ Each supported public entry has a truthful declaration: root Cordis exports, nat
 
 Inject host ports for planner/executor fault tests. Test features at their exported plugin interfaces. Use real published baseline host packages in disposable process/HOME/profile for native composition/reload tests. Exercise generated packed client code using browser-compatible module loading; browser integration must not reuse the live GUI URL. Verify every .tgz in a clean consumer and check its actual file list, imports, exports, bundle patch and sound assets.
 
-The [0.12.1 performance investigation](RESEARCH_PERFORMANCE.md) includes reproducible workload measurements and optimization candidates, not new release gates.
+See the [0.12.1 performance investigation](RESEARCH_PERFORMANCE.md) and [0.13.0 measured results and browser replay](VALIDATION_0130.md) for workload boundaries and verification commands.
 
 ## Host time-zone resource adapter (0.7.0)
 
