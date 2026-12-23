@@ -35,6 +35,7 @@ import type { Session } from '@deepseek-ai/dsh-session';
 export interface BackendConfigLike {
   readonly thresholdRatio?: number;
   readonly headroomTokens?: number;
+  readonly retainTail?: boolean;
   readonly retainRatio?: number;
   readonly retainTokens?: number;
   readonly auto?: boolean;
@@ -148,13 +149,11 @@ export async function readPolicy(
   const thresholdTokens = Math.floor(Math.min(window * ratio, available));
   // Match resolveTargetPolicy's precedence: a model override's retainTokens or
   // retainRatio replaces the global retention entirely; otherwise inherit it.
-  const retainTokens = override !== undefined && typeof override.retainTokens === 'number'
-    ? override.retainTokens
-    : override !== undefined && typeof override.retainRatio === 'number'
-      ? Math.floor(override.retainRatio * (window - outputReservation))
-      : typeof raw.retainTokens === 'number'
-        ? raw.retainTokens
-        : Math.floor((raw.retainRatio ?? 0.16) * (window - outputReservation));
+  // Quoted dialogue lives inside Basic’s checkpoint, not in the original tail.
+  const retention = override?.retainTokens !== undefined || override?.retainRatio !== undefined ? override : raw;
+  const retainTokens = (override?.retainTail ?? raw.retainTail)
+    ? retention.retainTokens ?? Math.floor((retention.retainRatio ?? 0.16) * (window - outputReservation))
+    : 0;
   if (retainTokens >= thresholdTokens) {
     return {
       known: true,

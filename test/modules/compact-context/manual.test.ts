@@ -31,8 +31,8 @@ test('the retained-tail cut moves before a parallel tool-call group in one pass'
   const measurement = {
     nodes: surface.map((seq) => ({ seq, tokens: 100, heuristicTokens: 100 })),
   };
-  // The priced tail stops inside the parallel results; the only safe cut before
-  // the open tool-call group is before the assistant message that started it.
+  // The priced tail stops inside the parallel results; the last answered step
+  // ends before user-2, whose input stays with the tool-call group.
   const range = selectNativeRetentionRange(session, measurement, 150);
-  assert.deepEqual(range, { start: surface[1], end: surface[3] });
+  assert.deepEqual(range, { start: surface[1], end: surface[2] });
 });

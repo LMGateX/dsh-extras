@@ -45,6 +45,16 @@ test('awaited native creation chooses workspace root before first provider dispa
  root.agent.model.select({provider:'human',model:'chosen'}); await runTurn(root,'second'); assert.equal(f.calls.at(-1).provider,'human');
 });
 
+test('shared main directory never selects the first workspace before native attachment', async t => {
+ const f = await fixture(t, {enabled:true, root:{provider:'policy',model:'root'}});
+ await f.ctx.workspaceRegistry.environments.setResources(f.wb.defaultEnvironmentId, [{kind:'dir', path:f.a}]);
+ const {agent} = await f.create('shared-directory', f.a);
+ assert.equal(await resolveSessionIdentity(f.ctx, agent.id), undefined);
+ assert.equal(agent.model.current().provider, 'native');
+ await f.wb.attachSession(agent.id);
+ assert.equal((await resolveSessionIdentity(f.ctx, agent.id))?.workspaceId, f.wb.id);
+});
+
 for (const kind of ['spawn', 'fork']) test('native '+kind+' and deeper resident descendants follow immutable root workspace, ordinary forks remain roots', {timeout: 10000}, async t => {
  const fixed = (effort: string): CompactionReasoningPolicy => ({enabled: true, rules: [{scope: 'all', mode: 'fixed', effort}]});
  const f = await fixture(t, (_a: any, b: any) => ({
@@ -135,9 +145,10 @@ for (const kind of ['spawn', 'fork']) test('native '+kind+' and deeper resident 
  await f.ctx.subagents.waitForTreeWork(parent.agent);
  assert.equal(f.calls.at(-1).model, 'resident-choice');
  const seed = parent.agent.session.snapshotEvents();
- const ordinary = await f.create(kind+'-ordinary-fork', f.b, {
-  meta: {cwd: f.b, parentSession: parent.agent.id, isSeeded: true}, seed, inheritedEventCount: seed.length,
- });
+ const data = await f.ctx.sessionData.create(SessionId(kind+'-ordinary-fork'),
+  {cwd: f.b, parentSession: parent.agent.id, isSeeded: true}, {seed, inheritedEventCount: seed.length});
+ const ordinary = await f.ctx.agents.createFromData(data, {agentOptions:{provider:'native',model:'base'}});
+ t.after(()=>ordinary.dispose());
  assert.equal(ordinary.agent.model.current().provider, 'policy');
  assert.equal(ordinary.agent.model.current().model, 'root');
  assert.deepEqual(await resolveSessionIdentity(f.ctx, ordinary.agent.id), {
@@ -206,7 +217,7 @@ for (const failure of ['moved', 'exception', 'superseded']) test('metadata reche
   const pathGate = Promise.withResolvers<void>();
   t.after(() => pathGate.resolve());
   const registry = f.ctx.workspaceRegistry;
-  t.mock.method(registry[symbols.original] ?? registry, 'resolveByPath', async () => {
+  t.mock.method(registry[symbols.original] ?? registry, 'findByMainDirectory', async () => {
    pathStarted.resolve(); await pathGate.promise; throw new Error('old proof failed');
   });
   release.resolve(); await pathStarted.promise;
@@ -242,7 +253,7 @@ test('accepted config updates existing live agents; enable after off is not lost
 
 test('standalone model-policy supplies exact native compaction reasoning without model defaults or compact tools',async t=>{
  const f=await fixture(t,{enabled:true,compactionReasoning:{enabled:true,rules:[{scope:'all',mode:'fixed',effort:'opaque-hi'}]}});
- for(const [name,options] of [['dsh-token-meter',{}],['dsh-compaction-basic',{auto:false,retainTokens:0,maxTokens:100,compactionRetries:0}],['dsh-commands',{}],['dsh-command-compact',{}]] as const){const m=await load<any>(name);await f.ctx.plugin(m.default??m,options).await();}
+ for(const [name,options] of [['dsh-token-meter',{}],['dsh-compaction-basic',{auto:false,quoteTokens:0,maxTokens:100,minSummaryTokens:100}],['dsh-commands',{}],['dsh-command-compact',{}]] as const){const m=await load<any>(name);await f.ctx.plugin(m.default??m,options).await();}
  const {openSharedCompactionStore}=await import('../../src/shared-compaction/index.ts');const store=await openSharedCompactionStore(f.ctx);
  const saved=store.read();await store.write({expectedRevision:saved.revision,defaults:{enabled:true,rules:[{scope:'all',mode:'fixed',effort:'opaque-hi'}]},workspaceOverrides:{}});
  const root=await f.create('standalone-compaction',f.a);const history='Synthetic implementation history and decisions. '.repeat(4000);await runTurn(root,history);await runTurn(root,history);
@@ -291,7 +302,8 @@ test('empty stored seed restored through native SessionData has no durable model
  try { await pending.flush(); } finally { await pending.close(); }
  const restored = await f.ctx.sessionData.open(id, { mode: 'write' });
  assert.equal(restored.isEmpty, true, 'the native persistence backend really reopened a header-only log');
- const resumed = await f.ctx.agents.createFromData(restored, { mode: 'restore', agentOptions: { provider: 'native', model: 'base' } });
+ await restored.close();
+ const resumed = await f.ctx.agents.resume({ resumeSessionId: id, agentOptions: { provider: 'native', model: 'base' } });
  t.after(() => resumed.dispose());
  const session = resumed.agent.session;
  assert.equal(session.requestHeader(), undefined);

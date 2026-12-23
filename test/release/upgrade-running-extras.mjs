@@ -1,5 +1,5 @@
-// Disposable exact-rc.4 integration test. The running archive contains the code under test.
-// node test/release/upgrade-running-extras.mjs RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ | --manager-from PUBLISHED_TGZ]
+// Disposable exact-host integration test. The running archive contains the code under test.
+// node test/release/upgrade-running-extras.mjs GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ [--prior-graph GRAPH] | --manager-from PUBLISHED_TGZ]
 // Use --allow-late-status only to reproduce the behavioral regression against an unpatched archive.
 import assert from 'node:assert/strict';
 import { execFile, execFileSync } from 'node:child_process';
@@ -109,7 +109,7 @@ async function launch({ anchor, cli, caseName, oldVersion, installedVersion, nex
       async *stream(options) {
         if (options.purpose && options.purpose !== 'agent') throw new Error('Unexpected auxiliary fixture request');
         ++calls;
-        // Deliberately give native rc.4 blocks and a normal stop, not a pre-classified error.
+        // Deliberately give native blocks and a normal stop, not a pre-classified error.
         yield { type: 'block-start', index: 0, blockType: 'reasoning' };
         yield { type: 'block-end', index: 0, block: { type: 'reasoning', text: 'Synthetic internal reasoning' } };
         yield { type: 'block-start', index: 1, blockType: 'text' };
@@ -223,6 +223,17 @@ async function launch({ anchor, cli, caseName, oldVersion, installedVersion, nex
 
 const cleanupMarker = 'extras-release-running-upgrade-';
 async function main([graph, runningArchive, peerArchive, ...options]) {
+  const priorIndex = options.indexOf('--prior-graph');
+  let prior;
+  if (priorIndex >= 0) {
+    assert.ok(options.includes('--cold-from') && options[priorIndex + 1], 'prior graph requires a cold upgrade');
+    const [, root] = options.splice(priorIndex, 2);
+    const anchor = await realpath(resolve(root, 'node_modules/@deepseek-ai/dsh/package.json'));
+    const pkg = await json(anchor);
+    assert.equal(pkg.name, '@deepseek-ai/dsh');
+    assert.equal(pkg.version, '0.3.0-rc.4');
+    prior = { anchor, cli: join(dirname(anchor), pkg.bin.dsh), version: pkg.version };
+  }
   const managerMode = options.includes('--manager-from');
   const coldIndex = options.indexOf(managerMode ? '--manager-from' : '--cold-from');
   let coldArchive;
@@ -232,12 +243,12 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     coldArchive = resolve(file);
   }
   assert.ok(graph && runningArchive && peerArchive && options.every(value => ['--manual-migration', '--allow-late-status'].includes(value)) && new Set(options).size === options.length,
-    'expected RC4_GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ | --manager-from PUBLISHED_TGZ] [--allow-late-status]');
+    'expected GRAPH RUNNING_COMBINED_TGZ CONFLICT_SPLIT_TGZ [--manual-migration] [--cold-from PUBLISHED_TGZ [--prior-graph GRAPH] | --manager-from PUBLISHED_TGZ] [--allow-late-status]');
   const auto = !options.includes('--manual-migration');
   const strictIdle = !options.includes('--allow-late-status');
   [graph, runningArchive, peerArchive] = [graph, runningArchive, peerArchive].map(file => resolve(file));
   const { anchor, nativeVersion } = await checkNativeHost(graph);
-  assert.equal(nativeVersion, '0.3.0-rc.4');
+  assert.equal(nativeVersion, '0.4.0-alpha.1');
   const cli = join(dirname(anchor), (await json(anchor)).bin.dsh);
   const parent = await realpath(tmpdir());
   const work = await mkdtemp(join(parent, cleanupMarker));
@@ -271,7 +282,7 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     const published = coldArchive ? manifest(coldArchive) : undefined;
     if (published) {
       assert.equal(published.name, rowId);
-      assert.equal(published.engines.dsh, nativeVersion);
+      assert.equal(published.engines.dsh, prior?.version ?? nativeVersion);
       assert.notEqual(published.version, base.version, 'cold upgrade must change versions');
     }
     assert.equal(manifest(peerArchive).name, peerName);
@@ -302,7 +313,13 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     const nextArchive = await pack(1);
     const secondArchive = await pack(2);
     const thirdArchive = await pack(3);
-    native(addArgs(coldArchive ?? runningArchive));
+    if (prior) {
+      exec(process.execPath, [prior.cli, ...addArgs(coldArchive)]);
+      await seed(true);
+      probe({ anchor: prior.anchor, cli: prior.cli, caseName: 'prior host before cold upgrade', oldVersion: published.version });
+      native(addArgs(runningArchive));
+      probe({ caseName: 'new host after cold upgrade', oldVersion: base.version });
+    } else native(addArgs(coldArchive ?? runningArchive));
     native(addArgs(peerArchive, true));
     // Pre-install the real split peer but deliberately omit its bundle from the initial profile selection.
     const profileFile = join(profileDir, 'package.json');
@@ -310,13 +327,13 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     assert.ok(profileManifest.dsh.profile.bundles.includes(peerName));
     profileManifest.dsh.profile.bundles = profileManifest.dsh.profile.bundles.filter(name => name !== peerName);
     await writeFile(profileFile, JSON.stringify(profileManifest, null, 2) + '\n');
-    const seed = enabled => writeFile(join(profileDir, 'cordis.patch.yml'), JSON.stringify([{ id: rowId, config: { migration: { auto }, modules: { retry: retry(enabled) } } }]) + '\n');
+    function seed(enabled) { return writeFile(join(profileDir, 'cordis.patch.yml'), JSON.stringify([{ id: rowId, config: { migration: { auto }, modules: { retry: retry(enabled) } } }]) + '\n'); }
     await seed(true);
     function probe(args) {
       const output = exec(process.execPath, [import.meta.filename, '--run-profile-probe', JSON.stringify({ anchor, cli, strictIdle, ...args })]);
       for (const line of output.split('\n').filter(line => line.startsWith('{"label":'))) console.log(line);
     }
-    if (published) {
+    if (published && !prior) {
       if (managerMode) {
         probe({ caseName: 'manager', oldVersion: published.version, installedVersion: base.version, nextArchive: runningArchive });
         probe({ caseName: 'restart after manager upgrade', oldVersion: base.version });

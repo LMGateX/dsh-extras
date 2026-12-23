@@ -12,7 +12,7 @@ test('owned activation-to-replacement switch preserves only held goal authority 
   const handle = await f.createAgent({ sessionId: 'owned-switch-held' })
   let finish!: (value: { status: string }) => void
   const done = new Promise<{ status: string }>(resolve => { finish = resolve })
-  f.ctx.jobs.start({ kind: 'workflow', label: 'held across switch', owner: handle.agent.session.id, run: () => ({ done, cancel: () => finish({ status: 'killed' }) }) })
+  const job = f.ctx.jobs.start({ attached: true, kind: 'workflow', label: 'held across switch', owner: handle.agent.session.id, run: () => ({ done, cancel: () => finish({ status: 'killed' }) }) })
   const before = f.ctx.goals.create(handle.agent, { objective: 'switch safely', maxGoalRounds: 1 })
   assert.equal(f.ctx.goals.get(handle.agent).activation, 'disarmed')
   await f.update({ strategy: 'replacement' })
@@ -24,6 +24,11 @@ test('owned activation-to-replacement switch preserves only held goal authority 
   assert.equal(after.activation, 'armed')
   assert.equal(after.roundsStarted, 0)
   assert.equal(handle.state.requests.length, 0)
+  f.ctx.jobs.detach(job, handle.agent.session.id)
+  await new Promise<void>(resolve => setImmediate(resolve))
+  assert.equal(handle.state.requests.length, 0, 'detach must not release a live job')
+  finish({ status: 'completed' })
+  await until(() => handle.state.requests.length, count => count === 1, 'settlement releases the job exactly once')
 })
 
 test('replacement to off and native restore one original stock driver while preserving legitimate activation', { timeout: 15000 }, async t => {
@@ -527,7 +532,7 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   const state = await until(() => goalWait.runtimeStatus(f.fiber.ctx), value => value.capabilities.continuation.phase !== 'unavailable' || !!value.details.goalWait.fallback, 'replacement mount')
   assert.equal(state.details.goalWait.mounted, 'replacement-port', JSON.stringify(state))
   assert.deepEqual(state.details.goalWait.host, {
-    distribution: '0.3.0-rc.4', cordis: '4.2.1',
+    distribution: '0.4.0-alpha.1', cordis: '4.2.2-alpha.3',
     driverSha256: '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c',
   })
   const handle = await runtime.createAgent({ sessionId: 'parity-goal-port' })
@@ -594,7 +599,7 @@ for (const driver of ['native', 'replacement']) test(`a cold Session with no mes
   } finally { done.resolve({ status: 'killed' }); await reopened.dispose() }
 })
 
-for (const strategy of ['native', 'replacement']) test(`0.3.0-rc.4 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
+for (const strategy of ['native', 'replacement']) test(`0.4.0-alpha.1 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', strategy+' tree owner')
   const root = await f.createAgent({ sessionId: 'tree-root-'+strategy, route: 'tree-root-route-'+strategy })

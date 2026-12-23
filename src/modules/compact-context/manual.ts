@@ -3,7 +3,7 @@ import type { Session } from '@deepseek-ai/dsh-session';
 import { setImmediate } from 'node:timers/promises';
 import { runCompute } from '../../compute/dispatch.ts';
 import { compute, fold } from './compute-task.ts';
-import { assertMeasuredSurface, pricedTail, type NativeRange, type NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
+import { answeredCut, unreadStep, assertMeasuredSurface, pricedTail, type NativeRange, type NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
 export type { NativeRange, NativeSurfaceMeasurement } from '../../shared-compaction/retention.ts';
 
 /** Tool-call balance delta of one surface event. */
@@ -50,7 +50,9 @@ function selection(session: Session, measurement: NativeSurfaceMeasurement, reta
     assertMeasuredSurface(session.surface.nodes, measurement);
     if (!Number.isSafeInteger(balanced) || balanced > length) throw new Error('tool-pairing balance: invalid cut');
     if (balanced < 0) throw new Error('tool-pairing balance: tool result has no preceding open call');
-    const cut = offset + balanced;
+    // Inspect the suffix only after the cancellable balance pass.
+    const unread = unreadStep(session, surface);
+    const cut = answeredCut(session, surface, Math.min(offset + balanced, unread ?? surface.length), first, unread);
     if (cut >= 8192 && Number.isSafeInteger(generation) && generation >= 0
       && projection === session.surface && generation === projection.contentGeneration) {
       prefixes.set(session, { surface: projection, generation, cut, end: surface[cut - 1] });
@@ -62,9 +64,9 @@ function selection(session: Session, measurement: NativeSurfaceMeasurement, reta
 
 /**
  * Select a range exactly like compaction-basic's private
- * `selectCompactableRange(session, measurement, retainTokens)`:
+ * `selectCompactableRange(session, measurement, retainTokens, true)`:
  * accumulate from the tail until the native retain budget is met, move the cut
- * back to a tool-pairing-balanced position, and start after the system node.
+ * back to a balanced, answered position before unread tool results, and start after the system node.
  *
  * This is a compatibility shim for the missing public "manual compaction"
  * trigger. The retention value comes from the backend config; the plugin adds

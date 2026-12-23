@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For 0.15.0 apply the [exact 0.4.0-alpha.1 amendment](AMENDMENTS.md), retain E1–E4 and verify the previous published combined archive across a stopped-host transition as well as same-host generation handling.
+
 For 0.14.0 execute [E1–E4](ELASTIC_0140.md) on the exact rc.4 host. Require real packed compute replies on a multicore test host and test the local path under a constrained budget. No DSH or Agent scheduler changes.
 
 For Extras 0.13.0 execute [PERF-1 through PERF-5](PERFORMANCE_0130.md) with the existing applicable rc.4 gates.

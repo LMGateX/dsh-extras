@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.15.0 apply the [exact DSH 0.4.0-alpha.1 amendment](AMENDMENTS.md).
+
 For 0.14.0 apply the [plugin-only elastic compute contract](ELASTIC_0140.md) on stock rc.4.
 
 For Extras 0.13.0 apply the [performance and release contract](PERFORMANCE_0130.md) on the exact rc.4 baseline.

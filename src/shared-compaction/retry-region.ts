@@ -4,7 +4,7 @@ import type { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedAfter, toolPairingBalancedBefore, type CompactionResult } from '@deepseek-ai/dsh-compaction';
 import { SessionLogOffset, type Session } from '@deepseek-ai/dsh-session';
 import { readPolicy } from './policy.ts';
-import { nativeKeepFrom } from './retention.ts';
+import { answeredCut, nativeKeepFrom, unreadStep } from './retention.ts';
 import { compactionScopeFor } from './scope.ts';
 
 export interface PreparedRetryRegion {
@@ -120,8 +120,10 @@ export async function prepareRetryRegion(
     const measurement = services.tokenMeter.measure(session, header);
     const start = nodes[first]!;
     if (!toolPairingBalancedBefore(session, start)) return undefined;
-    let keepFrom = Math.min(currentTurnFrom, nativeKeepFrom(nodes, measurement, retainTokens));
+    const unread = unreadStep(session, nodes);
+    let keepFrom = Math.min(currentTurnFrom, unread ?? nodes.length, nativeKeepFrom(nodes, measurement, retainTokens));
     while (keepFrom > first && !toolPairingBalancedAfter(session, nodes[keepFrom - 1]!)) keepFrom -= 1;
+    keepFrom = answeredCut(session, nodes, keepFrom, first, unread);
     if (keepFrom <= first) return undefined;
     const end = nodes[keepFrom - 1]!;
     let used = false;

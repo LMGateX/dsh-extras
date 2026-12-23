@@ -117,8 +117,8 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     return undefined;
   };
   const nativeDisabled = () => !stock || !!nativeDisabledDescriptor!.get!.call(stock);
-  // Loader Entry.disabled is effective runtime state (entry.ts:75-84); app-boot
-  // inactiveEntries (rc.2 packages/boot/app-boot/src/index.ts:1062-1103) consumes it before
+  // Loader Entry.disabled is effective runtime state (entry.ts:93-102); app-boot
+  // inactiveEntries (packages/boot/app-boot/src/index.ts:1195) consumes it before
   // classifying a disposed fiber as failure. Entry.options alone remains serialized.
   const installDisabledView = () => {
     const issue = disabledDescriptorIssue();
@@ -196,8 +196,8 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
       && !(fiber.entry === stock && fiber.parent.fiber.entry !== stock && fiber.runtime?.callback === callback));
   const cancelRestoreCandidate = (fiber: Fiber) => {
     // This is only our exact speculative Loader root fiber. Fiber.entry is the
-    // public mutable Loader/HMR association: rc.2 packages/boot/hmr/src/index.ts
-    // :683-689 rebinds fiber.entry and entry.fiber on reload. Only
+    // public mutable Loader/HMR association: packages/boot/hmr/src/index.ts
+    // :693-697 rebinds fiber.entry and entry.fiber on reload. Only
     // cancel while PENDING (state 0), before native apply; never detach an active
     // stock/foreign fiber. Detach before dispose to avoid Loader's self-disable
     // commit. Never registry.delete(callback): foreign fibers may share it.
@@ -225,9 +225,9 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // Prefer the native profile's installation anchor, not a possibly shadowed peer tree.
     const profile = ctx.get('profileContext') as { installAnchor?: string } | undefined;
     const requireHost = createRequire(profile?.installAnchor ?? requireExtras.resolve('@deepseek-ai/dsh/package.json'));
-    if (requireHost(nativeName + '/package.json').version !== '0.3.0-rc.4'
-      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.1'
-      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.1'
+    if (requireHost(nativeName + '/package.json').version !== '0.4.0-alpha.1'
+      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.2-alpha.3'
+      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.2-alpha.3'
       || createHash('sha256').update(readFileSync(requireHost.resolve(nativeName))).digest('hex') !== driverDigest) {
       throw new Error('Unavailable: unverified native driver/Cordis artifact');
     }

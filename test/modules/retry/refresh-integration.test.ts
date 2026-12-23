@@ -251,9 +251,14 @@ test('a custom structured code refreshes only when native policy and route admit
 test('retry-owner delegation cannot synthesize a clock without the native event pair', async () => {
   const runtime = await createRuntime({ retry: false, config: { refreshTimeOnRetry: true } });
   try {
-    runtime.ctx.on('agent/request-error', async () => ({ kind: 'retry' }));
+    const finishes: string[] = [];
+    runtime.ctx.on('agent/request-finish', async ({ reason }: any, next: () => Promise<any>) => {
+      finishes.push(reason.kind);
+      return reason.kind === 'error' ? { kind: 'retry' } : next();
+    });
     const handle = await runtime.createAgent({ sessionId: 'other-retry-owner', adapter: { failures: 0, emptyFirst: true } });
     const state = await runTurn(handle);
+    assert.deepEqual(finishes, ['error', 'stop']);
     assert.equal(state.requests.length, 2);
     assert.equal(events(state, 'llm/retry-started').length, 0);
     assert.deepEqual(state.requests[0]!.messages, state.requests[1]!.messages);

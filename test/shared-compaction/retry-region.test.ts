@@ -28,7 +28,8 @@ for (const change of ['surface append', 'engine rebound'] as const) {
     const handle = await runtime.ctx.agents.create({ sessionId: 'retry-region-local', agentOptions: { provider, model: 'fixture' } });
     t.after(() => handle.dispose());
     let provedNoWrite = false;
-    ctx.on('agent/request-error', async ({ agent, turn, step, signal }, next) => {
+    ctx.on('agent/request-finish', async ({ agent, turn, step, signal, reason }, next) => {
+      if (reason.kind !== 'error') return next();
       const action = await next();
       assert.equal(action?.kind, 'retry');
       const before = agent.session.seq;

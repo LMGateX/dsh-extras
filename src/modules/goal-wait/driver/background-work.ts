@@ -6,8 +6,7 @@ import type { DriverPolicy } from './native-driver.ts'
 
 export interface BackgroundConfig { waitForJobs?: boolean; waitForSubagents?: boolean }
 
-/** rc.2 owns root-tree progressing work; this additive policy observes Jobs only. */
-/** Job lifecycle events this policy counts; hoisted so no event allocates it. */
+/** Native owns root-tree progression. A Jobs detach changes visibility, not liveness. */
 const JOB_LIFECYCLE: ReadonlySet<string> = new Set(['registered', 'settled', 'stopping', 'removed'])
 /** Settings read at the moment of a decision, so a saved policy never remounts the driver. */
 export type BackgroundConfigSource = BackgroundConfig | (() => BackgroundConfig)

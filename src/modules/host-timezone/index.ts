@@ -14,7 +14,7 @@ export interface Config { enabled: boolean }
 export const Config: Schemastery<any, any, any> = z.object({ enabled: z.boolean().default(false).volatile() });
 export const name = 'extras-host-timezone';
 export const inject = ['clientModules', 'webServer', 'profileContext'];
-const VERSION = '0.3.0-rc.4';
+const VERSION = '0.4.0-alpha.1';
 const PREFIX = '/extras/host-timezone';
 // The pinned session script alone is ~100 KiB. Batch only schedule-sized work.
 const MIN_SCRIPT_CHARS = 384 * 1024;

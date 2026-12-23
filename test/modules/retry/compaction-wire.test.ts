@@ -58,7 +58,7 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   } } }).await();
   await ctx.plugin((await load<any>('dsh-token-meter')).default).await();
   const basic = (await load<any>('dsh-compaction-basic')).default;
-  const engineConfig = { auto: scenario !== 'manual-only', headroomTokens: 2000, retainTokens: exactMeter ? 4000 : 0, maxTokens: 1000 };
+  const engineConfig = { auto: scenario !== 'manual-only', headroomTokens: 2000, retainTail: true, retainTokens: exactMeter ? 4000 : 0, maxTokens: 1000 };
   if (scoped) {
     fixture!.importTable.set('@deepseek-ai/dsh-compaction-basic', basic);
     if (exactMeter) {
@@ -86,7 +86,9 @@ for (const scenario of scenarios) test(`native Responses retry compaction: ${sce
   const handle = await ctx.agents.create(options);
   t.after(() => handle.dispose());
   const { agent } = handle;
-  if (pretend) ctx.on('agent/request-error', async ({ failure, retryPolicy, turn, step }: any) => {
+  if (pretend) ctx.on('agent/request-finish', async ({ reason, retryPolicy, turn, step }: any, next: () => Promise<any>) => {
+    if (reason.kind !== 'error') return next();
+    const { failure } = reason;
     assert.equal(failure.code, 'EMPTY_RESPONSE');
     const session = agent.session;
     const actual = (await session.readEvents(session.seq - 1))[0];

@@ -90,11 +90,13 @@ async function resolveIdentity(ctx: any, sessionId: string, signal?: AbortSignal
         const member = lookup ? await lookup(id) : membership(registry, id);
         if (member === null || signal?.aborted || (lookup && !sameRegistry(ctx, registry)))
             return;
-        // Native controllers attach after agent/created. Exact native lookup of the immutable
-        // root creation header is authoritative even before that account write completes.
+        // Native controllers attach after agent/created. Several workspaces can now
+        // share a main directory; never select the first by registry order.
         if (member !== undefined) return { workspaceId: member, rootSessionId: id, descendant };
         if (!header.cwd) return;
-        const workspace = await registry.resolveByPath(header.cwd);
+        const matches = await registry.findByMainDirectory(header.cwd);
+        if (matches.length !== 1) return;
+        const workspace = matches[0];
         if (!workspace || signal?.aborted || !sameRegistry(ctx, registry)) return;
         const attached = lookup ? await lookup(id) : membership(registry, id);
         if (signal?.aborted || (lookup && !sameRegistry(ctx, registry)) || (attached !== undefined && attached !== workspace.id)) return;

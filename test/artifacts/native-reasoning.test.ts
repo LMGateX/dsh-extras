@@ -49,7 +49,7 @@ test('packed ' + packageName + ' policy changes native summary effort with agent
   }
   ctx.llm.registerAdapter(['packed-policy-route'], new PackedAdapter());
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
-  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { auto: false, retainTokens: 0, headroomTokens: 0, maxTokens: 100 }).await();
+  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { auto: false, quoteTokens: 0, headroomTokens: 0, maxTokens: 100, minSummaryTokens: 100 }).await();
   const moduleId = packageName === 'dsh-extras-model-policy' ? 'model-policy' : 'compact-context';
   const policy = {enabled:true,rules:[mode === 'fixed' ? {scope:'all',mode,effort:'high'} : {scope:'all',mode}]};
   const d: Distribution = { name: packageName, moduleIds: [moduleId], modulePlugins: {} };

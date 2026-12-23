@@ -44,9 +44,9 @@ test('a retry-only runtime context change reaches the next native attempt in the
       name: 'offline-retry-clock', order: 999,
       text: ({ signal }: { signal?: AbortSignal }) => signal && stamped.has(signal) ? marker : '',
     });
-    ctx.on('agent/request-error', async ({ signal, failure }: any, next: () => Promise<any>) => {
+    ctx.on('agent/request-finish', async ({ signal, reason }: any, next: () => Promise<any>) => {
       const decision = await next();
-      if (decision?.kind === 'retry' && failure.code === 'EMPTY_RESPONSE' && !signal.aborted) {
+      if (decision?.kind === 'retry' && reason.kind === 'error' && reason.failure.code === 'EMPTY_RESPONSE' && !signal.aborted) {
         stamped.add(signal);
       }
       return decision;

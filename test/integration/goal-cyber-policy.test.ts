@@ -37,7 +37,8 @@ for (const [name, enabled, subagents, code, message, expected] of [
     const job = Promise.withResolvers<{ status: string }>()
     t.after(() => job.resolve({ status: 'killed' }))
     const id = f.ctx.jobs.start({ kind: 'workflow', label: 'held while error arrives', owner: handle.agent.id, run: () => ({ done: job.promise, cancel: () => job.resolve({ status: 'killed' }) }) })
-    t.after(f.ctx.on('agent/request-error', ({ agent }: any, next: () => Promise<any>) => {
+    t.after(f.ctx.on('agent/request-finish', ({ agent, reason }: any, next: () => Promise<any>) => {
+      if (reason.kind !== 'error' && reason.kind !== 'aborted') return next()
       if (agent === handle.agent) job.resolve({ status: 'completed' })
       return next()
     }))

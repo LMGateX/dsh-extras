@@ -1,4 +1,4 @@
-/** Native 0.3.0-rc.4 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.4.0-alpha.1 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -16,7 +16,7 @@ async function mountCanonicalStorage(ctx: any): Promise<void> {
 
 const signal = () => new AbortController().signal;
 const history = 'Synthetic project history, decisions and implementation details. '.repeat(1200);
-const nativePolicy = { auto: false, thresholdRatio: 0.6, headroomTokens: 0, retainTokens: 0, maxTokens: 100, compactionRetries: 0, maxOverflowRetries: 1 };
+const nativePolicy = { auto: false, thresholdRatio: 0.6, headroomTokens: 0, retainTokens: 0, maxTokens: 100, retainTail: true, maxOverflowRetries: 1 };
 const inherit = { enabled: true, rules: [{ scope: 'all', mode: 'inherit' }] };
 
 class CaptureAdapter extends llm.LlmAdapter {
@@ -56,7 +56,7 @@ class CaptureAdapter extends llm.LlmAdapter {
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.3.0-rc.4');
+  assert.equal(runtimeVersion, '0.4.0-alpha.1');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -188,6 +188,17 @@ test('native prompt admission retires compact guidance after unload without rewr
     'native prompt admission retires instructions for the absent tool');
   assert.ok(f.agent.session.surface.nodes.includes(admitted.seq), 'native retirement appends a notice instead of rewriting the earlier prompt');
   assert.equal(f.adapter.calls.length, 2);
+});
+
+test('native quote policy ignores retained-tail tokens and embeds recent dialogue in the checkpoint', async t => {
+  const f = await fixture(t, { native: { retainTail: false, retainTokens: 999999 }, plugin: { statusTool: true } });
+  await runTurn(f.turns, history);
+  const status = await f.ctx.tools.get('context_status', f.agent).execute({ include_policy: true }, { agent: f.agent, signal: signal() });
+  assert.equal(status.retain, 0);
+  const result = await f.ctx.commands.execute(f.agent, '/compact', [], signal());
+  assert.equal(result.result.kind, 'success', JSON.stringify(result));
+  const checkpoint = f.events().find((event: any) => event.type === 'user/message' && event.data.source.kind === 'compact-checkpoint');
+  assert.match(JSON.stringify(checkpoint.data.content), /<recent-messages>/);
 });
 
 test('native /compact applies inherited reasoning with compactTool=false', async t => {
@@ -558,6 +569,11 @@ test('native header-free summary may use agent route fallback but never borrows 
   const f = await fixture(t);
   for (let index = 0; index < 2; index++) f.agent.session.append('user/message',
     llm.createUserMessage({ content: [{ type: 'text', text: history }], source: { kind: 'user' } }), { surfaceOp: 'append' });
+  // Basic only summarizes answered history, even without a durable header.
+  f.agent.session.append('step/start', { turn: 1, step: 1 });
+  f.agent.session.append('assistant/message', { turn: 1, step: 1, stream: [],
+    message: llm.createAssistantMessage({ content: [{ type: 'text', text: 'Acknowledged' }],
+      source: { provider: 'synthetic-native', model: 'large-model' } }) }, { surfaceOp: 'append' });
   assert.equal(f.agent.session.requestHeader(), undefined);
   assert.equal(f.agent.options.reasoningEffort, 'low');
   const seq = f.events().at(-1).seq;

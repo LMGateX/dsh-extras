@@ -48,7 +48,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     // Apply the optional official package's actual published layer, not an Extras dependency or override.
     const manifestPath=requireHost.resolve(autoResumeName+'/package.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    assert.equal(manifest.version,'0.3.0-rc.4');
+    assert.equal(manifest.version,'0.4.0-alpha.1');
     const patch=parseYaml(await readFile(join(dirname(manifestPath),manifest.dsh.bundle.patch),'utf8'));
     assert.deepEqual(patch,[{insert:[{id:'session-auto-resume',name:autoResumeName}]}]);
     const restart=sessionAutoResume===true?undefined:sessionAutoResume;
@@ -382,7 +382,8 @@ for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
         queueMicrotask(()=>order.push('queued jobs checkpoint'));
       }
     }));
-    t.after(ctx.on('agent/request-error',({agent}:any,next:()=>Promise<any>)=>{
+    t.after(ctx.on('agent/request-finish',({agent,reason}:any,next:()=>Promise<any>)=>{
+      if(reason.kind!=='error'&&reason.kind!=='aborted')return next();
       // Resolve the real producer before giving the failure back to the loop:
       // native settlement queues the Jobs wake, then the loop publishes turn/end.
       if(agent===handle.agent)job.finish();

@@ -71,6 +71,7 @@ function meterFor(token = 500) {
 /** A real BasicCompactionEngine with only the summarizer stubbed. */
 function engineWithStubSummarizer() {
   const engine = Object.create(BasicCompactionEngine.prototype);
+  engine.pressureFailures = new WeakMap();
   engine.config = {
     thresholdRatio: 0.4,
     headroomTokens: 1000,
@@ -78,7 +79,9 @@ function engineWithStubSummarizer() {
     retainTokens: undefined,
     auto: false,
     modelPolicies: [],
-    compactionRetries: 0,
+    retainTail: true,
+    summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
+    maxSummaryOmissions: 1,
     maxOverflowRetries: 0,
     summarizationProvider: undefined,
     summarizationModel: undefined,
@@ -134,7 +137,7 @@ test('the model-facing tool delegates to the real native pressure policy', async
     {},
     { agent: { session, options: {} }, signal: new AbortController().signal },
   );
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.compactedItems, 5);
   assert.equal(result.freedTokens, 2500);
   assert.equal(result.mode, 'pressure');
@@ -173,9 +176,9 @@ test('below the native threshold, uses the native retained-tail selection', asyn
       signal: new AbortController().signal,
     },
   );
-  assert.equal(result.ok, true);
+  assert.equal(result.ok, true, JSON.stringify(result));
   assert.equal(result.mode, 'retention');
-  assert.equal(result.compactedItems, 3);
-  assert.equal(result.freedTokens, 900);
-  assert.equal(session.surface.nodes.length, 6);
+  assert.equal(result.compactedItems, 2);
+  assert.equal(result.freedTokens, 600);
+  assert.equal(session.surface.nodes.length, 7);
 });

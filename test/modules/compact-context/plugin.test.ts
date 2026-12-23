@@ -28,7 +28,7 @@ function makeHarness({
   ptcTimeoutMs = 0,
   ptcModelTimeouts = {},
   mutable = false,
-  policy = { thresholdRatio: 0.8, headroomTokens: 65536, retainRatio: 0.16, auto: true, modelPolicies: [] },
+  policy = { thresholdRatio: 0.8, retainTail: true, headroomTokens: 65536, retainRatio: 0.16, auto: true, modelPolicies: [] },
 } = {}) {
   const session = buildConversation();
   const sections = [];
@@ -348,7 +348,7 @@ test('falls back to the native retained-tail policy below the threshold', async 
   const harness = makeHarness({
     projected: 200,
     window: 1000,
-    policy: { thresholdRatio: 0.8, headroomTokens: 100, retainRatio: 0.5, auto: true, modelPolicies: [] },
+    policy: { thresholdRatio: 0.8, retainTail: true, headroomTokens: 100, retainRatio: 0.5, auto: true, modelPolicies: [] },
   });
   harness.ctx.compaction.compactIfNeeded = async () => null;
   harness.session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 100 } });
@@ -370,7 +370,7 @@ test('falls back to the native retained-tail policy below the threshold', async 
 
 test('the retained-tail fallback measures the surface exactly once', async () => {
   const harness = makeHarness({
-    policy: { thresholdRatio: 0.8, headroomTokens: 100, retainTokens: 500, auto: true, modelPolicies: [] },
+    policy: { thresholdRatio: 0.8, retainTail: true, headroomTokens: 100, retainTokens: 500, auto: true, modelPolicies: [] },
   });
   harness.ctx.compaction.compactIfNeeded = async () => null;
   harness.session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 100 } });
@@ -405,7 +405,7 @@ test('a native pressure compaction never measures just for the percentage', asyn
 
 test('the empty-retention outcome measures once and skips the percentage read', async () => {
   const harness = makeHarness({
-    policy: { thresholdRatio: 0.8, headroomTokens: 100, retainTokens: 100000, auto: true, modelPolicies: [] },
+    policy: { thresholdRatio: 0.8, retainTail: true, headroomTokens: 100, retainTokens: 100000, auto: true, modelPolicies: [] },
   });
   harness.ctx.compaction.compactIfNeeded = async () => null;
   harness.session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 100 } });
@@ -775,7 +775,7 @@ test('the status tool reports an invalid retention policy without inventing numb
   const harness = makeHarness({
     projected: 50000,
     window: 200000,
-    policy: { thresholdRatio: 0.8, headroomTokens: 1000, retainTokens: 999999, auto: true, modelPolicies: [] },
+    policy: { thresholdRatio: 0.8, retainTail: true, headroomTokens: 1000, retainTokens: 999999, auto: true, modelPolicies: [] },
   });
   const result = await harness.tool('context_status').execute(
     {},
@@ -796,7 +796,7 @@ test('the status tool honors model-policy retention precedence', async () => {
     projected: 50000,
     window: 200000,
     policy: {
-      thresholdRatio: 0.8,
+      thresholdRatio: 0.8, retainTail: true,
       headroomTokens: 1000,
       retainTokens: 45000,
       auto: true,

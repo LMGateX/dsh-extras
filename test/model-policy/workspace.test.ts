@@ -10,7 +10,7 @@ test('one live refresh: 20 children × 100 workspaces share a scan, not the next
         id: `w${i}`, get sessionIds() { reads++; return ids; },
     }));
     const services: Record<string, unknown> = {
-        workspaceRegistry: { list: () => rows, resolveByPath: () => assert.fail('ambiguous membership cannot fall back') },
+        workspaceRegistry: { list: () => rows, findByMainDirectory: () => assert.fail('ambiguous membership cannot fall back') },
         sessions: { get: (id: string) => ({ header: id === 'root' ? { id, cwd: '/root' } : { id, origin: 'subagent', parentSession: 'root' } }) },
     };
     const ctx = { get: (name: string) => services[name] };
@@ -59,7 +59,7 @@ for (const batch of [false, true]) test(`exact path proof checks backing registr
         const gate = Promise.withResolvers<void>();
         const initial = {
             list: () => [],
-            async resolveByPath() { started.resolve(); await gate.promise; return { id: 'old' }; },
+            async findByMainDirectory() { started.resolve(); await gate.promise; return [{ id: 'old' }]; },
         };
         let registry = initial;
         const ctx = { get(name: string) {
@@ -68,7 +68,7 @@ for (const batch of [false, true]) test(`exact path proof checks backing registr
         } };
         const pending = batch ? createSessionIdentityBatch(ctx)('r') : resolveSessionIdentity(ctx, 'r');
         await started.promise;
-        if (replace) registry = { list: () => [], async resolveByPath() { return { id: 'new' }; } };
+        if (replace) registry = { list: () => [], async findByMainDirectory() { return [{ id: 'new' }]; } };
         gate.resolve();
         assert.deepEqual(await pending, replace ? undefined : { workspaceId: 'old', rootSessionId: 'r', descendant: false });
     }
@@ -79,7 +79,7 @@ test('ambiguity appearing while exact path resolution is pending fails closed', 
     const gate = Promise.withResolvers<void>();
     const rows = ['a', 'b'].map(id => ({ id, sessionIds: [] as string[] }));
     const services: Record<string, unknown> = {
-        workspaceRegistry: { list: () => rows, async resolveByPath() { started.resolve(); await gate.promise; return rows[0]; } },
+        workspaceRegistry: { list: () => rows, async findByMainDirectory() { started.resolve(); await gate.promise; return [rows[0]]; } },
         sessions: { get: (id: string) => ({ header: { id, cwd: '/root' } }) },
     };
     const resolve = createSessionIdentityBatch({ get: (name: string) => services[name] });

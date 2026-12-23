@@ -55,8 +55,10 @@ async function fixture(t: TestContext, options: HostDriverOwnerOptions = {}, bef
   return { runtime, ctx, loader, entry, commits, owner: owner!, row, live, native, blockImport };
 }
 
-test('unverified native version or changed 0.3.0-rc.4 driver bytes never acquire the stock slot', async t => {
-  for (const kind of ['prior-rc-version', 'prior-alpha-version', 'prior-alpha.2', 'prior-alpha.3', 'prior-alpha.4', 'prior-030-alpha.1', 'prior-030-rc.1', 'unknown-version', 'changed-artifact']) await t.test(kind, async t => {
+test('unverified native version or changed 0.4.0-alpha.1 driver bytes never acquire the stock slot', async t => {
+  const refused = ['0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
+    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '99.0.0'];
+  for (const kind of [...refused, 'changed-artifact']) await t.test(kind, async t => {
     const root = await mkdtemp(join(tmpdir(), 'ex-owner-refusal-'));
     t.after(async () => { assert.ok(root.startsWith(join(tmpdir(), 'ex-owner-refusal-'))); await rm(root, {recursive:true,force:true}); });
     const anchor = join(root, 'package.json');
@@ -66,7 +68,8 @@ test('unverified native version or changed 0.3.0-rc.4 driver bytes never acquire
     for (const name of ['cordis', 'cordis-plugin-loader']) await symlink(dirname(requireHost.resolve('@deepseek-ai/' + name + '/package.json')), join(scope, name), 'dir');
     const driver = join(scope, 'dsh-goal-round-driver');
     await mkdir(driver);
-    await writeFile(join(driver, 'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:kind === 'unknown-version' ? '99.0.0' : kind === 'prior-rc-version' ? '0.2.2-rc.4' : kind === 'prior-alpha-version' ? '0.2.3-alpha.1' : kind === 'prior-alpha.2' ? '0.2.3-alpha.2' : kind === 'prior-alpha.3' ? '0.2.3-alpha.3' : kind === 'prior-alpha.4' ? '0.2.3-alpha.4' : kind === 'prior-030-alpha.1' ? '0.3.0-alpha.1' : kind === 'prior-030-rc.1' ? '0.3.0-rc.1' : '0.3.0-rc.4',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+    const version = kind === 'changed-artifact' ? '0.4.0-alpha.1' : kind;
+    await writeFile(join(driver, 'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version,type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
     const published = await readFile(requireHost.resolve('@deepseek-ai/dsh-goal-round-driver'));
     await writeFile(join(driver, 'index.js'), kind === 'changed-artifact' ? 'export function apply() {}\n' : published);
     const f = await fixture(t, {}, ctx => { ctx.reflect.provide('profileContext', {installAnchor:anchor}); return () => {}; });

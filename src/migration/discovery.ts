@@ -336,15 +336,15 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
           if (staged || (runtime ? await realpath(runtime.dir) !== info?.dir || runtime.name !== info?.manifest.name || runtime.version !== info?.manifest.version : !!info)) ambiguous = true;
         }
         if (binding && !info) {
-          // rc.2 Web binds both optional CUA drivers even on unsupported platforms.
+          // Stock Web binds both optional CUA drivers even on unsupported platforms.
           // A failed lookup or live/disk mismatch must never count as proven absence.
           const webName = '@deepseek-ai/dsh-web-app';
           const web = packageCache.get(webName);
           const installed = entries.get(webName);
           missingWebProvider = !ambiguous && installed?.scope === 'installation' && !!web
             && web.dir === await realpath(installed.packageDir) && web.dir === await realpath(binding)
-            && web.manifest.name === webName && web.manifest.version === '0.3.0-rc.4'
-            && own(web.manifest.optionalDependencies, bare) === '0.3.0-rc.4';
+            && web.manifest.name === webName && web.manifest.version === '0.4.0-alpha.1'
+            && own(web.manifest.optionalDependencies, bare) === '0.4.0-alpha.1';
           ambiguous = true;
         }
       }

@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-23 — Extras 0.15.0: exact DSH 0.4.0-alpha.1
+
+Official tag dsh-v0.4.0-alpha.1 (e018ed8b99eca2bef24dcd5299146e4e9ab002c4) changes compaction retention and agent lifecycle contracts. The old exact engine excludes this release. Requalify all seven packages against the exact published target only, including source/digest checks, native and packed browser suites, reproducibility and remote checksums. Preserve Extras defaults, ownership and recovery. Match Basic’s new quoted recent messages by default, explicit retainTail opt-in, unread tool protection and summary output limits (upstream docs/upgrade-guide/v0.3.0-rc.4); never restore removed compactionRetries. The prior rc.4-only package cannot be activated on this host: verify cross-host upgrade with stopped owners, never bypass version admission. WorkspaceRegistry.resolveByPath now returns the first of possibly many workspaces. Keep explicit membership authoritative and allow the existing creation-header fallback only for one findByMainDirectory match; test ambiguity and later attachment. Push and GitHub Release only; no live install.
+
 ## 2026-12-23 — Extras 0.14.0: plugin-only adaptive parallelism
 
 The user explicitly excludes all DSH changes. On stock rc.4, `@deepseek-ai/dsh-agent-loop/src/agent.ts` owns `kick` and `step`; `@deepseek-ai/dsh-subagent/src/manager.ts` owns live children. Extras has neither authority nor need to replace those owners. Cordis `ctx.effect` owns cleanup and native hooks continue to determine scheduling. [Elastic delivery](ELASTIC_0140.md) governs plugin-owned CPU work only; retain all 0.13.0 behavior, isolation, ownership, seven-package and exact-host gates. Use the previous verified retirement procedure only after isolated upgrade and release verification. No host fork, npm publication, GitHub Actions, live tests or automatic restart.

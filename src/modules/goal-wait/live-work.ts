@@ -69,8 +69,8 @@ const jobIndexes = new WeakMap<Context, JobsIndex>()
  * `list(owner)` answers with every retained record — settled ones included —
  * and materializes a view per record, so the old decision paid O(all retained
  * jobs) with a multi-microsecond constant on every checkpoint. Registered and
- * settled are the only events that change liveness (stopping and removed do
- * not), so one subscription keeps a count that answers the same question.
+ * settled are the only events that change liveness. Detaching a foreground
+ * job changes visibility, not its status or membership in `list(owner)`.
  */
 function jobsFor(ctx: Context): JobsIndex | undefined {
   const service = ctx.get('jobs') as unknown as JobsService | undefined

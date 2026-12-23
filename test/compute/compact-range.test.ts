@@ -35,7 +35,7 @@ function longHistory(dense = false, oversized = false) {
     effect(task: () => () => void | Promise<void>) { cleanups.push(task()); },
     get() { return undefined; },
     compaction: {
-      config: { thresholdRatio: 0.8, headroomTokens: 100, retainTokens: 1 },
+      config: { thresholdRatio: 0.8, headroomTokens: 100, retainTail: true, retainTokens: 1 },
       async compactIfNeeded() { return null; },
       async compactRegion(start: number, end: number) { ranges.push([start, end]); return {}; },
     },
@@ -78,7 +78,7 @@ test('long selection retains parallel results, reuses balanced history on append
   const before = history.reads();
   history.session.append('user/message', {});
   assert.equal((await history.execute()).ok, true);
-  assert.deepEqual(history.ranges[1], [1, 70_003]);
+  assert.deepEqual(history.ranges[1], [1, 70_000], 'appending input leaves the tool results unread');
   assert.ok(history.reads() - before < 10, 'append only reads the head and new pairing group');
   history.rewrite();
   const again = history.reads();
@@ -100,7 +100,7 @@ test('a dense history yields one balanced native submission without a second eve
   t.after(history.dispose);
   assert.equal((await history.execute()).ok, true);
   assert.deepEqual(history.ranges, [[1, 70_000]]);
-  assert.ok(history.reads() <= 70_004);
+  assert.ok(history.reads() <= 70_008);
 });
 
 test('a new surface generation invalidates pending work even with unchanged sequence numbers', async t => {

@@ -27,6 +27,7 @@ export function makeSession() {
     get surface() {
       return { nodes: [...nodes] };
     },
+    deriveEventMessage(event) { return event.data.message ?? null; },
     eventAt(seq) {
       return events[seq];
     },
