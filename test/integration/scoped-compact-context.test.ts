@@ -31,7 +31,7 @@ test('canonical context tools route to exact retained native preset engines in n
   await ctx.plugin((await loadHost('dsh-agent-preset-registry')).default, { default: 'one' }).await();
   const presets = ctx.get('agentPresets') as any;
   const register = async (id: string, retainTokens?: number) => {
-    const plugins = retainTokens === undefined ? [] : [{ id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true }, config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { auto: false, retainTokens, thresholdRatio: 0.9, headroomTokens: 1000, maxTokens: 200 } }] }];
+    const plugins = retainTokens === undefined ? [] : [{ id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true }, config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { auto: false, retainTail: true, retainTokens, thresholdRatio: 0.9, headroomTokens: 1000, maxTokens: 200, minSummaryTokens: 200 } }] }];
     const remove = await presets.register({ id, plugins }); t.after(remove); return remove;
   };
   const removeOne = await register('one', 100); await register('two', 300); await register('none');

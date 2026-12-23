@@ -175,7 +175,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
     const form = page.locator('[data-package="' + name + '"]');
     if (!await form.isVisible()) {
       await page.getByRole('button', { name: 'Plugins', exact: true }).click();
-      await page.getByRole('button', { name: 'View ' + name, exact: true }).click();
+      await page.getByText(name, { exact: true }).click();
       await page.getByRole('button', { name: 'Configure ' + name, exact: true }).click();
       await form.waitFor();
     }
@@ -245,8 +245,8 @@ async function scheduleRoundtrip(f: Fixture, browserZone: string) {
   await f.page.getByRole('button', { name: 'Automation tasks', exact: true }).click();
   await f.page.getByRole('button', { name: 'Choose a creation method', exact: true }).click();
   await f.page.getByRole('menuitem', { name: 'Create manually', exact: true }).click();
-  await f.page.getByRole('textbox', { name: 'Automation task name', exact: true }).fill('Host timezone acceptance');
-  await f.page.getByRole('textbox', { name: 'Automation task instruction', exact: true }).fill('Isolated acceptance task; delete without delivering');
+  await f.page.getByRole('textbox', { name: 'Name', exact: true }).fill('Host timezone acceptance');
+  await f.page.getByRole('textbox', { name: 'Instruction', exact: true }).fill('Isolated acceptance task; delete without delivering');
   const before = Date.now();
   const pending = f.page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/api/schedule/create'));
   const accepted = f.page.waitForResponse(response => new URL(response.url()).pathname.endsWith('/api/schedule/create'));
@@ -275,7 +275,7 @@ async function scheduleRoundtrip(f: Fixture, browserZone: string) {
   const editWire = f.wires.findLast(row => row.channel === 'schedule.edit')!;
   assert.equal(editWire.value.payload.args.request.patch.timing.rrule, explicit);
   // A content-only edit of an existing explicit rule must omit timing entirely.
-  await f.page.getByRole('textbox', { name: 'Automation task name', exact: true }).fill('Retitled host timezone acceptance');
+  await f.page.getByRole('textbox', { name: 'Name', exact: true }).fill('Retitled host timezone acceptance');
   const contentEdit = f.page.waitForRequest(request => new URL(request.url()).pathname.endsWith('/api/schedule/edit'));
   await f.page.getByRole('button', { name: 'Save changes', exact: true }).click();
   const contentRequest = JSON.parse((await contentEdit).postData()!).payload.args.request;
@@ -413,8 +413,8 @@ test('same-origin native restart with a new host zone refuses stale browser samp
   await f.dismiss(); await f.page.getByRole('button', { name: 'Automation tasks', exact: true }).click();
   await f.page.getByRole('button', { name: 'Choose a creation method', exact: true }).click();
   await f.page.getByRole('menuitem', { name: 'Create manually', exact: true }).click();
-  await f.page.getByRole('textbox', { name: 'Automation task name', exact: true }).fill('Preserve stale default task draft');
-  await f.page.getByRole('textbox', { name: 'Automation task instruction', exact: true }).fill('Do not lose this unsent draft on host reconnect');
+  await f.page.getByRole('textbox', { name: 'Name', exact: true }).fill('Preserve stale default task draft');
+  await f.page.getByRole('textbox', { name: 'Instruction', exact: true }).fill('Do not lose this unsent draft on host reconnect');
   const oldBoot = await f.page.evaluate(() => (globalThis as any).__DSH_BOOT__);
   const nextZone = 'America/Los_Angeles';
   await f.restart(nextZone);
@@ -447,8 +447,8 @@ test('same-origin native restart with a new host zone refuses stale browser samp
   await f.page.getByRole('button', { name: 'Create', exact: true }).click();
   await f.page.getByText('Could not create the task. Your input is preserved; try again.', { exact: true }).waitFor();
   assert.equal(f.wires.slice(scheduleCount).filter(row => row.channel === 'schedule.create').length, 0, 'already-constructed stale default draft timing must be refused before serialization');
-  assert.equal(await f.page.getByRole('textbox', { name: 'Automation task name', exact: true }).inputValue(), 'Preserve stale default task draft');
-  assert.equal(await f.page.getByRole('textbox', { name: 'Automation task instruction', exact: true }).inputValue(), 'Do not lose this unsent draft on host reconnect');
+  assert.equal(await f.page.getByRole('textbox', { name: 'Name', exact: true }).inputValue(), 'Preserve stale default task draft');
+  assert.equal(await f.page.getByRole('textbox', { name: 'Instruction', exact: true }).inputValue(), 'Do not lose this unsent draft on host reconnect');
   assert.equal(promptLeaks.length, 0, 'stale host zone must be refused before serialized /api/session/prompt, not overwritten on receipt');
   assert.ok(outcome.rejected || outcome.ok === false, 'old page reports unavailable/reload, not accepted protection');
   await f.reload(); await promptWire(f, nextZone);

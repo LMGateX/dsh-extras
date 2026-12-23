@@ -121,7 +121,7 @@ test('the packed combined client tolerates native Session status bundle arrival 
   const onboarding = stock.getByRole('dialog', { name: 'Get started', exact: true });
   await onboarding.getByRole('button', { name: 'Close', exact: true }).click();
   await stock.getByRole('button', { name: 'Plugins', exact: true }).click();
-  await stock.getByRole('button', { name: 'View dsh-extras', exact: true }).click();
+  await stock.getByText('dsh-extras', { exact: true }).click();
   await stock.getByRole('button', { name: 'Configure dsh-extras', exact: true }).click();
   await expect(stock.locator('[data-package="dsh-extras"] [data-module="retry"]')).toBeVisible();
   const graph = await stock.evaluate(() => (globalThis as any).__DSH_BOOT__ as { entries: BootModule[]; batches: BootBatch[] });

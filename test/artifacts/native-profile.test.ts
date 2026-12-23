@@ -204,7 +204,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   await page.getByRole('button',{name:'Plugins',exact:true}).click();
   await page.getByText('dsh-extras',{exact:true}).first().waitFor({timeout:15000});
   assert.equal(await page.getByText('dsh-extras',{exact:true}).count(),1);
-  await page.getByRole('button',{name:'View dsh-extras',exact:true}).click();
+  await page.getByText('dsh-extras', {exact:true}).click();
   await page.getByRole('button',{name:'Configure dsh-extras',exact:true}).click();
   await page.locator('[data-package="dsh-extras"]').waitFor();
   assert.equal(await page.locator('[data-module]').count(),6);
@@ -376,7 +376,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   await page.getByRole('button',{name:'🌙 休息中',exact:true}).waitFor();
   await page.reload();await page.getByRole('button',{name:'🌙 休息中',exact:true}).waitFor();
   await page.getByRole('button',{name:'Plugins',exact:true}).click();
-  await page.getByRole('button',{name:'View dsh-extras',exact:true}).click();
+  await page.getByText('dsh-extras', {exact:true}).click();
   await page.getByRole('button',{name:'Configure dsh-extras',exact:true}).click();
   await page.locator('[data-package="dsh-extras"]').waitFor();
   await page.getByRole('button',{name:'Expand all',exact:true}).click();
@@ -498,7 +498,7 @@ async function splitWebFixture(t: TestContext, suffix: string, moduleId: string)
       await page.getByRole('dialog', { name: 'Get started', exact: true }).getByRole('button', { name: 'Close', exact: true }).click();
     }
     await page.getByRole('button', { name: 'Plugins', exact: true }).click();
-    await page.getByRole('button', { name: 'View ' + name, exact: true }).click();
+    await page.getByText(name, { exact: true }).click();
     await page.getByRole('button', { name: 'Configure ' + name, exact: true }).click();
     await page.locator('[data-package="' + name + '"]').waitFor();
     assert.deepEqual(await page.locator('[data-module]').evaluateAll(nodes => nodes.map(node => node.getAttribute('data-module'))), [moduleId], 'split exposes no unrelated module UI');
