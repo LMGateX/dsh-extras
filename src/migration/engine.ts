@@ -24,7 +24,7 @@ export class RecoverySelectionError extends Error {}
 const processOrigin = () => process.pid + ':' + performance.timeOrigin;
 // Durable process evidence is diagnostic, not a transferable root-realm grant.
 const nativeDriverVerifications = new WeakMap<object, Set<string>>();
-// Exact Cordis 4.2.2-alpha.3 adapter: mirror Context.root without loading an optional
+// Exact Cordis 4.2.2-alpha.4 adapter: mirror Context.root without loading an optional
 // host peer at standalone startup. This key is not runtime ownership proof.
 const cordisRoot: typeof Context.root = Symbol.for('cordis.root') as typeof Context.root;
 function verifiedStockInRoot(host: NativeMigrationHost, journal: Journal): boolean {

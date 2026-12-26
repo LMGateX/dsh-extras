@@ -34,8 +34,8 @@ async function writeProbe(temp: string) {
   await writeFile(join(dir, 'cordis.patch.yml'), '- insert:\n    - id: native-chime-arrival-probe\n      name: native-chime-arrival-probe\n');
   await writeFile(join(dir, 'client.js'),
     'window.__ModuleLoader__.load({id:"native-chime-arrival-probe",factory(){return {inject:["modules","slots"],apply(ctx){' +
-    'let statusAvailable=false;ctx.inject(["uiSession.sessionStatus"],scope=>{' +
-    'statusAvailable=typeof scope["uiSession.sessionStatus"].subscribe==="function";' +
+    'let statusAvailable=false;ctx.inject(["uiSession:sessionStatus"],scope=>{' +
+    'statusAvailable=typeof scope["uiSession:sessionStatus"].subscribe==="function";' +
     'return ()=>{statusAvailable=false};});' +
     'window.__CHIME_ARRIVAL_PROBE__=()=>({statusAvailable,statusError:ctx.modules.importError(' + JSON.stringify(statusId) + ')?.message,' +
     'extrasError:ctx.modules.importError(' + JSON.stringify(extrasId) + ')?.message,' +
@@ -52,7 +52,7 @@ interface BootModule { id: string; url: string }
 interface BootBatch { entries: string[]; url: string }
 
 test('the packed combined client tolerates native Session status bundle arrival failure', { timeout: 150000 }, async t => {
-  assert.equal(nativePackage.version, '0.4.0-alpha.1');
+  assert.equal(nativePackage.version, '0.4.0-alpha.2');
   const prefix = join(tmpdir(), 'dsh-chime-native-');
   const temp = await mkdtemp(prefix);
   const profile = 'chime-arrival-acceptance';

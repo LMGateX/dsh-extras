@@ -546,7 +546,7 @@ export function createChimeAdapter(React: ReactRuntime) {
       /**
        * Adopt the optional session UI status source.
        *
-       * Bound through `ctx.inject(['uiSession.sessionStatus'], …)`, so it works when the UI
+       * Bound through `ctx.inject(['uiSession:sessionStatus'], …)`, so it works when the UI
        * bundle mounts after this one. The returned handle unsubscribes and
        * re-arms the silent baseline for a replacement service.
        */
@@ -1693,14 +1693,14 @@ export function createChimeAdapter(React: ReactRuntime) {
       }
 
       const h = React.createElement
-      function EditorView({ configForm }: { configForm: ConfigForm }): unknown {
+      function EditorView({ configForm, embedded }: { configForm: ConfigForm; embedded?: boolean }): unknown {
         const [instance] = React.useState(() => createEditor(configForm))
         React.useEffect(() => instance.start(), [instance])
         const state = React.useSyncExternalStore(instance.subscribe, instance.getSnapshot, instance.getSnapshot)
         // A locale switch must repaint these strings; the value itself is unused.
         void React.useSyncExternalStore(localeTick.subscribe, localeTick.getSnapshot, localeTick.getSnapshot)
         if (state.status !== 'ready') {
-          return h('p', { style: styles.hint, role: 'status' }, state.status === 'loading'
+          return h('p', { style: styles.hint, role: 'status', 'data-extras-dirty': state.dirty }, state.status === 'loading'
             ? t({ zh: '正在读取插件配置…', en: 'Reading this row’s configuration…' })
             : t({ zh: '此插件当前未提供可编辑配置。', en: 'This plugin exposes no editable configuration.' }))
         }
@@ -1710,7 +1710,7 @@ export function createChimeAdapter(React: ReactRuntime) {
         function field(spec: FieldSpec): unknown {
           const id = 'dsh-session-chime-' + spec.key
           const value = state.values[spec.key]!
-          const label = h('span', { key: 'label', style: styles.label }, t(spec.label))
+          const label = h('label', { key: 'label', htmlFor: id, style: styles.label }, t(spec.label))
           const hint = h('p', { key: 'hint', id: id + '-hint', style: styles.hint }, t(spec.hint))
           let control: unknown
           if (spec.kind === 'boolean') {
@@ -1721,7 +1721,7 @@ export function createChimeAdapter(React: ReactRuntime) {
                 'aria-describedby': id + '-hint',
                 onChange: (event: { target: { checked: boolean } }) => instance.edit(spec.key, event.target.checked),
               }),
-              h('span', { style: styles.switchText }, value === true
+              h('span', { style: styles.switchText, 'aria-hidden': true }, value === true
                 ? t({ zh: '已开启', en: 'On' })
                 : t({ zh: '已关闭', en: 'Off' })))
           } else if (spec.kind === 'range') {
@@ -1761,6 +1761,7 @@ export function createChimeAdapter(React: ReactRuntime) {
 
         return h('form', {
           style: styles.root,
+          'data-extras-dirty': state.dirty,
           'aria-label': t({ zh: '会话铃声设置', en: 'Session chime settings' }),
           'aria-busy': state.saving,
           onSubmit: (event: { preventDefault(): void }) => {
@@ -1769,9 +1770,9 @@ export function createChimeAdapter(React: ReactRuntime) {
           },
         },
         h('header', { key: 'header', style: styles.header },
-          h('span', { key: 'badge', style: styles.headerBadge }, '🔔'),
+          !embedded && h('span', { key: 'badge', style: styles.headerBadge }, '🔔'),
           h('div', { key: 'copy', style: styles.headerCopy },
-            h('h2', { key: 'title', style: styles.title }, t({ zh: '响铃设置', en: 'Chime settings' })),
+            !embedded && h('h2', { key: 'title', style: styles.title }, t({ zh: '响铃设置', en: 'Chime settings' })),
             h('p', { key: 'subtitle', style: styles.subtitle }, t({
               zh: '会话真正停下（无运行回合、无后台作业、无工作子代理）或目标受阻时响铃；下面三项分别是铃声、安静规则与停止方式，保存即生效。',
               en: 'Ring when a session truly stops — no running turn, no live job, no working subagent — or when its goal becomes blocked: chimes, quiet rules and how a ring stops, applied the moment you save.',
@@ -1781,7 +1782,7 @@ export function createChimeAdapter(React: ReactRuntime) {
           en: 'This connection or configuration document is read-only.',
         })),
         grouped.map(group => h('section', { key: group.section.text.en, style: styles.card },
-          h('h3', { key: 'title', style: { ...styles.sectionTitle, borderLeftColor: group.section.tone, color: group.section.tone } }, t(group.section.text)),
+          h(embedded ? 'h5' : 'h3', { key: 'title', style: { ...styles.sectionTitle, borderLeftColor: group.section.tone } }, t(group.section.text)),
           group.fields.map(field))),
         h('p', { key: 'note', style: styles.hint }, t({
           zh: '保存即生效：浏览器半边直接读这份配置，改铃声、音量或时长会在下一声立刻生效。',
@@ -1810,8 +1811,8 @@ export function createChimeAdapter(React: ReactRuntime) {
           }, t({ zh: '试听完成音', en: 'Preview the chime' }))))
       }
 
-      function ConfigView(props: { view?: string; configForm: ConfigForm }): unknown {
-        return props.view === 'summary' ? t(summary) : h(EditorView, { configForm: props.configForm })
+      function ConfigView(props: { view?: string; configForm: ConfigForm; embedded?: boolean }): unknown {
+        return props.view === 'summary' ? t(summary) : h(EditorView, { configForm: props.configForm, embedded: props.embedded })
       }
     return ConfigView;
   }
@@ -1931,9 +1932,9 @@ export function createChimeAdapter(React: ReactRuntime) {
       // deployment without them stays silent for exactly that signal instead of
       // failing activation. The callbacks return the attach handles so Cordis
       // disposes them with this fiber.
-      ctx.inject(['uiSession.sessionStatus'], (scope) => {
-        // The dotted dependency admits the status leaf, not the base uiSession service.
-        const status = scope['uiSession.sessionStatus']
+      ctx.inject(['uiSession:sessionStatus'], (scope) => {
+        // The associated service key admits the status leaf, not the base uiSession service.
+        const status = scope['uiSession:sessionStatus']
         if (status === undefined) return undefined
         return watcher.attachUiSession(status)
       })

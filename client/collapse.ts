@@ -57,8 +57,8 @@ export function createSettingsCollapse(React: any, locale?: SettingsLocale) {
       h('button', { type: 'button', onClick: () => registry?.forEach((change: (next: boolean) => void) => change(true)) }, t('Expand all', '全部展开')),
       h('button', { type: 'button', onClick: () => registry?.forEach((change: (next: boolean) => void) => change(false)) }, t('Collapse all', '全部折叠')));
   }
-  function Group({ name, label, children }: { name: string; label: string; children: unknown }) {
-    const collapse = useCollapse();
+  function Group({ name, label, children, initiallyExpanded }: { name: string; label: string; children: unknown; initiallyExpanded?: boolean }) {
+    const collapse = useCollapse(initiallyExpanded);
     return h('div', { className: 'extras-collapse-group', 'data-collapse-group': name },
       h('h4', null, h('button', collapse.buttonProps, label)), collapse.summary,
       h('div', collapse.bodyProps, children));

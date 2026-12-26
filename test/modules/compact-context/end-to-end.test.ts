@@ -83,9 +83,10 @@ function engineWithStubSummarizer() {
     summaryToolResultLimits: { thresholdChars: 2048, headChars: 1536, tailChars: 448 },
     maxSummaryOmissions: 1,
     maxOverflowRetries: 0,
-    summarizationProvider: undefined,
-    summarizationModel: undefined,
-    maxTokens: undefined,
+    summarizationProvider: '',
+    summarizationModel: '',
+    maxTokens: 1000,
+    minSummaryTokens: 1000,
   };
   engine.ctx = {
     tokenMeter: null,

@@ -71,11 +71,21 @@ test('native schedule defaults use host-local dates across midnight and DST with
 test('preparation rejects unknown IDs, versions, bytes and unavailable or non-IANA zones without leaking input', () => {
   const original = native(sessionId);
   assert.deepEqual(Array.from(HOST_TIMEZONE_TARGET_IDS), [sessionId, scheduleId]);
-  for (const version of ['0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4', '0.4.0-alpha.2', '0.4.0', '0.2.3', '0.3.0', '0.3.0-alpha.2', '0.4.0-alpha.1-custom', '0.2.3-alpha.4-custom', '']) {
-    assert.throws(() => prepareArtifact(sessionId, original.source, version, 'UTC', 'epoch-a'), /host-timezone: unsupported native version/);
+  const unsupported = [
+    '0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
+    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4',
+    '0.4.0-alpha.1', '0.4.0-alpha.3', '0.4.0', '0.2.3', '0.3.0', '0.3.0-alpha.2',
+    '0.4.0-alpha.2-custom', '0.4.0-alpha.1-custom', '0.2.3-alpha.4-custom', '',
+  ];
+  for (const id of HOST_TIMEZONE_TARGET_IDS) {
+    const { version, source } = native(id);
+    assert.equal(version, '0.4.0-alpha.2');
+    for (const other of unsupported) {
+      assert.throws(() => prepareArtifact(id, source, other, 'UTC', 'epoch-a'), /host-timezone: unsupported native version/);
+    }
+    assert.throws(() => prepareArtifact(id, source + '\n', version, 'UTC', 'epoch-a'), /fingerprint mismatch/);
   }
   assert.throws(() => prepareArtifact('other', original.source, original.version, 'UTC', 'epoch-a'), /unsupported native artifact/);
-  assert.throws(() => prepareArtifact(sessionId, original.source + '\n', original.version, 'UTC', 'epoch-a'), /fingerprint mismatch/);
   assert.throws(() => prepareArtifact(scheduleId, original.source, original.version, 'UTC', 'epoch-a'), /fingerprint mismatch/);
   for (const invalid of ['', ' ', 'Mars/Olympus', '+08:00', 'Asia/Singapore\n', '";globalThis.leak=true;//']) {
     assert.throws(() => prepareArtifact(sessionId, original.source, original.version, invalid, 'epoch-a'), (error: unknown) => {
@@ -125,7 +135,7 @@ test('real native combo preserves a third plugin with the same generic exports s
   const session = native(sessionId); const schedule = native(scheduleId);
   const third = native('@deepseek-ai/dsh-client-ui-cordis');
   const generic = 'exports.apply=apply;exports.inject=inject;return module.exports';
-  assert.ok(schedule.source.includes(generic) && third.source.includes(generic), 'real audited 0.4.0-alpha.1 plugins share the short suffix');
+  assert.ok(schedule.source.includes(generic) && third.source.includes(generic), 'real audited 0.4.0-alpha.2 plugins share the short suffix');
   const a = prepareArtifact(sessionId, session.source, session.version, 'UTC', 'epoch-a');
   const b = prepareArtifact(scheduleId, schedule.source, schedule.version, 'UTC', 'epoch-a');
   const full = session.source + '\n' + schedule.source + '\n' + third.source;

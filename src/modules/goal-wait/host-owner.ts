@@ -225,9 +225,9 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // Prefer the native profile's installation anchor, not a possibly shadowed peer tree.
     const profile = ctx.get('profileContext') as { installAnchor?: string } | undefined;
     const requireHost = createRequire(profile?.installAnchor ?? requireExtras.resolve('@deepseek-ai/dsh/package.json'));
-    if (requireHost(nativeName + '/package.json').version !== '0.4.0-alpha.1'
-      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.2-alpha.3'
-      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.2-alpha.3'
+    if (requireHost(nativeName + '/package.json').version !== '0.4.0-alpha.2'
+      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.2.2-alpha.4'
+      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.2.2-alpha.4'
       || createHash('sha256').update(readFileSync(requireHost.resolve(nativeName))).digest('hex') !== driverDigest) {
       throw new Error('Unavailable: unverified native driver/Cordis artifact');
     }

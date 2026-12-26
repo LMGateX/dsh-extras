@@ -30,7 +30,7 @@ async function checkStockProfile() {
   const { createUserMessage, LlmAdapter } = await import('@deepseek-ai/dsh-llm');
   const compactContext = await import('../../src/modules/compact-context/index.ts');
   assert.equal(await realpath(INSTALL_ANCHOR), await realpath(new URL('../../node_modules/@deepseek-ai/dsh/package.json', import.meta.url)));
-  assert.equal(JSON.parse(await readFile(INSTALL_ANCHOR, 'utf8')).version, '0.4.0-alpha.1');
+  assert.equal(JSON.parse(await readFile(INSTALL_ANCHOR, 'utf8')).version, '0.4.0-alpha.2');
   const { ctx } = await runProfile({ profile: 'web', patchFiles: [],
     environment: createLaunchEnvironmentSnapshot([]), args: ['--host', '127.0.0.1', '--port', '0', '--no-open'] });
   try {

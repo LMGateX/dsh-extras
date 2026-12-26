@@ -962,7 +962,7 @@ test('apply adopts the optional session UI and Remote services when they arrive'
     ui.set({ a: { key: 'already-pending', kind: 'question' } });
     h.provide('uiSession', {});
     assert.equal(ui.listeners.size, 0, 'base UI service is not the status capability');
-    h.provide('uiSession.sessionStatus', ui.service.sessionStatus);
+    h.provide('uiSession:sessionStatus', ui.service.sessionStatus);
     assert.equal(ui.listeners.size, 1, 'the UI status source is adopted through ctx.inject');
     assert.equal(decoded, 1, 'an interaction present on arrival is a silent baseline');
     ui.set({ a: { key: 'q1', kind: 'question' } });

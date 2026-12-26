@@ -2,21 +2,24 @@ Host time-zone privacy adapter — original DSH Extras implementation.
 Copyright (c) 2026 LMGateX. MIT License; see the distribution LICENSE.
 
 The exact-version adapter includes minimal function anchors and replacement
-forms derived from DeepSeek Harness 0.4.0-alpha.1 session-controller and schedule
+forms derived from DeepSeek Harness 0.4.0-alpha.2 session-controller and schedule
 client artifacts, plus an exact callable-source compatibility expectation from
 client-connection. Native installation files are read only and are not rewritten.
-Source: https://github.com/deepseek-ai/deepseek-harness/tree/e018ed8b99eca2bef24dcd5299146e4e9ab002c4
+Source: https://github.com/deepseek-ai/deepseek-harness/tree/22f5e5ba5fe4990824a6d5101e75d752763d9ac0
+The published @deepseek-ai/dsh-client-modules@0.4.0-alpha.2 Host embeds
+fcc1365 as the boot graph release.commit, distinct from the public source tag.
+The pins below cover the actual npm artifacts, not a rebuild of the tag.
 
-Audited npm package: @deepseek-ai/dsh-api-session-controller@0.4.0-alpha.1
+Audited npm package: @deepseek-ai/dsh-api-session-controller@0.4.0-alpha.2
   Source function: src/client/time-zone.ts resolvedClientTimeZone().
   lib/client.js SHA-256:
-  692fdac20e996c603ac83faa709f6cf5e98a6fac35f79c274617ce0b73dea168
-Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.4.0-alpha.1
+  fb4c040aaafa8a0105655cf23a030e021862918c732f175a82e5026b97d01600
+Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.4.0-alpha.2
   Source function: src/client/editor-timing.ts defaultTiming(); replacement uses
   its existing startInZone() formatter and preserves explicit/stored rules.
   lib/client.js SHA-256:
-  2bf331263fd8b37954d706434e902cf74ad02438d7e16ee72cd9d88c8153e823
-Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.4.0-alpha.1
+  704ccae033687f526cce36c5f058a3b1d85069c35ef4e749274bc04641b4bc30
+Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.4.0-alpha.2
   Source callable: src/client/rpc.ts createWebConnectionRpc().call, the default
   installed by src/client/index.ts installConnection(). The selected client
   adapter checks its exact emitted source; the raw browser pin covers its closure.

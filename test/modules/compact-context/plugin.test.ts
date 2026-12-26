@@ -74,7 +74,7 @@ function makeHarness({
       },
     },
     compaction: {
-      config: policy,
+      config: { maxTokens: 100, minSummaryTokens: 100, summarizationProvider: '', summarizationModel: '', ...policy },
       async compactIfNeeded(agent, trigger, signal) {
         calls.push({ agent, trigger, signal });
         compactionCount += 1;
@@ -742,8 +742,8 @@ test('the status tool reads occupancy and the backend policy', async () => {
   assert.equal(result.source, 'provider');
   assert.equal(result.policyKnown, true);
   assert.equal(result.auto, true);
-  assert.equal(result.threshold, 124464);
-  assert.equal(result.thresholdPercent, 62);
+  assert.equal(result.threshold, 134464);
+  assert.equal(result.thresholdPercent, 67);
   assert.equal(result.retain, 30400);
   assert.equal(result.aboveThreshold, false);
   assert.equal(result.systemTokens, 2000);
@@ -752,8 +752,71 @@ test('the status tool reads occupancy and the backend policy', async () => {
 
   const text = harness.tool('context_status').output.render({}, result)[0].text;
   assert.match(text, /Context: ~40%/);
-  assert.match(text, /threshold ~124,464/);
+  assert.match(text, /threshold ~134,464/);
   assert.match(text, /Breakdown/);
+});
+
+test('only proportional verbatim retention reserves the durable request output cap', async () => {
+  const harness = makeHarness({ projected: 134464, window: 200000 });
+  const exec = { agent: { session: harness.session, options: {} }, signal: new AbortController().signal };
+  const read = () => harness.tool('context_status').execute({}, exec);
+  harness.session.requestHeader = () => ({ config: { provider: 'test', model: 'test', maxTokens: 200000 } });
+  const policy = harness.ctx.compaction.config;
+  const proportional = await read();
+  assert.equal(proportional.threshold, 134464);
+  assert.equal(proportional.retain, undefined);
+  assert.match(proportional.policyReason, /message budget.*retainRatio/);
+  policy.modelPolicies = [{ provider: 'test', model: 'test', retainTokens: 500 }];
+  const fixed = await read();
+  assert.equal(fixed.policyReason, undefined);
+  assert.equal(fixed.threshold, 134464);
+  assert.equal(fixed.aboveThreshold, true);
+  assert.equal(fixed.retain, 500);
+  policy.modelPolicies = [{ provider: 'test', model: 'test', retainTail: false }];
+  const quoted = await read();
+  assert.equal(quoted.policyReason, undefined);
+  assert.equal(quoted.retain, 0);
+  assert.equal(quoted.threshold, fixed.threshold);
+});
+
+test('an unavailable adapter reservation does not become a zero cap for proportional retention', async () => {
+  const harness = makeHarness({ window: 200000 });
+  const exec = { agent: { session: harness.session, options: { provider: 'test', model: 'test' } }, signal: new AbortController().signal };
+  const read = () => harness.tool('context_status').execute({}, exec);
+  let lookups = 0;
+  harness.ctx.llm.resolveModelInfo = async () => { lookups++; throw new Error('adapter unavailable'); };
+  const invalid = await read();
+  assert.equal(invalid.threshold, 134464);
+  assert.equal(invalid.retain, undefined);
+  assert.match(invalid.policyReason, /reservation.*unknown/);
+  harness.ctx.compaction.config.retainTail = false;
+  assert.equal((await read()).retain, 0);
+  assert.equal(lookups, 1, 'quoted dialogue needs no output reservation');
+});
+
+test('a missing resolved summary budget does not authorize a retention fallback', async () => {
+  const harness = makeHarness({ window: 200000 });
+  const exec = { agent: { session: harness.session, options: { provider: 'test', model: 'test' } }, signal: new AbortController().signal };
+  harness.ctx.compaction.compactIfNeeded = async () => null;
+  delete harness.ctx.compaction.config.minSummaryTokens;
+  const status = await harness.tool('context_status').execute({}, exec);
+  assert.equal(status.policyKnown, false);
+  assert.equal(status.threshold, undefined);
+  assert.match((await harness.tool().execute({}, exec)).reason, /retained-tail policy is unavailable/);
+  assert.equal(harness.count, 0);
+});
+
+test('insufficient summary room blocks early compaction even if native pressure declined', async () => {
+  const harness = makeHarness({ projected: 200, window: 1000, policy: {
+    thresholdRatio: 1, headroomTokens: 133, retainTail: false, retainRatio: 0.16, auto: true,
+  } });
+  const exec = { agent: { session: harness.session, options: { provider: 'test', model: 'test' } }, signal: new AbortController().signal };
+  harness.ctx.compaction.compactIfNeeded = async () => null;
+  assert.match((await harness.tool().execute({}, exec)).reason, /minSummaryTokens/);
+  assert.equal(harness.count, 0);
+  harness.ctx.compaction.config.headroomTokens = 134;
+  assert.equal((await harness.tool().execute({}, exec)).mode, 'retention');
+  assert.equal(harness.count, 1);
 });
 
 test('the status tool degrades when the backend exposes no config', async () => {

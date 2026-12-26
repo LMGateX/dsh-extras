@@ -231,7 +231,7 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     const anchor = await realpath(resolve(root, 'node_modules/@deepseek-ai/dsh/package.json'));
     const pkg = await json(anchor);
     assert.equal(pkg.name, '@deepseek-ai/dsh');
-    assert.equal(pkg.version, '0.3.0-rc.4');
+    assert.equal(pkg.version, '0.4.0-alpha.1');
     prior = { anchor, cli: join(dirname(anchor), pkg.bin.dsh), version: pkg.version };
   }
   const managerMode = options.includes('--manager-from');
@@ -248,7 +248,7 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
   const strictIdle = !options.includes('--allow-late-status');
   [graph, runningArchive, peerArchive] = [graph, runningArchive, peerArchive].map(file => resolve(file));
   const { anchor, nativeVersion } = await checkNativeHost(graph);
-  assert.equal(nativeVersion, '0.4.0-alpha.1');
+  assert.equal(nativeVersion, '0.4.0-alpha.2');
   const cli = join(dirname(anchor), (await json(anchor)).bin.dsh);
   const parent = await realpath(tmpdir());
   const work = await mkdtemp(join(parent, cleanupMarker));

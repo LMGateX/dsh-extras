@@ -4,15 +4,16 @@ import type { Context } from '@deepseek-ai/cordis';
 import { prepareRetryRegion } from '../../src/shared-compaction/retry-region.ts';
 import { createRuntime, llm, load, MockAdapter, runTurn } from '../modules/retry/runtime.ts';
 
-for (const change of ['surface append', 'engine rebound'] as const) {
-  test(`prepared retry region skips native writes after ${change}`, { timeout: 10_000 }, async t => {
+for (const change of ['surface append', 'engine rebound', 'insufficient summary room'] as const) {
+  test(`retry region skips native writes: ${change}`, { timeout: 10_000 }, async t => {
     const runtime = await createRuntime({ product: false });
     t.after(() => runtime.dispose());
     const ctx = runtime.ctx as Context;
     const { default: TokenMeter } = await load<typeof import('@deepseek-ai/dsh-token-meter')>('dsh-token-meter');
     const { default: Basic } = await load<typeof import('@deepseek-ai/dsh-compaction-basic')>('dsh-compaction-basic');
     await ctx.plugin(TokenMeter).await();
-    const config = { headroomTokens: 2000, retainTokens: 0, maxTokens: 1000 };
+    const config = { headroomTokens: 2000, retainTokens: 0, maxTokens: 1000,
+      ...(change === 'insufficient summary room' ? { thresholdRatio: 1, headroomTokens: 1333 } : {}) };
     const engineFiber = ctx.plugin(Basic, config);
     await engineFiber.await();
     const provider = 'retry-region-local';
@@ -35,6 +36,12 @@ for (const change of ['surface append', 'engine rebound'] as const) {
       const before = agent.session.seq;
       assert.equal(await prepareRetryRegion(ctx, agent, turn, step + 1, signal), undefined);
       const prepared = await prepareRetryRegion(ctx, agent, turn, step, signal);
+      if (change === 'insufficient summary room') {
+        assert.equal(prepared, undefined, '999 fitted tokens cannot satisfy the native 1000-token minimum');
+        assert.equal(agent.session.seq, before);
+        provedNoWrite = true;
+        return action;
+      }
       assert.ok(prepared, 'the exact live step has a selectable older prefix');
       assert.equal(agent.session.seq, before, 'preparation did not touch the log');
       if (change === 'surface append') {

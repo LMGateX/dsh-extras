@@ -35,7 +35,8 @@ function longHistory(dense = false, oversized = false) {
     effect(task: () => () => void | Promise<void>) { cleanups.push(task()); },
     get() { return undefined; },
     compaction: {
-      config: { thresholdRatio: 0.8, headroomTokens: 100, retainTail: true, retainTokens: 1 },
+      config: { auto: true, thresholdRatio: 0.8, headroomTokens: 100, retainTail: true, retainTokens: 1,
+        maxTokens: 100, minSummaryTokens: 100, summarizationProvider: '', summarizationModel: '' },
       async compactIfNeeded() { return null; },
       async compactRegion(start: number, end: number) { ranges.push([start, end]); return {}; },
     },

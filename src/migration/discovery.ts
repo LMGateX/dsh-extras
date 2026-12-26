@@ -343,8 +343,8 @@ async function discover(host: NativeMigrationHost, target: Distribution, restore
           const installed = entries.get(webName);
           missingWebProvider = !ambiguous && installed?.scope === 'installation' && !!web
             && web.dir === await realpath(installed.packageDir) && web.dir === await realpath(binding)
-            && web.manifest.name === webName && web.manifest.version === '0.4.0-alpha.1'
-            && own(web.manifest.optionalDependencies, bare) === '0.4.0-alpha.1';
+            && web.manifest.name === webName && web.manifest.version === '0.4.0-alpha.2'
+            && own(web.manifest.optionalDependencies, bare) === '0.4.0-alpha.2';
           ambiguous = true;
         }
       }

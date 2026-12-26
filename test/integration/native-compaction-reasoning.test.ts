@@ -1,4 +1,4 @@
-/** Native 0.4.0-alpha.1 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.4.0-alpha.2 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -23,6 +23,7 @@ class CaptureAdapter extends llm.LlmAdapter {
   calls: any[] = [];
   windows: Record<string, number> = {};
   overflowNext = false;
+  overflowSummaries = false;
   inputTokens?: number;
   toolNext: string | undefined;
   defaultEffort: string | undefined;
@@ -32,6 +33,10 @@ class CaptureAdapter extends llm.LlmAdapter {
   }
   async *stream(options: any): AsyncGenerator<any> {
     this.calls.push({ ...options, messages: structuredClone(options.messages) });
+    if (this.overflowSummaries && options.purpose === 'compaction') {
+      yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'Synthetic summary overflow' } } };
+      return;
+    }
     if (this.overflowNext && options.purpose !== 'compaction') {
       this.overflowNext = false;
       yield { type: 'finish', reason: { kind: 'error', failure: { code: 'CONTEXT_WINDOW_EXCEEDED', message: 'Synthetic overflow' } } };
@@ -56,7 +61,7 @@ class CaptureAdapter extends llm.LlmAdapter {
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.4.0-alpha.1');
+  assert.equal(runtimeVersion, '0.4.0-alpha.2');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -72,7 +77,9 @@ async function fixture(t: TestContext, options: Record<string, any> = {}) {
   }) : undefined;
   try { await ctx.plugin((await loadHost('dsh-token-meter')).default).await(); }
   finally { fault?.mock.restore(); }
-  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { ...nativePolicy, ...options.native }).await();
+  if (options.pruner) await ctx.plugin((await loadHost('dsh-compaction-tool-result-pruner')).default).await();
+  const defaults = options.useNativeDefaults ? {} : nativePolicy;
+  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { ...defaults, ...options.native }).await();
   await ctx.plugin((await loadHost('dsh-commands')).default).await();
   await ctx.plugin(await loadHost('dsh-command-compact')).await();
   const rowConfig = { compactTool: false, compactionReasoning: inherit, ...options.plugin };
@@ -190,6 +197,69 @@ test('native prompt admission retires compact guidance after unload without rewr
   assert.equal(f.adapter.calls.length, 2);
 });
 
+test('native defaults price pressure without the durable request output cap', async t => {
+  const f = await fixture(t, { useNativeDefaults: true, windows: { 'large-model': 1_048_576 },
+    agentOptions: { maxTokens: 256_000 }, plugin: { statusTool: true } });
+  f.adapter.inputTokens = 800_000;
+  await runTurn(f.turns, 'Sample pressure between the old and new triggers.');
+  assert.equal(f.agent.session.requestHeader().config.maxTokens, 256_000);
+  const status = await f.ctx.tools.get('context_status', f.agent).execute({}, { agent: f.agent, signal: signal() });
+  assert.equal(status.policyReason, undefined);
+  assert.equal(status.threshold, 943_718);
+  assert.equal(status.retain, 0);
+  assert.ok(status.tokens > 727_040);
+  assert.equal(status.aboveThreshold, false);
+  await runTurn(f.turns, 'Continue below the native threshold.');
+  assert.equal(f.summaries().length, 0);
+});
+
+test('a large native summary has an estimation margin of at most 32,768 tokens', async t => {
+  const f = await fixture(t, { native: { thresholdRatio: 0.8, maxTokens: 180_000, minSummaryTokens: 167_232 },
+    plugin: { statusTool: true } });
+  await runTurn(f.turns, 'Sample the native large summary limit.');
+  const status = await f.ctx.tools.get('context_status', f.agent).execute({}, { agent: f.agent, signal: signal() });
+  assert.equal(status.threshold, 800_000);
+  assert.equal(status.policyReason, undefined);
+  assert.equal(await f.ctx.compaction.compactIfNeeded(f.agent, 'pressure', signal()), null);
+});
+
+test('clearing a summary route restores the native pressure check without blocking idle /compact', async t => {
+  const route = { provider: 'synthetic-native', model: 'large-model' };
+  const f = await fixture(t, { useNativeDefaults: true, native: { auto: false,
+    summarizationProvider: 'synthetic-summary', summarizationModel: 'summary-model',
+    modelPolicies: [{ ...route, thresholdRatio: 1, headroomTokens: 133,
+      summarizationProvider: '', summarizationModel: '' }],
+  }, plugin: { statusTool: true, compactTool: true, retryDelayMs: 0 } });
+  await runTurn(f.turns, history);
+  const { agent, ctx } = f;
+  const exec = { agent, signal: signal() };
+  const invalid = await ctx.tools.get('context_status', agent).execute({}, exec);
+  assert.equal(invalid.threshold, 999_867);
+  assert.match(invalid.policyReason, /minSummaryTokens/);
+  const pressure = t.mock.method(ctx.compaction, 'compactIfNeeded');
+  const outcome = await ctx.tools.get('compact_context', agent).execute({}, exec);
+  assert.equal(outcome.ok, false);
+  assert.match(outcome.reason, /minSummaryTokens/);
+  assert.equal(pressure.mock.callCount(), 1, 'a native policy error is not transient');
+  assert.equal(f.summaries().length, 0);
+  const manual = await ctx.commands.execute(agent, '/compact', [], signal());
+  assert.equal(manual.result.kind, 'success', 'the idle manual command does not depend on the pressure trigger');
+  assert.equal(f.summaries()[0].maxTokens, 133);
+});
+
+test('explicit summary models bypass the pressure route summary-room check', async t => {
+  const f = await fixture(t, { native: { thresholdRatio: 1, headroomTokens: 133,
+    modelPolicies: [{ provider: 'synthetic-native', model: 'large-model',
+      summarizationProvider: 'synthetic-summary', summarizationModel: 'summary-model' }],
+  }, plugin: { statusTool: true } });
+  await runTurn(f.turns, 'Not enough summary room on the pressure route.');
+  const status = await f.ctx.tools.get('context_status', f.agent).execute({}, { agent: f.agent, signal: signal() });
+  assert.equal(status.threshold, 999_867);
+  assert.equal(status.policyReason, undefined);
+  assert.equal(await f.ctx.compaction.compactIfNeeded(f.agent, 'pressure', signal()), null);
+  assert.equal(f.summaries().length, 0);
+});
+
 test('native quote policy ignores retained-tail tokens and embeds recent dialogue in the checkpoint', async t => {
   const f = await fixture(t, { native: { retainTail: false, retainTokens: 999999 }, plugin: { statusTool: true } });
   await runTurn(f.turns, history);
@@ -227,8 +297,9 @@ test('native /compact applies inherited reasoning with compactTool=false', async
 });
 
 test('native automatic pressure applies policy with compactTool=false and leaves LOOP effort unchanged', async t => {
-  const f = await fixture(t, { native: { auto: true }, windows: { 'large-model': 10000 },
+  const f = await fixture(t, { pruner: true, native: { auto: true }, windows: { 'large-model': 10000 },
     plugin: { compactionReasoning: { enabled: true, rules: [{ scope: 'all', mode: 'fixed', effort: 'high' }] } } });
+  const prune = t.mock.method(f.ctx.toolResultPruner, 'pruneSession');
   await runTurn(f.turns, history);
   assert.equal(f.summaries().length, 0, 'the first pre-step has no durable request header');
   assert.ok(f.ctx.tokenMeter.measure(f.agent.session).totalTokens > 6000, 'fixture must exceed native pressure threshold');
@@ -237,6 +308,7 @@ test('native automatic pressure applies policy with compactTool=false and leaves
   const before = f.adapter.calls.length;
   await runTurn(f.turns, 'Continue briefly.');
   assertTransaction(f, seq, generation);
+  assert.equal(prune.mock.callCount(), 0, 'native pressure no longer prunes the session');
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
   assert.equal(f.adapter.calls.length - before, 2);
   assert.equal(f.summaries().length, 1);
@@ -245,7 +317,8 @@ test('native automatic pressure applies policy with compactTool=false and leaves
 });
 
 test('native overflow recovery applies inherited reasoning with compactTool=false and retries once', async t => {
-  const f = await fixture(t, { native: { auto: true } });
+  const f = await fixture(t, { pruner: true, native: { auto: true } });
+  const prune = t.mock.method(f.ctx.toolResultPruner, 'pruneSession');
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   assert.ok(f.ctx.tokenMeter.measure(f.agent.session).totalTokens < 600000, 'pressure must not steal overflow coverage');
   const seq = f.events().at(-1).seq;
@@ -254,6 +327,7 @@ test('native overflow recovery applies inherited reasoning with compactTool=fals
   f.adapter.overflowNext = true;
   await runTurn(f.turns, 'Recover from the synthetic overflow.');
   assertTransaction(f, seq, generation);
+  assert.equal(prune.mock.callCount(), 1, 'native overflow still owns session pruning');
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
   const calls = f.adapter.calls.slice(before);
   assert.deepEqual(calls.map(call => call.purpose === 'compaction'), [false, true, false]);
@@ -440,6 +514,40 @@ test('native /compact remains operational after policy disable and root module d
   await compact(undefined);
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
 });
+
+for (const code of ['COMPACTION_SUMMARY_TOO_LARGE', 'CONTEXT_WINDOW_EXCEEDED'] as const) {
+  test(`native ${code} exhaustion does not restart the compaction transaction`, async t => {
+    const preflight = code === 'COMPACTION_SUMMARY_TOO_LARGE';
+    const f = await fixture(t, { providers: ['synthetic-summary'],
+      // Exercise both the below-pressure retention fallback and the pressure path.
+      windows: preflight ? { 'summary-model': 128 } : { 'large-model': 10000 },
+      native: { summarizationProvider: 'synthetic-summary', summarizationModel: 'summary-model', maxSummaryOmissions: 1 },
+      plugin: { compactTool: true, retryAttempts: 2, retryDelayMs: 0 },
+    });
+    await runTurn(f.turns, history); await runTurn(f.turns, history);
+    f.adapter.overflowSummaries = !preflight;
+    const failures: string[] = [];
+    t.after(f.ctx.on('compaction/summary-error', ({ error }: any, next: () => boolean) => {
+      failures.push(error.code);
+      return next();
+    }));
+    const { agent, ctx } = f;
+    const nodes = [...agent.session.surface.nodes];
+    agent.session.append('turn/start', { turn: 3 });
+    try {
+      const outcome = await ctx.tools.get('compact_context', agent).execute({}, { agent, signal: signal() });
+      assert.equal(outcome.ok, false);
+    } finally { agent.session.append('turn/end', { turn: 3, reason: { kind: 'completed' } }); }
+    const events = f.events().filter((event: any) => event.type.startsWith('compaction/'));
+    assert.deepEqual(events.map((event: any) => event.type), ['compaction/start', 'compaction/end']);
+    assert.equal(events[0].data.compactionId, events[1].data.compactionId);
+    assert.deepEqual([...agent.session.surface.nodes], nodes);
+    assert.deepEqual(failures, preflight ? [code] : [code, code]);
+    const summaries = f.summaries();
+    assert.equal(summaries.length, preflight ? 0 : 2, 'only Basic can retry a reduced summary request');
+    if (!preflight) assert.ok(summaries[1].messages.length < summaries[0].messages.length);
+  });
+}
 
 test('native unsupported summary effort fails before provider dispatch without tool transient retries', async t => {
   const f = await fixture(t, { plugin: { compactTool: true, retryAttempts: 2, retryDelayMs: 0,

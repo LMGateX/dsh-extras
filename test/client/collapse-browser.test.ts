@@ -88,6 +88,15 @@ for (const delivery of ['emitted','packed'] as const) test(delivery+' collapse h
           const narrow = await firstPair(); assert.ok(narrow[1]! > narrow[0]!, 'narrow panes stack module cards');
           await page.setViewportSize({width:960,height:800});
           const wide = await firstPair(); assert.equal(wide[1], wide[0], 'wide panes show two modules per row');
+          const compact = page.locator('[data-module=compact-context]');
+          await headings.first().press('Enter');
+          assert.ok(await compact.locator('[data-field=compactTool]').isVisible());
+          const guidance = compact.locator('[data-collapse-group=guidance] > h4 > button');
+          assert.equal(await guidance.getAttribute('aria-expanded'), 'false', 'secondary controls do not bury other headings');
+          await guidance.press('Space');
+          assert.ok(await compact.locator('[data-field=guidanceText] textarea').isVisible());
+          await headings.first().press('Enter');
+          assert.deepEqual(await page.evaluate(()=>(window as any).writes), []);
           // A split pane can be narrow even when the native shell is wide.
           await page.locator('#root').evaluate(root => { root.style.width = '340px'; });
           const pane = await firstPair(); assert.ok(pane[1]! > pane[0]!);

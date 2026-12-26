@@ -24,7 +24,7 @@ after(async () => {
 });
 
 async function fixture(t: TestContext, config: Record<string, unknown> = {}, loader = false) {
-  assert.equal(runtimeVersion, '0.4.0-alpha.1');
+  assert.equal(runtimeVersion, '0.4.0-alpha.2');
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -182,8 +182,18 @@ test('exact native agent presets retain isolated PTC runtimes and cap per-model 
   const first = presets.serviceFor(one, 'ptcRuntime'); const second = presets.serviceFor(two, 'ptcRuntime');
   assert.ok(first instanceof native); assert.ok(second instanceof native); assert.notEqual(first, second);
   assert.equal(f.ctx.get('ptcRuntime'), undefined);
+  assert.equal(first.retainsState, true);
+  assert.equal(first.programFormat, 'scoped-repl');
   assert.equal(first.resolve(f.request({ stateOwner: one })).timeoutMs, 500000);
   assert.equal(second.resolve(f.request({ stateOwner: two })).timeoutMs, 300000);
-  const result = await first.run(first.resolve(f.request({ stateOwner: one })));
-  assert.equal(result.error, undefined, JSON.stringify(result)); assert.equal(result.value, 42);
+  const run = async (program: string, stateOwner?: object) => {
+    const spec = first.resolve(f.request({ program, stateOwner }));
+    assert.equal(spec.timeoutMs, stateOwner ? 500000 : 300000);
+    const result = await first.run(spec);
+    assert.equal(result.error, undefined, JSON.stringify(result));
+    return result.value;
+  };
+  assert.equal(await run('const scoped = 42; scoped;', one), 42);
+  assert.equal(await run('typeof scoped;'), 'undefined', 'ownerless calls use a temporary process');
+  assert.equal(await run('scoped + 1;', one), 43, 'the native evaluator retains the owner’s bindings');
 });

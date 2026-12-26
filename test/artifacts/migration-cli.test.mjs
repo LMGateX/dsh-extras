@@ -135,7 +135,7 @@ test('native pnpm peer-auto-install-disabled profile launches standalone install
   const temp=await disposable(t);
   const hostManifest=JSON.parse(await readFile(anchor,'utf8'));
   assert.equal(hostManifest.name,'@deepseek-ai/dsh');
-  assert.equal(hostManifest.version,'0.4.0-alpha.1');
+  assert.equal(hostManifest.version,'0.4.0-alpha.2');
   const cli=resolve(anchor,'..',hostManifest.bin.dsh);
   const initialized=succeeds(run(temp,process.execPath,[cli,'--profile','standalone','--from-default-profile','web','--dump-config']),'initialize actual native profile');
   assert.match(initialized,/web-app/);

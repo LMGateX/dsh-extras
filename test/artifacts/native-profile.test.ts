@@ -50,7 +50,7 @@ async function refreshNativeCatalog(page: import('@playwright/test').Page, edito
   ]);
   assert.equal(response.status(), 200);
   const { result } = await response.json();
-  assert.equal(result?.ok, true, 'native 0.4.0-alpha.1 must admit models/catalog');
+  assert.equal(result?.ok, true, 'native 0.4.0-alpha.2 must admit models/catalog');
   assert.ok(Array.isArray(result.value?.groups), 'native catalog must contain provider groups');
   const model = result.value.groups.find((group: { id: string }) => group.id === catalogFixture.provider)
     ?.models.find((entry: { id: string }) => entry.id === catalogFixture.model);
@@ -188,7 +188,7 @@ test('native CLI installs packed combined distribution into isolated web profile
   page.on('console',message=>{if(message.type()==='error')errors.push((message.location().url ? new URL(message.location().url).pathname + ': ' : '') + message.text().split('\n')[0]!.slice(0,500));});
   await page.goto(url);await page.waitForFunction(()=>Boolean((globalThis as any).__DSH_BOOT__));
   const boot = await page.evaluate(() => (globalThis as any).__DSH_BOOT__ as { release: { version: string }; entries: { id: string; immediately?: boolean; inject: string[]; url: string }[] });
-  assert.equal(boot.release.version, '0.4.0-alpha.1');
+  assert.equal(boot.release.version, '0.4.0-alpha.2');
   for (const id of ['ui-slots', 'ui-primitives', 'ui-dockkit']) {
     assert.equal(boot.entries.find(entry => entry.id === '@deepseek-ai/dsh-client-' + id)?.immediately, true, id + ' is a native dynamic client plugin');
   }
@@ -245,6 +245,34 @@ test('native CLI installs packed combined distribution into isolated web profile
     if (size === 'narrow') await first.locator('h3 button').press('Enter');
   }
   await page.setViewportSize({width:1280,height:900});
+  // A second clean browser uses the native locale and theme. Do not write preferences into the profile.
+  const zh = await browser.newPage({ locale: 'zh-CN', colorScheme: 'dark', viewport: { width: 1280, height: 900 } });
+  zh.setDefaultTimeout(10_000);
+  zh.on('pageerror', error => errors.push(error.message));
+  zh.on('console', message => { if (message.type() === 'error') errors.push(clean(message.text()).slice(0, 300)); });
+  await zh.goto(url);
+  const welcome = zh.getByRole('button', { name: '继续', exact: true });
+  const plugins = zh.getByRole('button', { name: '插件', exact: true });
+  await welcome.or(plugins).first().waitFor();
+  if (await welcome.isVisible()) await welcome.click();
+  await plugins.click();
+  await zh.getByText('dsh-extras', { exact: true }).first().click();
+  await zh.getByRole('button', { name: '配置 dsh-extras', exact: true }).click();
+  const settings = zh.locator('[data-plugin-row-detail="dsh-extras#dsh-extras"] [data-extras-settings]');
+  const compact = settings.locator('[data-module=compact-context]');
+  await expect(compact.locator('[data-runtime=active]')).toHaveText('运行状态：运行中');
+  await expect(settings.locator('[data-module=model-policy] [data-runtime=disabled]')).toHaveText('运行状态：已禁用');
+  const cardColor = (card: import('@playwright/test').Locator) => card.evaluate(el => getComputedStyle(el).backgroundColor);
+  assert.notEqual(await cardColor(compact), await cardColor(overview.locator('[data-module=compact-context]')), 'native theme follows the new browser');
+  if (screenshots) await zh.screenshot({path:join(screenshots,'manager-zh-dark.png'),animations:'disabled'});
+  await compact.getByRole('button', { name: '上下文压缩', exact: true }).press('Enter');
+  const advanced = compact.getByRole('button', { name: '压缩重试与 PTC 超时', exact: true });
+  await expect(advanced).toHaveAttribute('aria-expanded', 'false');
+  await advanced.press('Space');
+  await expect(compact.locator('[data-field=retryDelayMs] input')).toBeVisible();
+  await advanced.evaluate(el => el.scrollIntoView({block: 'center'}));
+  if (screenshots) await zh.screenshot({path:join(screenshots,'manager-zh-timeouts.png'),animations:'disabled'});
+  await zh.close();
   await page.getByRole('button',{name:'Expand all',exact:true}).click();
   console.log('Native module phases:',Object.fromEntries(Object.entries(moduleStatus.body.modules).map(([id,value])=>[id,(value as any).phase])));
   const patchFile=join(environment(temp).DSH_HOME!,'profiles',profile,'cordis.patch.yml');

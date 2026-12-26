@@ -35,7 +35,7 @@ interface Step {
     plan?: SessionEvent<'llm/retry'>; started?: SessionEvent<'llm/retry-started'>; invalid: boolean };
 }
 
-/** Single appends lack a batch publication marker in 0.4.0-alpha.1. Verify the two exact committed log positions. */
+/** Single appends lack a batch publication marker in 0.4.0-alpha.2. Verify the two exact committed log positions. */
 async function committedRetryPair(session: Session, awaiting: NonNullable<Step['awaiting']>): Promise<boolean> {
   const { plan, started } = awaiting;
   if (!plan || !started || plan.seq >= started.seq || started.seq >= session.seq) return false;
@@ -140,7 +140,7 @@ export function mountRetryRefresh(ctx: Context, readPolicy: () => Policy) {
       if (attempt?.provider !== provider || !attempt.failure
         || !isDeepStrictEqual(snapshotJsonValue(attempt.failure), failure)) return next();
       const upstream = attempt.upstream;
-      // Match the exact 0.4.0-alpha.1 stock policy identity, in addition to the live
+      // Match the exact 0.4.0-alpha.2 stock policy identity, in addition to the live
       // request stack, sequence floor, and scheduled/started event pair.
       const policyKey = JSON.stringify([retryPolicy.mode, retryPolicy.maxRetries, [...retryPolicy.retryableCodes].sort(),
         retryPolicy.initialDelayMs, retryPolicy.maxDelayMs, retryPolicy.jitterRatio]);

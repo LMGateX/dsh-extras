@@ -68,9 +68,8 @@ function selection(session: Session, measurement: NativeSurfaceMeasurement, reta
  * accumulate from the tail until the native retain budget is met, move the cut
  * back to a balanced, answered position before unread tool results, and start after the system node.
  *
- * This is a compatibility shim for the missing public "manual compaction"
- * trigger. The retention value comes from the backend config; the plugin adds
- * no keep-turns/min-free knobs of its own.
+ * Basic’s compactNow is idle-only. The in-turn tool instead uses this
+ * selector and compactRegion, with no keep-turns/min-free knobs of its own.
  */
 export function selectNativeRetentionRange(
   session: Session,

@@ -151,7 +151,7 @@ export interface ClientContext {
   /** Background-job rosters; absent when the deployment mounts no job controller. */
   readonly jobs?: JobsService
   /** Pending questions/approvals; only admitted by the optional nested injection. */
-  readonly 'uiSession.sessionStatus'?: UiSessionStatusService
+  readonly 'uiSession:sessionStatus'?: UiSessionStatusService
   /** Forwarded Remote events (failed turns); absent without the Remote assembly. */
   readonly remote?: RemoteService
   get?(name: string): unknown

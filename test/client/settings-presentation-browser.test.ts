@@ -77,6 +77,8 @@ async function chineseControls(page: Page, ids: ModuleId[]) {
   if (ids.includes('chime')) {
     const form = page.getByRole('form',{name:'会话铃声设置',exact:true});
     await form.waitFor();
+    await expect(form.getByRole('checkbox', {name:'启用铃声', exact:true})).toBeVisible();
+    await expect(form.getByRole('spinbutton', {name:'播放时长（毫秒）', exact:true})).toBeVisible();
     assert.match(await form.locator('#dsh-session-chime-durationMs').locator('..').innerText(),/毫秒/);
     assert.ok(await form.getByRole('button',{name:'保存',exact:true}).count());
     assert.ok(await form.getByRole('button',{name:'放弃草稿',exact:true}).count());
@@ -137,7 +139,7 @@ async function presentation(page: Page, theme:'light'|'dark') {
       const s=getComputedStyle(element);
       return {tag:element.tagName,text:(element.textContent ?? '').slice(0,60),border:parseFloat(s.borderTopWidth),borderStyle:s.borderTopStyle,
         radius:parseFloat(s.borderTopLeftRadius),padding:parseFloat(s.paddingLeft),vertical:parseFloat(s.paddingTop),
-        background:s.backgroundColor,color:s.color,boxSizing:s.boxSizing,disclosure:element.matches('[data-module] > h3 > button')};
+        background:s.backgroundColor,color:s.color,boxSizing:s.boxSizing,disclosure:element.matches('[data-module] > h3 > button, [data-collapse-group] > h4 > button')};
     };
     return {
       cards:[...document.querySelectorAll('[data-module]:not([data-module="chime"]), [data-module="chime"] form > section')].map(style),
@@ -163,7 +165,7 @@ async function presentation(page: Page, theme:'light'|'dark') {
   }
   for (const control of measured.controls) {
     if (control.disclosure) {
-      assert.equal(control.border,0,'module disclosure is part of the card rather than a second framed surface');
+      assert.equal(control.border,0,'each disclosure is part of the card rather than a second framed surface');
       assert.equal(control.background,'rgba(0, 0, 0, 0)'); assert.equal(control.color,palette.text);
       continue;
     }
@@ -264,6 +266,36 @@ test('all seven actual packed settings localize, retain drafts and use native th
           await titles(page,ids,'zh'); await chineseControls(page,ids);
           assert.equal(await page.evaluate(()=>(window as any).localeSubscriberCount()),0);
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
+        }));
+        if (name === 'dsh-extras') await t.test('collapsed provider conflicts and reload guidance remain visible', () => scenario('en',async page=>{
+          let revision = 1;
+          await page.route('**/extras/dsh-extras/retry-policy', async route => {
+            if (route.request().method() === 'PUT') {
+              revision++;
+              return route.fulfill({status:409, json:{}});
+            }
+            await route.fulfill({json:{writable:true, targets:[{id:'offline',provider:'fixture',namespace:'local',revision,
+              policy:{mode:'normal',maxRetries:5,initialDelayMs:10,maxDelayMs:10,jitterRatio:0}}]}});
+          });
+          await page.reload();
+          const tz = page.locator('[data-module=host-timezone]');
+          await expect(tz.getByText('Full page reload required after switching.', {exact:true})).toBeVisible();
+          await tz.locator('[data-field=enabled]').check();
+          await expect(tz.getByText('Full page reload required after switching.', {exact:true})).toBeVisible();
+          await expect(tz.locator('h3 button')).toHaveAttribute('aria-expanded','false');
+          const retry = page.locator('[data-module=retry]');
+          await retry.locator('h3 button').click();
+          const native = retry.locator('[data-collapse-group=native-retry]');
+          await native.locator('h4 button').click();
+          await native.getByLabel('Additional retries').fill('4');
+          await native.getByRole('button',{name:'Save native policy'}).click();
+          await retry.locator('h3 button').click();
+          await expect(retry.locator(':scope > [data-collapse-summary=error]')).toHaveText('Unsaved changes · Errors: 1');
+          await retry.locator('h3 button').press('Enter');
+          await expect(native.getByRole('alert')).toContainText('Configuration changed');
+          await expect(native.getByLabel('Additional retries')).toHaveValue('4');
+          await native.getByRole('button',{name:'Discard native draft'}).click();
+          await expect(retry.locator(':scope > [data-collapse-summary]')).toHaveAttribute('data-collapse-summary','clean');
         }));
         if (ids.includes('retry')) await t.test(name+': staged upgrade status does not hide running Retry',async()=>{
           upgradeScenario={pendingUpgrade:{runningVersion:'0.12.1',installedVersion:'0.12.2'}};
@@ -395,8 +427,25 @@ test('all seven actual packed settings localize, retain drafts and use native th
           await check(true);
         }));
         await t.test(name+': controls and cards follow light/dark tokens without narrow overflow',()=>scenario('en',async page=>{
+          const retryFields = page.locator('[data-group=retry-policy] > [data-field] textarea');
+          const fieldTops = () => retryFields.evaluateAll(fields => fields.map(field => field.getBoundingClientRect().top));
+          if (ids.includes('retry')) {
+            const [first, second] = await fieldTops();
+            assert.ok(second! > first!, 'paired fields stack on a phone');
+          }
+          if (ids.includes('chime')) {
+            assert.equal(await page.locator('[data-module=chime] form :is(h2,h3)').count(), 0);
+            assert.ok(await page.locator('[data-module=chime] form h5').count() > 0, 'chime groups follow the section heading');
+          }
           await presentation(page,'light'); await presentation(page,'dark');
           await page.setViewportSize({width:960,height:800});await presentation(page,'light');
+          if (ids.includes('retry')) {
+            const [first, second] = await fieldTops();
+            assert.equal(second, first, 'classification lists share one row in a wide pane');
+            const section = page.locator('[data-module=retry]');
+            await section.locator('[data-runtime=attention]').waitFor();
+            assert.equal(await section.locator('[data-saved-enable]').count(), 1, 'a live warning does not replace the saved preference');
+          }
           assert.deepEqual(await page.evaluate(()=>(window as any).writes),[]);
         }));
         if(ids[0]==='host-timezone') {

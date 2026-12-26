@@ -27,7 +27,7 @@ function encode(ctx: Context, snapshot: SharedCompactionSnapshot, bytes: number)
 export function canonicalCompactionRequired(ctx: Context): boolean { return !!(ctx[Context.root] as unknown as Record<symbol, unknown>)[REQUIRED]; }
 export function mountSharedCompactionRoutes(ctx: Context, path: string): void {
     Object.defineProperty(ctx[Context.root], REQUIRED, { value: true, configurable: true });
-    ctx.inject(['webServer', 'connection', 'connection.authentication'], routeCtx => {
+    ctx.inject(['webServer', 'connection', 'connection:authentication'], routeCtx => {
         const root = routeCtx[Context.root] as Context & {
             [KEY]?: Map<string, RouteRecord>;
         };

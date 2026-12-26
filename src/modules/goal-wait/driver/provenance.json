@@ -328,9 +328,34 @@
       "sourceBasis": "Compared the official tag and independently downloaded registry archive against the recorded 0.3.0-rc.4 hashes. The shipped index.ts and prompt.ts match the tagged source; observer line 94 and mount/unload caller lines 357/363 were inspected in the published lib/index.js. Byte equality does not authenticate a registry Git revision.",
       "promptArtifact": "src/prompt.ts",
       "promptSha256": "48410d77077e88053cded777736a425534e91b36402ab46dc151ea9867a3db97"
+    },
+    {
+      "package": "@deepseek-ai/dsh-goal-round-driver",
+      "version": "0.4.0-alpha.2",
+      "license": "MIT",
+      "copyright": "Copyright (c) 2026 DeepSeek",
+      "repository": "https://github.com/deepseek-ai/deepseek-harness",
+      "repositoryDirectory": "packages/goal/goal-round-driver",
+      "repositoryCommit": "22f5e5ba5fe4990824a6d5101e75d752763d9ac0",
+      "artifact": "lib/index.js",
+      "sha256": "8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c",
+      "companion": null,
+      "sourceArtifact": "src/index.ts",
+      "sourceSha256": "fd7a5e4c436f951ca5d236df83a7b0dd662c2ebbffffe49a30714fe55ce4bfe7",
+      "behavior": "The compiled driver, prompt source and driver source are byte-identical to 0.4.0-alpha.1. Local subagent forks can inherit an open turn, but the native tree-root join, queue settlement, disposal and lifecycle disarm frames are unchanged. Cordis 4.2.2-alpha.4 and Loader 1.2.2-alpha.4 retain the audited ownership hooks.",
+      "publishedArtifact": {
+        "observedDate": "2026-12-26",
+        "tarball": "https://registry.npmjs.org/@deepseek-ai/dsh-goal-round-driver/-/dsh-goal-round-driver-0.4.0-alpha.2.tgz",
+        "integrity": "sha512-oVeoACWQwtXwkDFuBNr/3mPyyfctn3ciXwokTsk1BFWirwkdnsaSSEj1OHV4gykki7hzEYYCBhWmMshmsXZnCA==",
+        "archiveSha256": "6121e0e637adae894a3a7f2cf87f3b3c2c6625e331ef7dd5e99ffab33a0443fc",
+        "compiledByteIdenticalToRecorded040Alpha1": true
+      },
+      "sourceBasis": "Compared the official alpha.1 and alpha.2 tags and independently hashed the alpha.2 npm archive. The shipped index.ts and prompt.ts match the tagged source; observer line 94 and mount/unload caller lines 357/363 were inspected in the published lib/index.js. Byte equality does not authenticate a registry Git revision.",
+      "promptArtifact": "src/prompt.ts",
+      "promptSha256": "48410d77077e88053cded777736a425534e91b36402ab46dc151ea9867a3db97"
     }
   ],
-  "selection": "The current port admits exact 0.4.0-alpha.1 plus the unchanged audited compiled digest only. Earlier source/npm observations are historical, not alternate accepted runtime versions. Unknown or changed bytes are refused before driver mounting.",
+  "selection": "The current port admits exact 0.4.0-alpha.2 plus the unchanged audited compiled digest only. Earlier source/npm observations are historical, not alternate accepted runtime versions. Unknown or changed bytes are refused before driver mounting.",
   "derivedFiles": [
     "native-driver.ts",
     "prompt.ts"
@@ -352,12 +377,12 @@
     "sourcePackage": "dsh-goal-wait-gate",
     "sourceVersion": "0.4.23",
     "sourceCommit": "cbd86273660893336afaee31794b5fd76487db78",
-    "supportedHost": "0.4.0-alpha.1",
+    "supportedHost": "0.4.0-alpha.2",
     "adaptations": [
       "Ordinary Config/apply/runtimeStatus interface; stock ownership is managed separately without unconditional bundle suppression.",
       "Only mount/teardown disarm calls carry a consumed-once lifecycle mark for the temporary exact-ref transition authority observer.",
       "Live volatile settings wake existing eligibility decisions without remounting the port.",
-      "Exact 0.4.0-alpha.1 waitForTreeWork and Session UserMessage import; only native tree-root progression and additive Jobs eligibility run."
+      "Exact 0.4.0-alpha.2 waitForTreeWork and Session UserMessage import; only native tree-root progression and additive Jobs eligibility run."
     ]
   }
 }

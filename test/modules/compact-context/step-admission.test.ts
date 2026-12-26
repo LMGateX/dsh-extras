@@ -1,4 +1,4 @@
-/** Exact 0.4.0-alpha.1 step declarations and prompt assembly with offline adapters. */
+/** Exact 0.4.0-alpha.2 step declarations and prompt assembly with offline adapters. */
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { ToolStep } from '@deepseek-ai/dsh-tools/pipeline';
@@ -6,7 +6,7 @@ import * as compactContext from '../../../src/modules/compact-context/index.ts';
 import { createRuntime } from '../retry/runtime.ts';
 import { loadHost } from '../../integration/loader-harness.ts';
 
-for (const mode of ['native', 'ptc']) test(`guidance follows the exact 0.4.0-alpha.1 ${mode} step and live scope`, async t => {
+for (const mode of ['native', 'ptc']) test(`guidance follows the exact 0.4.0-alpha.2 ${mode} step and live scope`, async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -17,7 +17,7 @@ for (const mode of ['native', 'ptc']) test(`guidance follows the exact 0.4.0-alp
   const two = await runtime.createAgent({ sessionId: 'step-two', route: 'step-two-route' });
   if (mode === 'ptc') {
     const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
-    ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+    ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'scoped-repl', retainsState: true });
     // The stock PTC root exposes only run_code through ctx.tools; bindings are separate.
     const root = new PtcToolRegistry(one.agent.ctx, { name: 'run_code' });
     root.mountRoot();
@@ -50,7 +50,7 @@ test('Extras guidance does not choose the stock PTC SDK snapshot', async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
-  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'scoped-repl', retainsState: true });
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
   await ctx.plugin(compactContext, { guidance: true }).await();
   const { agent } = await runtime.createAgent({ sessionId: 'ptc-native-snapshot-owner' });
@@ -79,7 +79,7 @@ test('late PTC guidance follows the native SDK and only fills its own placeholde
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
-  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'scoped-repl', retainsState: true });
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
   await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
   const { agent } = await runtime.createAgent({ sessionId: 'ptc-owned-prompt-section' });
@@ -137,7 +137,7 @@ test('a selected foreign execution host root cannot borrow the native PTC admiss
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
-  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'repl' });
+  ctx.reflect.provide('ptcRuntime', { language: 'typescript', programFormat: 'scoped-repl', retainsState: true });
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
   await ctx.plugin(compactContext, { guidance: true, pressureContext: true }).await();
   const { agent } = await runtime.createAgent({ sessionId: 'ptc-unverified-environment' });

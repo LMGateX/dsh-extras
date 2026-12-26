@@ -10,6 +10,7 @@ import { dirname, join } from 'node:path';
 import * as hostTimezone from '../../src/modules/host-timezone/index.ts';
 
 const require = createRequire(import.meta.url);
+const nativeVersion = '0.4.0-alpha.2';
 const ids = ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-schedule'];
 const protectedBootRefusal = {
   name: 'AggregateError',
@@ -27,7 +28,7 @@ async function fixture(t: any, enabled = true, options: { missingAnchor?: boolea
   }
   const targetUrl = 'plugins/??' + ids.map(id => id + '/client.js').join(',') + '&rev=native-v1';
   const foreignUrl = 'plugins/??unrelated/client.js&rev=foreign-v1';
-  const graph = { rev: 'graph-v1', release: { version: '0.4.0-alpha.1' }, entries: [
+  const graph = { rev: 'graph-v1', release: { version: nativeVersion }, entries: [
     ...ids.map(id => ({ id, url: targetUrl, rev: 'native-v1' })),
     { id: 'unrelated', url: foreignUrl, rev: 'foreign-v1' },
   ], batches: [ { phase: 'application', url: targetUrl, rev: 'native-v1', entries: [...ids] },
@@ -103,6 +104,7 @@ test('enabled plugin clones only target boot URLs and serves transformed bytes u
   assert.notEqual(body, [...f.sources.values()].join('\n;\n'));
   assert.ok(!body.includes('function resolvedClientTimeZone(){const timeZone=new Intl.DateTimeFormat'));
   assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.status, 'needs-full-reload');
+  assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).details.hostTimezone.adapterVersion, nativeVersion);
   assert.equal(f.fetches.length, 1);
 });
 
@@ -239,7 +241,7 @@ test('unknown package source bytes never mount the adapter even with the expecte
   await mkdir(join(root,'lib'));
   const path=join(root,'lib/client.js');
   const f=await fixture(t,true,{configure:async({paths,sources}:any)=>{
-    await writeFile(join(root,'package.json'),JSON.stringify({name:ids[0],version:'0.4.0-alpha.1'}));
+    await writeFile(join(root,'package.json'),JSON.stringify({name:ids[0],version:nativeVersion}));
     await writeFile(path,sources.get(ids[0])+'\n// unknown build\n');
     paths.set(ids[0],path);
   }});
@@ -265,11 +267,16 @@ test('owned resource paths reject unknown epochs, query zone selectors, wrong me
   assert.equal(head.status,200);assert.equal(await head.text(),'');
 });
 
-test('unknown graph versions and unsafe advertised target resources never report serving-ready', async t => {
-  const f=await fixture(t);
-  f.graph.release.version='next-unknown';
-  assert.throws(()=>f.table(),protectedBootRefusal);
-  assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).capabilities.hostTimezone.phase,'unavailable');
+test('a different graph release revokes boot and proof despite identical native target bytes', async t => {
+  for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.3', '0.4.0-alpha.2-custom', 'next-unknown']) {
+    const f = await fixture(t);
+    const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
+    assert.equal((await f.request(page.proofUrl)).status, 204);
+    f.graph.release.version = version;
+    assert.equal((await f.request(page.proofUrl)).status, 503);
+    assert.throws(() => f.table(), protectedBootRefusal);
+    assert.equal(hostTimezone.runtimeStatus(f.fiber.ctx).capabilities.hostTimezone.phase, 'unavailable');
+  }
 });
 
 
@@ -347,7 +354,7 @@ test('target rebuild and remove/readd rotate source nonces even with the same na
   f.graph.rev = 'graph-config-update';
   Object.assign(f.graph.entries[0]!, { config: { preference: 'changed' } });
   f.graphChanged();
-  assert.equal(page().epoch, first.epoch, '0.4.0-alpha.1 config-only graph publication does not rotate a target source');
+  assert.equal(page().epoch, first.epoch, '0.4.0-alpha.2 config-only graph publication does not rotate a target source');
   assert.equal((await f.request(first.proofUrl)).status, 204);
   f.rebuilt(ids[0]!);
   assert.notEqual((await f.request(first.proofUrl)).status,204,'same-revision target rebuild must revoke the prior source nonce');
@@ -577,7 +584,7 @@ for (const id of ids) test('proof revalidates bytes and versions on disk for ' +
   const path=join(root,'lib/client.js');
   const manifest=join(root,'package.json');
   const f=await fixture(t,true,{configure:async({paths,sources}:any)=>{
-    await writeFile(manifest,JSON.stringify({name:id,version:'0.4.0-alpha.1'}));
+    await writeFile(manifest,JSON.stringify({name:id,version:nativeVersion}));
     await writeFile(path,sources.get(id));
     paths.set(id,path);
   }});
@@ -586,6 +593,8 @@ for (const id of ids) test('proof revalidates bytes and versions on disk for ' +
   await writeFile(path,f.sources.get(id)+'\n// changed bytes\n');
   assert.equal((await f.request(page.proofUrl)).status,503);
   await writeFile(path,f.sources.get(id)!);
+  await writeFile(manifest,JSON.stringify({name:id,version:'0.4.0-alpha.1'}));
+  assert.equal((await f.request(page.proofUrl)).status,503);
   await writeFile(manifest,JSON.stringify({name:id,version:'0.2.2-rc.3'}));
   assert.equal((await f.request(page.proofUrl)).status,503);
   await writeFile(manifest,JSON.stringify({name:id,version:'0.2.2-rc.99'}));
@@ -598,7 +607,7 @@ test('unsupported native lifecycle seam refuses serving rather than retaining un
   assert.equal(f.routes.has('/extras/host-timezone'),false);
 });
 
-for(const phase of ['mount','proof'] as const)test('connection package pin rejects unsupported native rpc implementation at '+phase,async t=>{
+for (const phase of ['mount', 'proof'] as const) for (const version of ['0.4.0-alpha.1', '0.2.2-rc.99']) test(`connection package pin rejects ${version} with current RPC bytes at ${phase}`, async t => {
   const root=await mkdtemp(join(tmpdir(),'host-zone-connection-pin-'));
   assert.equal(dirname(root),tmpdir());
   t.after(()=>rm(root,{recursive:true,force:true}));
@@ -606,7 +615,8 @@ for(const phase of ['mount','proof'] as const)test('connection package pin rejec
   for(const name of packages){
     const directory=join(root,'node_modules/@deepseek-ai',name);
     await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:name==='dsh-client-connection'&&phase==='mount'?'0.2.2-rc.99':'0.4.0-alpha.1'}));
+    const packageVersion = name === 'dsh-client-connection' && phase === 'mount' ? version : nativeVersion;
+    await writeFile(join(directory, 'package.json'), JSON.stringify({ name: '@deepseek-ai/' + name, version: packageVersion }));
   }
   const connectionLib=join(root,'node_modules/@deepseek-ai/dsh-client-connection/lib');
   await mkdir(connectionLib);
@@ -618,7 +628,7 @@ for(const phase of ['mount','proof'] as const)test('connection package pin rejec
   }else{
     const page=f.table().find(row=>row.name==='__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
     assert.equal((await f.request(page.proofUrl)).status,204);
-    await writeFile(join(root,'node_modules/@deepseek-ai/dsh-client-connection/package.json'),JSON.stringify({name:'@deepseek-ai/dsh-client-connection',version:'0.2.2-rc.99'}));
+    await writeFile(join(root, 'node_modules/@deepseek-ai/dsh-client-connection/package.json'), JSON.stringify({ name: '@deepseek-ai/dsh-client-connection', version }));
     assert.equal((await f.request(page.proofUrl)).status,503);
   }
 });
@@ -653,7 +663,7 @@ for(const phase of ['mount','proof'] as const)for(const corruption of ['missing'
   for(const name of ['dsh','dsh-client-modules','dsh-host-webserver','dsh-client-connection']){
     const directory=join(root,'node_modules/@deepseek-ai',name);
     await mkdir(directory,{recursive:true});
-    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:'0.4.0-alpha.1'}));
+    await writeFile(join(directory,'package.json'),JSON.stringify({name:'@deepseek-ai/'+name,version:nativeVersion}));
   }
   const lib=join(root,'node_modules/@deepseek-ai/dsh-client-connection/lib');
   await mkdir(lib);

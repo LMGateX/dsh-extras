@@ -304,100 +304,115 @@ export function createSettingsView(
       translateSettingsError(moduleStatus.reason ?? '', t)].filter(Boolean).join(' · ');
     const hostTimezone = liveRuntime?.modules?.[id]?.details?.hostTimezone;
     const hostDisabled = liveRuntime?.modules?.[id]?.phase === 'disabled';
+    // A mounted module is not evidence that its driver or the current browser page is ready.
+    const active = liveRuntime && ordinary && moduleStatus?.phase === 'active';
+    const driverWarning = active && id === 'goalWait' && (moduleStatus.capabilities?.continuation?.phase !== 'active' || moduleStatus.details?.goalWait?.fallback);
+    const serverWarning = active && id === 'host-timezone' && (!hostTimezone || hostTimezone.status === 'unavailable');
+    const indicator = !liveRuntime || !moduleStatus ? 'unknown'
+      : !ordinary || driverWarning || serverWarning ? 'attention'
+      : id === 'host-timezone' && active ? 'server' : moduleStatus.phase;
+    const runtimeLabel = !liveRuntime ? t('Recorded status (not live): ', '记录的状态（非实时）：')
+      : id === 'host-timezone' ? t('Server module: ', '服务端模块：') : t('Runtime: ', '运行状态：');
     const text = (field: TextField, label: string, hint?: string) => h(TextControl, { key: field, form, field, label, hint });
     const flag = (field: string, label: string, fallback = false) => h(Switch, { key: field, form, field, label, fallback });
+    // Build the hierarchy where fields are declared: optional editors cannot shift a sibling into another group.
+    const section = (initiallyExpanded: boolean) => (name: string, label: string, ...children: unknown[]) =>
+      h(CollapseGroup, { key: name, name, label, initiallyExpanded }, ...children);
+    const group = section(true);
+    // Keep secondary editors mounted but out of the way when opening a combined card.
+    const secondary = section(descriptor.moduleIds.length === 1);
     let fields: unknown[];
     if (id === 'model-policy') fields = [
-      modelPolicyEditor ? h(modelPolicyEditor, { key: 'model-policy', form, runtime: liveRuntime?.modules?.[id], rowId: descriptor.rowId })
-        : h('p', { role: 'status' }, t('Model policy editor unavailable.', '模型策略编辑器不可用。')),
-      reasoningEditor && h(reasoningEditor, { key: 'reasoning', form, runtime: liveRuntime?.modules?.[id], moduleId: id, rowId: descriptor.rowId }),
+      group('workspace-models', t('Workspace model defaults', '工作区模型默认值'),
+        modelPolicyEditor ? h(modelPolicyEditor, { key: 'model-policy', form, runtime: liveRuntime?.modules?.[id], rowId: descriptor.rowId })
+          : h('p', { role: 'status' }, t('Model policy editor unavailable.', '模型策略编辑器不可用。'))),
+      reasoningEditor && secondary('compaction-reasoning', t('Shared compaction reasoning', '共享压缩推理'),
+        h(reasoningEditor, { key: 'reasoning', form, runtime: liveRuntime?.modules?.[id], moduleId: id, rowId: descriptor.rowId })),
     ];
     else if (id === 'compact-context') fields = [
-      h('fieldset', {key:'agent-tools','aria-label':t("Agent-facing compaction tools", "代理可用的压缩工具"),className:'extras-group'},
-        h('legend', null, t("Agent-facing compaction tools", "代理可用的压缩工具")),
-        h('p', {role:'status'}, capabilityText(t('Tools', '工具'), liveRuntime?.modules?.[id]?.capabilities?.tools, t)),
-        flag('compactTool', t("Expose compact_context", "开放 compact_context 工具"), true), flag('statusTool', t("Expose context_status (opt-in)", "开放 context_status 工具（可选）"))),
-      reasoningEditor && h(reasoningEditor, {key:'reasoning',form,runtime:liveRuntime?.modules?.[id],moduleId:id,rowId:descriptor.rowId}),
-      flag('guidance', t("Add context guidance to the system prompt", "将上下文引导添加到系统提示词")),
-      text('guidanceText', t("Custom guidance text", "自定义引导文字"), t("Empty uses built-in guidance; at most 8000 characters.", "留空使用内置引导；最多 8000 个字符。")),
-      flag('pressureContext', t("Experimental context-pressure line", "实验性上下文压力提示")),
-      h(SettingsGroup, {key:'compact-timeouts',form,name:'compact-timeouts',label:t('Compaction retry and PTC timeouts', '压缩重试与 PTC 超时'),fields:[
-        {field:'retryAttempts',label:t('Additional compaction retry attempts (0–5)', '额外压缩重试次数（0–5）')},
-        {field:'retryDelayMs',label:t('Retry base delay (seconds)', '重试基础延迟（秒）'),hint:t('0–60 seconds; doubles per attempt.', '0–60 秒；每次重试翻倍。')},
-        {field:'ptcTimeoutMs',label:t('Default PTC timeout (seconds)', '默认 PTC 超时（秒）'),hint:t('0 keeps the deployment default.', '0 表示保留部署默认值。')},
-        {field:'ptcModelTimeouts',kind:'multiline',label:t('Per-model PTC timeouts (seconds)', '各模型 PTC 超时（秒）'),hint:t('One provider/model = seconds per line. Blank saves an explicit empty map.', '每行一项，格式为 provider/model = 秒数。留空将保存显式空映射。')},
-      ].map(f => ({...f,format:(value: unknown)=>format(f.field as TextField,value),parse:(value: string | boolean)=>parse(f.field as TextField,String(value))}))}),
-      text('notifyAtRatio', t('Pressure notify ratio (0 ≤ ratio < 1)', '压力提示水位（0 ≤ 比例 < 1）'), t('Updates live for the next optional pressure prompt when pressure context and the compact tool are enabled. This is not the native compaction threshold.', '热更新作用于下一次可选压力提示；需启用压力提示与压缩工具。这不是原生压缩阈值。')),
-      text('pressureStep', t('Pressure quantization step (1–50%)', '压力量化步长（1–50%）'), t('Whole percentage; updates live for the next pressure prompt and status calculation. Native compaction thresholds and retention remain host-owned.', '整数百分比；热更新作用于下一次压力提示与状态计算。原生压缩阈值和保留策略仍由宿主管理。')),
+      group('agent-tools', t('Agent tools', '代理工具'),
+        h('fieldset', {key:'agent-tools','aria-label':t("Agent-facing compaction tools", "代理可用的压缩工具"),className:'extras-group'},
+          h('legend', null, t("Agent-facing compaction tools", "代理可用的压缩工具")),
+          h('p', {role:'status'}, capabilityText(t('Tools', '工具'), liveRuntime?.modules?.[id]?.capabilities?.tools, t)),
+          flag('compactTool', t("Expose compact_context", "开放 compact_context 工具"), true), flag('statusTool', t("Expose context_status (opt-in)", "开放 context_status 工具（可选）")))),
+      reasoningEditor && secondary('compaction-reasoning', t('Compaction reasoning', '压缩推理'),
+        h(reasoningEditor, {key:'reasoning',form,runtime:liveRuntime?.modules?.[id],moduleId:id,rowId:descriptor.rowId})),
+      secondary('guidance', t('Prompt guidance', '提示词引导'),
+        flag('guidance', t("Add context guidance to the system prompt", "将上下文引导添加到系统提示词")),
+        text('guidanceText', t("Custom guidance text", "自定义引导文字"), t("Empty uses built-in guidance; at most 8000 characters.", "留空使用内置引导；最多 8000 个字符。"))),
+      secondary('compact-timeouts', t('Compaction retries and PTC timeouts', '压缩重试与 PTC 超时'),
+        h(SettingsGroup, {key:'compact-timeouts',form,name:'compact-timeouts',label:t('Compaction retry and PTC timeouts', '压缩重试与 PTC 超时'),fields:[
+          {field:'retryAttempts',label:t('Additional compaction retry attempts (0–5)', '额外压缩重试次数（0–5）')},
+          {field:'retryDelayMs',label:t('Retry base delay (seconds)', '重试基础延迟（秒）'),hint:t('0–60 seconds; doubles per attempt.', '0–60 秒；每次重试翻倍。')},
+          {field:'ptcTimeoutMs',label:t('Default PTC timeout (seconds)', '默认 PTC 超时（秒）'),hint:t('0 keeps the deployment default.', '0 表示保留部署默认值。')},
+          {field:'ptcModelTimeouts',kind:'multiline',label:t('Per-model PTC timeouts (seconds)', '各模型 PTC 超时（秒）'),hint:t('One provider/model = seconds per line. Blank saves an explicit empty map.', '每行一项，格式为 provider/model = 秒数。留空将保存显式空映射。')},
+        ].map(f => ({...f,format:(value: unknown)=>format(f.field as TextField,value),parse:(value: string | boolean)=>parse(f.field as TextField,String(value))}))})),
+      secondary('pressure', t('Context pressure', '上下文压力'),
+        flag('pressureContext', t("Experimental context-pressure line", "实验性上下文压力提示")),
+        text('notifyAtRatio', t('Pressure notify ratio (0 ≤ ratio < 1)', '压力提示水位（0 ≤ 比例 < 1）'), t('Updates live for the next optional pressure prompt when pressure context and the compact tool are enabled. This is not the native compaction threshold.', '热更新作用于下一次可选压力提示；需启用压力提示与压缩工具。这不是原生压缩阈值。')),
+        text('pressureStep', t('Pressure quantization step (1–50%)', '压力量化步长（1–50%）'), t('Whole percentage; updates live for the next pressure prompt and status calculation. Native compaction thresholds and retention remain host-owned.', '整数百分比；热更新作用于下一次压力提示与状态计算。原生压缩阈值和保留策略仍由宿主管理。'))),
     ];
     else if (id === 'retry') fields = [
-      h(SettingsGroup, {key:'retry-policy',form,name:'retry-policy',label:t('Retry policy', '重试策略'),fields:[
-        {field:'errorCodes',kind:'multiline',label:t('Error codes', '错误码'),hint:t('One exact, case-sensitive identifier per line. Blank saves []; Reset removes the override after Save.', '每行填写一个精确标识符，区分大小写。留空保存 []；恢复继承值并保存后移除覆盖。'),format:(value: unknown)=>format('errorCodes',value),parse:(value: string | boolean)=>parse('errorCodes',String(value))},
-        {field:'providers',kind:'multiline',label:t('Provider routes', '提供方路由'),hint:t('One route per line, no whitespace. Blank saves [] (all routes). Never enter credentials.', '每行一个路由，不能包含空白。留空保存 []（所有路由）。请勿填写凭据。'),format:(value: unknown)=>format('providers',value),parse:(value: string | boolean)=>parse('providers',String(value))},
-        {field:'retryEmptyResponse',kind:'flag',label:t('Retry empty model responses', '重试模型空响应'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
-      ] satisfies GroupField[]}),
-      retryRefreshView && h(retryRefreshView, { key: 'retry-refresh', form, rowId: descriptor.rowId }),
-      retryEditor && h(retryEditor, { key: 'native-retry', form, runtime: liveRuntime?.modules?.[id], rowId: descriptor.rowId }),
+      group('retry-classification', t('Response classification', '响应分类'),
+        h(SettingsGroup, {key:'retry-policy',form,name:'retry-policy',label:t('Retry policy', '重试策略'),fields:[
+          {field:'errorCodes',kind:'multiline',label:t('Error codes', '错误码'),hint:t('One exact, case-sensitive identifier per line. Blank saves []; Reset removes the override after Save.', '每行填写一个精确标识符，区分大小写。留空保存 []；恢复继承值并保存后移除覆盖。'),format:(value: unknown)=>format('errorCodes',value),parse:(value: string | boolean)=>parse('errorCodes',String(value))},
+          {field:'providers',kind:'multiline',label:t('Provider routes', '提供方路由'),hint:t('One route per line, no whitespace. Blank saves [] (all routes). Never enter credentials.', '每行一个路由，不能包含空白。留空保存 []（所有路由）。请勿填写凭据。'),format:(value: unknown)=>format('providers',value),parse:(value: string | boolean)=>parse('providers',String(value))},
+          {field:'retryEmptyResponse',kind:'flag',label:t('Retry empty model responses', '重试模型空响应'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
+        ] satisfies GroupField[]})),
+      retryRefreshView && secondary('retry-refresh', t('Retry context strategy', '重试上下文策略'),
+        h(retryRefreshView, { key: 'retry-refresh', form, rowId: descriptor.rowId })),
+      retryEditor && secondary('native-retry', t('Native provider retry', '原生提供方重试'),
+        h(retryEditor, { key: 'native-retry', form, runtime: liveRuntime?.modules?.[id], rowId: descriptor.rowId })),
     ];
     else if (id === 'goalWait') fields = [
-      h(GoalDriverStatus, {key:'goal-status',runtime:liveRuntime?.modules?.goalWait}),
-      h(SettingsGroup, {key:'goal-policy',form,name:'goal-policy',label:t('Goal continuation strategy and wait policy', '目标续跑策略与等待政策'),hint:t('Save applies the strategy and dirty policy fields together. Native keeps official continuation; off stops automatic continuation. Disabling the module restores official native continuation.', '保存将同时提交策略和已编辑的政策字段。native 保留官方续跑；off 停止自动续跑。禁用模块则恢复官方原生续跑。'),fields:[
-        {field:'strategy',kind:'choice',label:t('Continuation strategy', '续跑策略'),choices:[
-          {value:'activation',label:t('Activation gate (native driver)', '激活门控（原生驱动）')},
-          {value:'replacement',label:t('Replacement (ported driver)', '替换（移植驱动）')},
-          {value:'native',label:t('Native continuation', '原生续跑')},
-          {value:'off',label:t('Off (no automatic continuation)', '关闭（无自动续跑）')},
-        ],format:(value: unknown)=>String(value ?? 'activation'),parse:(value: string | boolean)=>{
-          if (!['activation','replacement','native','off'].includes(String(value))) throw new Error('Choose a supported continuation strategy.');
-          return value;
-        }},
-        {field:'waitForJobs',kind:'flag',label:t('Wait for running and stopping jobs', '等待运行中及停止中的后台作业'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
-        {field:'waitForSubagents',kind:'flag',label:t('Wait for live subagent descendants', '等待仍在工作的后代子代理'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
-        {field:'stopOnCyberPolicy',kind:'flag',label:t('Block root goal on cyber-policy refusal', '根代理遇到网络安全策略拒绝时阻塞目标'),hint:t('Stops automatic continuation only for an identified terminal cyber_policy model refusal. Resume manually after addressing the cause.', '仅在确认模型最终以 cyber_policy 拒绝时停止自动续跑。处理原因后可手动恢复。'),format:(value: unknown)=>typeof value === 'boolean' ? value : false,parse:(value: string | boolean)=>Boolean(value)},
-        {field:'maxHoldMs',label:t('Maximum hold (milliseconds)', '最长等待时长（毫秒）'),hint:t('0 holds indefinitely. A new limit applies to the next hold. Does not change durable goal phase.', '0 表示无限期等待。新时长作用于下一次等待。不会更改持久化的目标阶段。'),format:(value: unknown)=>format('maxHoldMs',value ?? 0),parse:(value: string | boolean)=>parse('maxHoldMs',String(value))},
-      ] satisfies GroupField[]}),
-      h('p', {key:'activation-limitation'}, t('Activation limitation: repeated external disarm during an owned hold can be indistinguishable from the gate’s own disarm; release may rearm that goal. Use replacement to wait without changing activation. Reliable observed revocations still fail closed. The optional cyber-policy safety stop blocks the durable goal.', '激活门控的历史限制：已持有等待期间，外部重复撤销激活可能与门控自身的撤销无法区分；释放等待时可能重新激活该目标。可选择 replacement，在不改变激活状态的情况下等待。可靠观测到的撤权仍会安全拒绝续跑。可选的网络安全策略保护会阻塞持久化目标。')),
+      group('goal-policy', t('Continuation and waiting', '续跑与等待'),
+        h(SettingsGroup, {key:'goal-policy',form,name:'goal-policy',label:t('Goal continuation strategy and wait policy', '目标续跑策略与等待政策'),hint:t('Save applies the strategy and dirty policy fields together. Native keeps official continuation; off stops automatic continuation. Disabling the module restores official native continuation.', '保存将同时提交策略和已编辑的政策字段。native 保留官方续跑；off 停止自动续跑。禁用模块则恢复官方原生续跑。'),fields:[
+          {field:'strategy',kind:'choice',label:t('Continuation strategy', '续跑策略'),choices:[
+            {value:'activation',label:t('Activation gate (native driver)', '激活门控（原生驱动）')},
+            {value:'replacement',label:t('Replacement (ported driver)', '替换（移植驱动）')},
+            {value:'native',label:t('Native continuation', '原生续跑')},
+            {value:'off',label:t('Off (no automatic continuation)', '关闭（无自动续跑）')},
+          ],format:(value: unknown)=>String(value ?? 'activation'),parse:(value: string | boolean)=>{
+            if (!['activation','replacement','native','off'].includes(String(value))) throw new Error('Choose a supported continuation strategy.');
+            return value;
+          }},
+          {field:'waitForJobs',kind:'flag',label:t('Wait for running and stopping jobs', '等待运行中及停止中的后台作业'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
+          {field:'waitForSubagents',kind:'flag',label:t('Wait for live subagent descendants', '等待仍在工作的后代子代理'),format:(value: unknown)=>typeof value === 'boolean' ? value : true,parse:(value: string | boolean)=>Boolean(value)},
+          {field:'stopOnCyberPolicy',kind:'flag',label:t('Block root goal on cyber-policy refusal', '根代理遇到网络安全策略拒绝时阻塞目标'),hint:t('Stops automatic continuation only for an identified terminal cyber_policy model refusal. Resume manually after addressing the cause.', '仅在确认模型最终以 cyber_policy 拒绝时停止自动续跑。处理原因后可手动恢复。'),format:(value: unknown)=>typeof value === 'boolean' ? value : false,parse:(value: string | boolean)=>Boolean(value)},
+          {field:'maxHoldMs',label:t('Maximum hold (milliseconds)', '最长等待时长（毫秒）'),hint:t('0 holds indefinitely. A new limit applies to the next hold. Does not change durable goal phase.', '0 表示无限期等待。新时长作用于下一次等待。不会更改持久化的目标阶段。'),format:(value: unknown)=>format('maxHoldMs',value ?? 0),parse:(value: string | boolean)=>parse('maxHoldMs',String(value))},
+        ] satisfies GroupField[]}),
+        h('p', {key:'activation-limitation', className:'extras-note'}, t('Activation limitation: repeated external disarm during an owned hold can be indistinguishable from the gate’s own disarm; release may rearm that goal. Use replacement to wait without changing activation. Reliable observed revocations still fail closed. The optional cyber-policy safety stop blocks the durable goal.', '激活门控的历史限制：已持有等待期间，外部重复撤销激活可能与门控自身的撤销无法区分；释放等待时可能重新激活该目标。可选择 replacement，在不改变激活状态的情况下等待。可靠观测到的撤权仍会安全拒绝续跑。可选的网络安全策略保护会阻塞持久化目标。'))),
+      secondary('goal-status', t('Driver diagnostics', '驱动诊断'),
+        h(GoalDriverStatus, {key:'goal-status',runtime:liveRuntime?.modules?.goalWait})),
     ];
     else if (id === 'host-timezone') fields = [
-      h('h4', {key:'server-heading','data-host-timezone-server-heading':''},t('Server status','服务器状态')),
       h('p', {key:'reload-limit','data-host-timezone-reload':''}, t('Enabling or disabling requires a full page reload. Already-open pages are not confirmed protected by a saved switch or server readiness.', '启用或禁用后均需完整重新加载页面。已保存的开关或服务器就绪状态不代表已打开的页面受到保护。')),
-      h('p', {key:'scope'}, t('Only new automatic request time-zone reports and automatic schedule defaults use the DSH host zone. Explicit task rules, existing history, native clocks and tool environments stay unchanged.', '仅新增的自动请求时区上报与自动定时默认值使用 DSH 宿主时区；明确指定的任务规则、既有历史、原生时钟和工具环境保持不变。')),
-      h('p', {key:'adapter-status',role:'status','data-host-timezone-status':''}, capabilityText(t('Server artifact adapter', '服务器资源适配器'),hostDisabled ? {phase:'disabled'} : liveRuntime?.modules?.[id]?.capabilities?.hostTimezone,t)),
-      h('p', {key:'reload-status',role:'status','data-host-timezone-state':''}, t('Reload status: ', '重载状态：') + phaseText(hostDisabled ? 'disabled' : hostTimezone?.status === 'needs-full-reload' ? 'reload-required' : hostTimezone?.status ?? 'unavailable',t)),
-      hostTimezone?.timeZone && h('p', {key:'host-zone'}, t('DSH host time zone: ', 'DSH 宿主时区：') + hostTimezone.timeZone),
-      h('h4', {key:'page-heading','data-host-timezone-page-heading':''},t('Current page status','当前页面状态')),
-      hostTimezoneView ? h(hostTimezoneView,{key:'page-status'}) : h('p',{key:'page-status-unavailable',role:'status'},t('Current-page protection unavailable; server readiness alone is not proof. A full page reload is required.', '当前页面保护不可用；仅服务器就绪不能作为保护证明。需要完整重新加载页面。')),
+      group('server-status', t('Server status', '服务器状态'),
+        h('p', {key:'scope'}, t('Only new automatic request time-zone reports and automatic schedule defaults use the DSH host zone. Explicit task rules, existing history, native clocks and tool environments stay unchanged.', '仅新增的自动请求时区上报与自动定时默认值使用 DSH 宿主时区；明确指定的任务规则、既有历史、原生时钟和工具环境保持不变。')),
+        h('p', {key:'adapter-status',role:'status','data-host-timezone-status':''}, capabilityText(t('Server artifact adapter', '服务器资源适配器'),hostDisabled ? {phase:'disabled'} : liveRuntime?.modules?.[id]?.capabilities?.hostTimezone,t)),
+        h('p', {key:'reload-status',role:'status','data-host-timezone-state':''}, t('Reload status: ', '重载状态：') + phaseText(hostDisabled ? 'disabled' : hostTimezone?.status === 'needs-full-reload' ? 'reload-required' : hostTimezone?.status ?? 'unavailable',t)),
+        hostTimezone?.timeZone && h('p', {key:'host-zone'}, t('DSH host time zone: ', 'DSH 宿主时区：') + hostTimezone.timeZone)),
+      group('page-status', t('Current page status', '当前页面状态'),
+        hostTimezoneView ? h(hostTimezoneView,{key:'page-status'}) : h('p',{key:'page-status-unavailable',role:'status'},t('Current-page protection unavailable; server readiness alone is not proof. A full page reload is required.', '当前页面保护不可用；仅服务器就绪不能作为保护证明。需要完整重新加载页面。'))),
     ];
-    else fields = chimeEditor
-      ? [h(chimeEditor, { key: 'chime-editor', configForm: form })]
-      : [h('p', { key: 'chime-unavailable', role: 'status' }, t("The custom chime editor is unavailable in this distribution.", "此分发版本的提示音编辑器不可用。"))];
-    const group = (name: string, label: string, children: unknown[]) => h(CollapseGroup, { key: name, name, label }, ...children);
-    if (id === 'compact-context') fields = [
-      group('agent-tools', t('Agent tools', '代理工具'), fields.slice(0, 1)),
-      group('compaction-reasoning', t('Compaction reasoning', '压缩推理'), fields.slice(1, 2)),
-      group('guidance', t('Prompt guidance', '提示词引导'), fields.slice(2, 4)),
-      group('compact-timeouts', t('Compaction retries and timeouts', '压缩重试与超时'), fields.slice(5, 6)),
-      group('pressure', t('Context pressure', '上下文压力'), [fields[4], ...fields.slice(6)]),
-    ];
-    else if (id === 'model-policy') fields = [
-      group('workspace-models', t('Workspace model defaults', '工作区模型默认值'), fields.slice(0, 1)),
-      group('compaction-reasoning', t('Shared compaction reasoning', '共享压缩推理'), fields.slice(1)),
-    ];
-    else if (id === 'retry') fields = [
-      group('retry-classification', t('Response classification', '响应分类'), fields.slice(0, 1)),
-      ...(retryRefreshView ? [group('retry-refresh', t('Retry context strategy', '重试上下文策略'), fields.slice(1, 2))] : []),
-      ...(retryEditor ? [group('native-retry', t('Native provider retry', '原生提供方重试'), fields.slice(2))] : []),
-    ];
-    else fields = [group(id + '-settings', moduleLabel, fields)];
+    else fields = [group('chime-settings', t('Sound and notifications', '声音与通知'),
+      chimeEditor
+        ? h(chimeEditor, { key: 'chime-editor', configForm: form, embedded: true })
+        : h('p', { key: 'chime-unavailable', role: 'status' }, t("The custom chime editor is unavailable in this distribution.", "此分发版本的提示音编辑器不可用。")))];
     return h('section', { key: id, className: 'extras-module', 'data-module': id, 'data-expanded': collapse.expanded, 'aria-label': moduleLabel },
-      h('h3', null, h('button', collapse.buttonProps, moduleLabel)),
+      h('h3', null, h('button', collapse.buttonProps, moduleLabel,
+        id === 'chime' && chimeEditor && !collapse.expanded && h('span', { className: 'extras-edit-note', 'aria-hidden': true }, t('Edit inside', '展开编辑')))),
       // Chime retains its single custom editor switch; other module switches remain reachable when collapsed.
       (id !== 'chime' || !chimeEditor) && h(Switch, {form, field:'enabled', label:t('Enable ', '启用') + moduleLabel, fallback:defaultEnabled, header:true}),
       collapse.summary,
-      h('p', { 'data-saved-enable': '', role: 'status' }, preference),
-      h('p', { role: 'status' }, evidence
-        ? (liveRuntime ? t('Runtime: ', '运行状态：') : t('Recorded status (not live): ', '记录的状态（非实时）：')) + evidence
-        : t("Runtime status unavailable; saved configuration alone does not confirm activation.", "运行状态不可用；配置已保存并不代表功能已生效。")),
+      h('div', { className: 'extras-module-state' },
+        h('p', { 'data-saved-enable': '', role: 'status' }, preference),
+        h('p', { role: 'status', 'data-runtime': indicator }, evidence
+          ? runtimeLabel + evidence
+          : t("Runtime status unavailable; saved configuration alone does not confirm activation.", "运行状态不可用；配置已保存并不代表功能已生效。"))),
+      driverWarning && h('p', {role:'status'}, t('Continuation unavailable or using a fallback. Check Driver diagnostics.', '续跑暂不可用或已回退，请查看驱动诊断。')),
+      serverWarning && h('p', {role:'status'}, t('Server adapter not ready. Check Server status.', '服务端适配器尚未就绪，请查看服务器状态。')),
+      id === 'host-timezone' && !collapse.expanded && h('p', {className:'extras-note'}, t('Full page reload required after switching.', '更改开关后需完整刷新页面。')),
       snapshot.status !== 'ready' && h('p', { role: 'status' }, snapshot.status === 'loading' ? t("Loading configuration…", "正在加载配置…") : t("Configuration unavailable.", "配置不可用。")),
       snapshot.status === 'ready' && !snapshot.writable && h('p', { role: 'status' }, t("Read-only configuration.", "配置为只读。")),
       h('div', collapse.bodyProps, ...fields));
@@ -417,13 +432,13 @@ export function createSettingsView(
     return h(CollapseProvider, null, h('div', { 'data-extras-settings': '', 'data-package': descriptor.packageName },
       h('style', null, SETTINGS_CSS),
       h('h2', null, t("Extras settings", "Extras 设置")),
+      h(CollapseActions, { t }),
       upgrade && h('p', { role: 'status', 'data-extras-pending-upgrade': '' },
         t('Restart DSH to use the installed version.', '重启 DSH 后使用已安装的版本。'), ' ',
         t('Running: ', '运行版本：') + upgrade.runningVersion + ' · ' + t('Installed: ', '已安装版本：') + upgrade.installedVersion),
       h('p', { className: 'extras-layer-note' }, t(
         'Native module settings update the current profile unless an existing shared home override owns the row.',
         '原生模块设置会更新当前配置档；若此条目已有共享主目录覆盖，则更新该覆盖。')),
-      h(CollapseActions, { t }),
       h('div', { className: 'extras-module-list' },
         ...descriptor.moduleIds.map(id => h(ModuleSection, { key: id, root, id, runtime, liveRuntime: remote }))),
       report !== undefined && h('details', null, h('summary', null, t("Migration report", "迁移报告")), h('pre', null, reportText))));

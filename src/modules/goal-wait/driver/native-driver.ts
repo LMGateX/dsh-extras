@@ -1,6 +1,6 @@
 // Derived from @deepseek-ai/dsh-goal-round-driver historical published bundles
-// and the audited 0.4.0-alpha.1 artifact (byte-identical to 0.3.0-alpha.1)
-// published npm artifacts. Copyright (c) 2026 DeepSeek. MIT; see
+// and the audited 0.4.0-alpha.2 artifact (byte-identical to 0.4.0-alpha.1).
+// Copyright (c) 2026 DeepSeek. MIT; see
 // UPSTREAM-LICENSE.txt and provenance.json.
 import { isDeepStrictEqual } from 'node:util';
 import type { Context } from '@deepseek-ai/cordis';
@@ -34,7 +34,7 @@ export interface DriverBehavior {
 	readonly disarmsOnDisposedAbort: boolean;
 }
 /**
-* Exact 0.4.0-alpha.1 root-tree join. Ordinary members return false natively; the port
+* Exact 0.4.0-alpha.2 root-tree join. Ordinary members return false natively; the port
 * never substitutes an obsolete creator-subtree join or an all-resident hold.
 */
 interface ProgressingDescendants {

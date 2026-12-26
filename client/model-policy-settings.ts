@@ -105,7 +105,7 @@ export function createModelPolicySettingsView(React:any,catalog?:NativeModelCata
    draft.conflict&&h('p',{role:'alert'},t('Configuration changed. Discard the draft to load the accepted revision; newer edits will not be overwritten.','配置已更改。请丢弃草稿加载已接受的版本；不会覆盖较新的编辑。')),
    draft.error&&h('p',{role:'alert'},draft.error==='invalid'?t('Invalid policy. Use unique workspace IDs and nonempty exact provider/model IDs (at most 200 control-free characters).','策略无效。工作区 ID 必须唯一，精确供应商和模型 ID 不得为空（最多 200 个无控制字符）。'):t('Save failed or was refused. Check the connection, then discard to reload accepted settings.','保存失败或被拒绝。请检查连接，再丢弃草稿重新加载已接受的设置。')),
    h('div',{className:'extras-actions'},
-    h('button',{type:'button',disabled:disabled||!scopeValid||!draft.dirty||draft.conflict,onClick:()=>{if(scopeValid)void editor.save();}},t('Save model policy','保存模型策略')),
+    h('button',{type:'button',className:'extras-primary',disabled:disabled||!scopeValid||!draft.dirty||draft.conflict,onClick:()=>{if(scopeValid)void editor.save();}},t('Save model policy','保存模型策略')),
     h('button',{type:'button',disabled:draft.saving||!draft.dirty&&!draft.conflict,onClick:()=>editor.discard()},t('Discard model draft','丢弃模型草稿')),
     h('button',{type:'button',disabled:disabled||!scopeValid,onClick:()=>{if(scopeValid&&!disabled)editor.resetScope(activeScope);}},t('Reset scope to inherit (staged)','将范围重置为继承（暂存）'))));
  };

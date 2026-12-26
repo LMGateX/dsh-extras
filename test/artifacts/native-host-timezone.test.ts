@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.4.0-alpha.1';
+const nativeVersion = '0.4.0-alpha.2';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -103,6 +103,7 @@ async function unsupportedTarget(temp: string) {
 }
 
 async function fixture(t: TestContext, name: string, browserZone: string, mode: 'stock' | 'unsupported-bytes' | 'isolated-schedule' = 'stock') {
+  assert.equal(cliPackage.version, nativeVersion, 'the launcher must match the exact audited host');
   await mkdir(sandbox, { recursive: true });
   const temp = await mkdtemp(join(sandbox, 'htz-'));
   const profile = 'timezone-acceptance';
@@ -148,7 +149,6 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
   let host = await startHost('0', hostZone);
   const url = host.url;
   const clean = () => host.clean();
-  assert.equal(cliPackage.version, nativeVersion, 'the launcher is from the exact 0.4.0-alpha.1 package');
   assert.notEqual(new URL(url).port, '3080');
   browser = await chromium.launch({ executablePath: process.env.DSH_EXTRAS_CHROMIUM, headless: true, args: ['--no-sandbox'], env: env as Record<string, string> });
   const page = await browser.newPage({ timezoneId: browserZone }); page.setDefaultTimeout(10000);
@@ -293,6 +293,7 @@ test(version + ' provides seven synchronized archives including real host-timezo
   for (const name of ['dsh-extras', 'dsh-extras-compact-context', 'dsh-extras-model-policy', 'dsh-extras-retry', 'dsh-extras-chime', 'dsh-extras-goal-wait', 'dsh-extras-host-timezone']) {
     const { stdout } = await run('tar', ['-xOf', join(artifacts, name + '-' + version + '.tgz'), 'package/package.json']);
     const manifest = JSON.parse(stdout); assert.equal(manifest.name, name); assert.equal(manifest.version, version);
+    assert.equal(manifest.engines.dsh, nativeVersion, name + ': exact native version required');
   }
 });
 
@@ -313,6 +314,7 @@ for (const [name, browserZone] of [['dsh-extras', 'America/New_York'], ['dsh-ext
     await section.locator('input[type=checkbox]').first().click();
     await expect.poll(async () => (await f.status()).modules['host-timezone'].enabled).toBe(true);
     await expect.poll(async () => (await f.status()).modules['host-timezone'].details?.hostTimezone?.status).toBe('needs-full-reload');
+    assert.equal((await f.status()).modules['host-timezone'].details.hostTimezone.adapterVersion, nativeVersion);
     // Saving affects newly served pages, not this already loaded native sampler.
     await promptWire(f, browserZone);
     await f.reload();

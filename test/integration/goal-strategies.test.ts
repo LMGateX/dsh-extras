@@ -532,7 +532,7 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   const state = await until(() => goalWait.runtimeStatus(f.fiber.ctx), value => value.capabilities.continuation.phase !== 'unavailable' || !!value.details.goalWait.fallback, 'replacement mount')
   assert.equal(state.details.goalWait.mounted, 'replacement-port', JSON.stringify(state))
   assert.deepEqual(state.details.goalWait.host, {
-    distribution: '0.4.0-alpha.1', cordis: '4.2.2-alpha.3',
+    distribution: '0.4.0-alpha.2', cordis: '4.2.2-alpha.4',
     driverSha256: '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c',
   })
   const handle = await runtime.createAgent({ sessionId: 'parity-goal-port' })
@@ -599,7 +599,45 @@ for (const driver of ['native', 'replacement']) test(`a cold Session with no mes
   } finally { done.resolve({ status: 'killed' }); await reopened.dispose() }
 })
 
-for (const strategy of ['native', 'replacement']) test(`0.4.0-alpha.1 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
+test('a first-step subagent fork inherits the open turn but holds only its live parent goal', { timeout: 15000 }, async t => {
+  const f = await createGoalRuntime(t, { subagents: true, config: { strategy: 'activation', waitForJobs: false } })
+  await until(f.status, state => state.capabilities.continuation.phase === 'active', 'activation owner')
+  const root = await f.createAgent({ sessionId: 'first-step-root', adapter: { failures: 0 } })
+  const childId = 'first-step-fork'
+  const rootStepping = Promise.withResolvers<void>(), releaseRoot = Promise.withResolvers<void>()
+  const childStepping = Promise.withResolvers<any>(), releaseChild = Promise.withResolvers<void>()
+  const off = f.ctx.on('agent/request-finish', async ({ agent }: any, next: () => Promise<any>) => {
+    if (agent === root.agent) { rootStepping.resolve(); await releaseRoot.promise }
+    if (agent.id === childId) { childStepping.resolve(agent); await releaseChild.promise }
+    return next()
+  })
+  let fork: Awaited<ReturnType<typeof startChild>> | undefined
+  try {
+    root.agent.followup(llm.createUserMessage({ content: [{ type: 'text', text: 'parent turn' }], source: { kind: 'user' } }))
+    await rootStepping.promise
+    const cut = root.agent.session.snapshotEvents().find((event: any) => event.type === 'step/start').seq
+    f.runtime.registerMock('first-step-fork-route', { failures: 0 })
+    fork = await startChild(f.ctx, { provider: 'fork', childId, label: 'first-step fork', signal: new AbortController().signal,
+      request: { parent: root.agent, prompt: [{ type: 'text', text: 'child work' }], agentOptions: { provider: 'first-step-fork-route', model: 'integration-model' } } })
+    const child = await childStepping.promise
+    assert.equal(child.session.inheritedEventCount, cut)
+    const inherited = child.session.snapshotEvents().slice(0, cut)
+    assert.ok(inherited.some((event: any) => event.type === 'turn/start' && !child.session.isOwnSeq(event.seq)))
+    assert.equal(f.ctx.subagents.rootOf(child), root.agent)
+    const goal = f.ctx.goals.create(root.agent, { objective: 'wait for the fork', maxGoalRounds: 1 })
+    releaseRoot.resolve()
+    await root.agent.whenIdle()
+    assert.deepEqual(f.ctx.goals.get(root.agent), { ...goal, activation: 'disarmed' })
+    assert.equal(root.state.requests.length, 1)
+    releaseChild.resolve()
+    await fork.result
+    await until(() => root.state.requests.length, count => count === 2, 'one goal round after fork disposal')
+    await root.agent.whenIdle()
+    assert.equal(f.ctx.goals.get(root.agent).roundsStarted, 1)
+  } finally { releaseRoot.resolve(); releaseChild.resolve(); off(); await fork?.dispose() }
+})
+
+for (const strategy of ['native', 'replacement']) test(`0.4.0-alpha.2 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', strategy+' tree owner')
   const root = await f.createAgent({ sessionId: 'tree-root-'+strategy, route: 'tree-root-route-'+strategy })

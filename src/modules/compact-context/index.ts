@@ -106,7 +106,10 @@ function isSurfaceChanged(error: unknown): boolean {
 function isDeterministicFailure(error: unknown): boolean {
   const code = error !== null && typeof error === 'object' ? (error as { code?: unknown }).code : undefined;
   if (typeof code === 'string') {
+    // Basic already tried to fit the summary within this transaction.
     if (code === 'MAX_TOKENS'
+      || code === 'COMPACTION_SUMMARY_TOO_LARGE'
+      || code === 'CONTEXT_WINDOW_EXCEEDED'
       || code === 'CONTENT_REFUSED'
       || code === 'UNSUPPORTED_CONTENT'
       || code === 'UNSUPPORTED_REASONING_EFFORT'
@@ -129,7 +132,10 @@ function isDeterministicFailure(error: unknown): boolean {
     || lower.includes('not a balanced boundary')
     || lower.includes('no provider/model available')
     || lower.includes('no context capacity')
+    || lower.startsWith('basiccompactionconfig:')
     || lower.includes('leaving no pressure budget')
+    || lower.includes('leaving no message budget for retainratio')
+    || lower.includes('fewer than minsummarytokens')
     || lower.includes('compaction still above threshold')
     || lower.includes('compaction already in progress')
     || lower.includes('unmatched compaction')
@@ -198,7 +204,7 @@ function describeError(error: unknown): string {
   if (message.includes('not smaller than the shadowed content')) return 'a summary would not be smaller than the selected history; continue without compacting';
   if (message.includes('no provider/model available')) return 'no model route is available for summarization';
   if (message.includes('no context capacity')) return 'the compaction backend has no context capacity for the current route; check compaction-basic model configuration';
-  if (message.includes('leaving no pressure budget')) return 'the compaction backend reserves more output/headroom than the context window allows; check compaction-basic model configuration';
+  if (message.includes('leaving no pressure budget')) return 'the compaction backend headroom exhausts the context window; check compaction-basic model configuration';
   if (message.includes('compaction still above threshold')) return 'the native policy could not bring pressure below its threshold; continue with smaller steps or adjust the deployment compaction policy';
   if (message.includes('compaction already in progress')) return 'compaction is already running; try again after the current step';
   return `compaction failed: ${message}`;
