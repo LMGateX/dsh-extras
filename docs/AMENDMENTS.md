@@ -2,6 +2,12 @@
 
 Changes must cite the observed host/source constraint, explain the trade-off, and state the changed acceptance evidence. Scope cannot be silently reduced.
 
+## 2026-12-26 — Extras 0.16.0: exact DSH 0.4.0-alpha.2 and settings hierarchy
+
+The [official tag](https://github.com/deepseek-ai/deepseek-harness/tree/22f5e5ba5fe4990824a6d5101e75d752763d9ac0) and npm CLI identify 0.4.0-alpha.2, excluded by the previous exact engine. Requalify all seven distributions on this exact host and its Cordis graph; audit runtime identities and shipped bytes, retain unknown-host refusal. Follow [Basic pressure](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/docs/upgrade-guide/v0.4.0-alpha.1/compaction-pressure-trigger/guide.zh.md): no output-cap subtraction for pressure, validate room for native summaries, reserve output only for proportional verbatim retention. Preserve host ownership of compaction, pruning and retries. Check scoped PTC, Agent creation and fork boundaries against the actual tag, not only guide directory names.
+
+Make module state, section hierarchy and editing actions easier to scan in combined and standalone settings. Preserve keyboard/focus, translations, narrow/light/dark layouts, independent drafts, native saves, migration and ownership semantics and defaults. Require focused regression tests, independent review, packed real browser and native verification, clean rebuild and prior archive upgrade with stopped owners; test same-host retirement separately without a version exemption. Push main and an annotated tag, publish seven verified archives and SHA256SUMS on GitHub, verify remote bytes, then fast-forward local main. No Actions, npm publish, live profile installation or live GUI access.
+
 No amendments at the original specification freeze. Later approved amendments follow.
 
 ## 2026-12-23 — Extras 0.15.0: exact DSH 0.4.0-alpha.1

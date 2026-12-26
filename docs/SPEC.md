@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.16.0 apply the [exact DSH 0.4.0-alpha.2 and settings contract](AMENDMENTS.md) before earlier, still applicable gates.
+
 For Extras 0.15.0 apply the [exact DSH 0.4.0-alpha.1 amendment](AMENDMENTS.md).
 
 For 0.14.0 apply the [plugin-only elastic compute contract](ELASTIC_0140.md) on stock rc.4.

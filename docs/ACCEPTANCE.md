@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For 0.16.0 use [exact DSH 0.4.0-alpha.2](AMENDMENTS.md): verify pressure and summary-room parity, UI-2/3 on the revised forms, E1–E4, packed native and browser suites, both migration modes across the stopped 0.15.0 host transition and same-host generation handling, reproducibility and remote checksums.
+
 For 0.15.0 apply the [exact 0.4.0-alpha.1 amendment](AMENDMENTS.md), retain E1–E4 and verify the previous published combined archive across a stopped-host transition as well as same-host generation handling.
 
 For 0.14.0 execute [E1–E4](ELASTIC_0140.md) on the exact rc.4 host. Require real packed compute replies on a multicore test host and test the local path under a constrained budget. No DSH or Agent scheduler changes.
