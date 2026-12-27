@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For 0.16.1 apply the [exact DSH 0.4.0-rc.1 amendment](AMENDMENTS.md). Verify native same-route summary effort and explicit Extras rules, prior-version refusal, all seven packages on the published RC, E1–E4, native/browser suites, both migration modes across a stopped 0.16.0 transition and same-host retirement, clean rebuild and remote checksums.
+
 For 0.16.0 use [exact DSH 0.4.0-alpha.2](AMENDMENTS.md): verify pressure and summary-room parity, UI-2/3 on the revised forms, E1–E4, packed native and browser suites, both migration modes across the stopped 0.15.0 host transition and same-host generation handling, reproducibility and remote checksums.
 
 For 0.15.0 apply the [exact 0.4.0-alpha.1 amendment](AMENDMENTS.md), retain E1–E4 and verify the previous published combined archive across a stopped-host transition as well as same-host generation handling.

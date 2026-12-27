@@ -4,6 +4,14 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-27 — Extras 0.16.1: exact DSH 0.4.0-rc.1
+
+The [release tag](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) and published CLI require requalification: the previous exact engine excludes this RC. Target only 0.4.0-rc.1 across the combined package and six splits, including the actual npm Cordis 4.3.0 and Loader / Include 1.3.0 graph. Verify the shipped Goal driver and Web resources independently of source tags; reject previous, unknown, changed or foreign owners.
+
+Unlike alpha.2, [Basic](https://github.com/deepseek-ai/deepseek-harness/blob/a27af8b2726eccfcbdbffc1c79b5100248bb81bc/packages/compaction/compaction-basic/src/summarizer.ts) now carries a supported reasoning effort from the latest routed header to a same-route summary. Verify this native behavior with Extras off or unmatched, and distinguish it from explicit fixed and cross-route inherit rules at the adapter. Preserve native validation, policy defaults, migration, ownership, and all applicable acceptance gates.
+
+Require independent review, isolated native and packed browser tests, stopped-host upgrade from verified 0.16.0 / alpha.2, separate same-host generation checks, and a reproducible clean build. Push main and an annotated tag, publish seven archives and SHA256SUMS on GitHub, verify downloaded bytes and fast-forward local main. No live profile or GUI operations, exemptions, Actions or npm publication.
+
 ## 2026-12-26 — Extras 0.16.0: exact DSH 0.4.0-alpha.2 and settings hierarchy
 
 The [official tag](https://github.com/deepseek-ai/deepseek-harness/tree/22f5e5ba5fe4990824a6d5101e75d752763d9ac0) and npm CLI identify 0.4.0-alpha.2, excluded by the previous exact engine. Requalify all seven distributions on this exact host and its Cordis graph; audit runtime identities and shipped bytes, retain unknown-host refusal. Follow [Basic pressure](https://github.com/deepseek-ai/deepseek-harness/blob/22f5e5ba5fe4990824a6d5101e75d752763d9ac0/docs/upgrade-guide/v0.4.0-alpha.1/compaction-pressure-trigger/guide.zh.md): no output-cap subtraction for pressure, validate room for native summaries, reserve output only for proportional verbatim retention. Preserve host ownership of compaction, pruning and retries. Check scoped PTC, Agent creation and fork boundaries against the actual tag, not only guide directory names.
