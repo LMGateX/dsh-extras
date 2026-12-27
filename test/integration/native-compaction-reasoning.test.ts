@@ -1,4 +1,4 @@
-/** Native 0.4.0-alpha.2 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.4.0-rc.1 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -61,7 +61,7 @@ class CaptureAdapter extends llm.LlmAdapter {
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.4.0-alpha.2');
+  assert.equal(runtimeVersion, '0.4.0-rc.1');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -490,10 +490,12 @@ test('native summary inheritance treats latest headers as complete snapshots and
   assert.equal(f.summaries()[0].reasoningEffort, undefined, 'no old snapshot, pending choice, options or broader-rule fallback');
 });
 
-test('native /compact remains operational after policy disable and root module disable', async t => {
-  const f = await fixture(t, { loader: true });
-  async function compact(expected: string | undefined) {
+test('native /compact resumes same-route effort after policy disable and root module disable', async t => {
+  const fixed = { enabled: true, rules: [{ scope: 'all', mode: 'fixed', effort: 'high' }] };
+  const f = await fixture(t, { loader: true, plugin: { compactionReasoning: fixed } });
+  async function compact(expected: string) {
     await runTurn(f.turns, history); await runTurn(f.turns, history);
+    assert.equal(f.agent.session.requestHeader().config.reasoningEffort, 'low');
     const before = f.adapter.calls.length;
     const summaries = f.summaries().length;
     const seq = f.events().at(-1).seq;
@@ -505,14 +507,31 @@ test('native /compact remains operational after policy disable and root module d
     assert.equal(f.summaries().length - summaries, 1);
     assert.equal(f.summaries().at(-1).reasoningEffort, expected);
   }
-  await compact('low');
-  const off = { ...f.initial, modules: { 'compact-context': { enabled: true, compactTool: false, compactionReasoning: { enabled: false, rules: inherit.rules } } } };
+  await compact('high');
+  const off = { ...f.initial, modules: { 'compact-context': { enabled: true, compactTool: false, compactionReasoning: { ...fixed, enabled: false } } } };
   await f.loader!.update(off);
-  await compact(undefined);
+  await compact('low');
   await f.loader!.update({ ...off, modules: { 'compact-context': { ...off.modules['compact-context'], enabled: false } } });
   assert.equal(f.loader!.status().modules['compact-context'].phase, 'disabled');
-  await compact(undefined);
+  await compact('low');
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
+});
+
+for (const [model, effort, expected] of [
+  ['large-model', 'high', 'high'],
+  ['large-model', 'unadvertised', undefined],
+  ['other-model', 'high', undefined],
+] as const) test(`unmatched policy preserves Basic summary effort for ${model} / ${effort}`, async t => {
+  const f = await fixture(t, { plugin: { compactionReasoning: { enabled: true, rules: [] } } });
+  await runTurn(f.turns, history); await runTurn(f.turns, history);
+  const original = f.agent.session.requestHeader();
+  f.agent.session.append('request/header', { header: { ...original, config: { ...original.config, model, reasoningEffort: effort } }, reason: 'change' });
+  const seq = f.events().at(-1).seq;
+  const generation = f.agent.session.surface.replaceGeneration;
+  const result = await f.ctx.commands.execute(f.agent, '/compact', [], signal());
+  assert.equal(result.result.kind, 'success');
+  assertTransaction(f, seq, generation);
+  assert.deepEqual(f.summaries().map(call => [call.model, call.reasoningEffort]), [['large-model', expected]]);
 });
 
 for (const code of ['COMPACTION_SUMMARY_TOO_LARGE', 'CONTEXT_WINDOW_EXCEEDED'] as const) {

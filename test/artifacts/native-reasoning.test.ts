@@ -49,7 +49,10 @@ test('packed ' + packageName + ' policy changes native summary effort with agent
   }
   ctx.llm.registerAdapter(['packed-policy-route'], new PackedAdapter());
   await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
-  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { auto: false, quoteTokens: 0, headroomTokens: 0, maxTokens: 100, minSummaryTokens: 100 }).await();
+  // Basic now inherits on the same route. A different model makes Extras inheritance observable.
+  const summaryModel = mode === 'inherit' ? 'packed-summary' : 'packed-model';
+  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { auto: false, quoteTokens: 0, headroomTokens: 0, maxTokens: 100, minSummaryTokens: 100,
+    summarizationProvider: 'packed-policy-route', summarizationModel: summaryModel }).await();
   const moduleId = packageName === 'dsh-extras-model-policy' ? 'model-policy' : 'compact-context';
   const policy = {enabled:true,rules:[mode === 'fixed' ? {scope:'all',mode,effort:'high'} : {scope:'all',mode}]};
   const d: Distribution = { name: packageName, moduleIds: [moduleId], modulePlugins: {} };
@@ -83,6 +86,7 @@ test('packed ' + packageName + ' policy changes native summary effort with agent
   assert.ok(handle.agent.session.surface.replaceGeneration > before);
   const summaries = calls.filter(call => call.purpose === 'compaction');
   assert.equal(summaries.length, 1);
+  assert.equal(summaries[0].model, summaryModel);
   assert.equal(summaries[0].reasoningEffort, expected);
   assert.equal(summaryEnvelopes.length, 1);
   assert.equal(summaries[0].signal, summaryEnvelopes[0].signal, 'preserve the native stream envelope signal; the engine may already compose cancellation');

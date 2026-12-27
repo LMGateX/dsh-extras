@@ -70,7 +70,7 @@ test('actual clean npm graph accepts read-only reruns and borrowed whole graphs 
     }
     const before = await snapshot(paths);
     const direct = accepted(invoke(root));
-    assert.equal(direct.nativeVersion, '0.4.0-alpha.2'); assert.equal(direct.cordisVersion, '4.2.2-alpha.4'); assert.equal(direct.driverSha256, driverHash);
+    assert.equal(direct.nativeVersion, '0.4.0-rc.1'); assert.equal(direct.cordisVersion, '4.3.0'); assert.equal(direct.driverSha256, driverHash);
     assert.equal(direct.owner, owner); assert.equal(direct.anchor, join(modules, '@deepseek-ai/dsh/package.json'));
     assert.deepEqual(accepted(invoke(root)), direct);
     await borrow(cwd);
@@ -126,6 +126,10 @@ test('copied published metadata refuses wrong versions, missing entries, unknown
       ['dsh-goal-round-driver', '0.3.0-rc.1'],
       ['dsh-goal-round-driver', '0.3.0-rc.2'],
       ['dsh-goal-round-driver', '0.3.0-rc.3'],
+      ['dsh-goal-round-driver', '0.4.0-alpha.2'],
+      ['cordis', '4.2.2-alpha.4'],
+      ['cordis-plugin-loader', '1.2.2-alpha.4'],
+      ['cordis-plugin-include', '1.2.2-alpha.4'],
       ['cordis', '4.2.0-alpha.4'],
       ['cordis', '4.2.0'],
       ['cordis-plugin-loader', '1.2.0-alpha.4'],

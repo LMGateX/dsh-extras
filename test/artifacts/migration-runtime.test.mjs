@@ -72,7 +72,7 @@ async function consumer() {
     // A consumer-visible package must never replace the explicit host's Cordis.
     const shadow=join(process.cwd(),'node_modules','@deepseek-ai','cordis');
     await mkdir(shadow,{recursive:true});
-    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.2.2-alpha.4',type:'module',exports:'./index.js'}));
+    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.3.0',type:'module',exports:'./index.js'}));
     await writeFile(join(shadow,'index.js'),"throw new Error('consumer shadow Cordis must not execute');");
     assert.equal(local.resolve('@deepseek-ai/cordis'),join(shadow,'index.js'));
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:true});
@@ -93,8 +93,8 @@ async function consumer() {
     for(const [kind,version] of Object.entries({
       missing:null, 'unsupported-version':'99.0.0', 'prior-cordis':'4.2.0-alpha.2',
       'prior-cordis-alpha.3':'4.2.0-alpha.3', 'prior-cordis-alpha.4':'4.2.0-alpha.4',
-      'prior-cordis-421':'4.2.1', 'prior-cordis-422-alpha.3':'4.2.2-alpha.3',
-      'unsupported-root':'4.2.2-alpha.4', 'unsupported-isolate':'4.2.2-alpha.4', 'foreign-context':'4.2.2-alpha.4',
+      'prior-cordis-421':'4.2.1', 'prior-cordis-422-alpha.3':'4.2.2-alpha.3', 'prior-cordis-422-alpha.4':'4.2.2-alpha.4',
+      'unsupported-root':'4.3.0', 'unsupported-isolate':'4.3.0', 'foreign-context':'4.3.0',
     })) {
       const out=join(process.cwd(),'anchors',kind); await mkdir(out,{recursive:true});
       const fakeAnchor=join(out,'package.json'); await writeFile(fakeAnchor,JSON.stringify({name:'incompatible-host',type:'module'}));
@@ -119,10 +119,10 @@ async function consumer() {
       'driver-version':'99.0.0', 'driver-previous-rc':'0.2.2-rc.4', 'driver-previous-alpha':'0.2.3-alpha.3',
       'driver-previous-alpha.4':'0.2.3-alpha.4', 'driver-previous-030-alpha.1':'0.3.0-alpha.1',
       'driver-previous-030-rc.1':'0.3.0-rc.1', 'driver-previous-030-rc.4':'0.3.0-rc.4',
-      'driver-previous-040-alpha.1':'0.4.0-alpha.1', 'driver-bytes':'0.4.0-alpha.2',
+      'driver-previous-040-alpha.1':'0.4.0-alpha.1', 'driver-previous-040-alpha.2':'0.4.0-alpha.2', 'driver-bytes':'0.4.0-rc.1',
       'loader-version':'99.0.0', 'loader-prior':'1.2.0-alpha.2', 'loader-prior-alpha.3':'1.2.0-alpha.3',
       'loader-prior-alpha.4':'1.2.0-alpha.4', 'loader-prior-121':'1.2.1', 'loader-prior-122-alpha.3':'1.2.2-alpha.3',
-      'loader-missing':null, 'loader-foreign':'1.2.2-alpha.4',
+      'loader-prior-122-alpha.4':'1.2.2-alpha.4', 'loader-missing':null, 'loader-foreign':'1.3.0',
     })) {
       const out=join(process.cwd(),'anchors',kind), scope=join(out,'node_modules','@deepseek-ai');
       await mkdir(scope,{recursive:true});

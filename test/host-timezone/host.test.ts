@@ -10,7 +10,7 @@ import { dirname, join } from 'node:path';
 import * as hostTimezone from '../../src/modules/host-timezone/index.ts';
 
 const require = createRequire(import.meta.url);
-const nativeVersion = '0.4.0-alpha.2';
+const nativeVersion = '0.4.0-rc.1';
 const ids = ['@deepseek-ai/dsh-api-session-controller', '@deepseek-ai/dsh-client-ui-schedule'];
 const protectedBootRefusal = {
   name: 'AggregateError',
@@ -268,7 +268,7 @@ test('owned resource paths reject unknown epochs, query zone selectors, wrong me
 });
 
 test('a different graph release revokes boot and proof despite identical native target bytes', async t => {
-  for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.3', '0.4.0-alpha.2-custom', 'next-unknown']) {
+  for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.2', '0.4.0-alpha.3', '0.4.0-rc.1-custom', 'next-unknown']) {
     const f = await fixture(t);
     const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
     assert.equal((await f.request(page.proofUrl)).status, 204);
@@ -354,7 +354,7 @@ test('target rebuild and remove/readd rotate source nonces even with the same na
   f.graph.rev = 'graph-config-update';
   Object.assign(f.graph.entries[0]!, { config: { preference: 'changed' } });
   f.graphChanged();
-  assert.equal(page().epoch, first.epoch, '0.4.0-alpha.2 config-only graph publication does not rotate a target source');
+  assert.equal(page().epoch, first.epoch, '0.4.0-rc.1 config-only graph publication does not rotate a target source');
   assert.equal((await f.request(first.proofUrl)).status, 204);
   f.rebuilt(ids[0]!);
   assert.notEqual((await f.request(first.proofUrl)).status,204,'same-revision target rebuild must revoke the prior source nonce');
@@ -593,7 +593,7 @@ for (const id of ids) test('proof revalidates bytes and versions on disk for ' +
   await writeFile(path,f.sources.get(id)+'\n// changed bytes\n');
   assert.equal((await f.request(page.proofUrl)).status,503);
   await writeFile(path,f.sources.get(id)!);
-  await writeFile(manifest,JSON.stringify({name:id,version:'0.4.0-alpha.1'}));
+  await writeFile(manifest,JSON.stringify({name:id,version:'0.4.0-alpha.2'}));
   assert.equal((await f.request(page.proofUrl)).status,503);
   await writeFile(manifest,JSON.stringify({name:id,version:'0.2.2-rc.3'}));
   assert.equal((await f.request(page.proofUrl)).status,503);
@@ -607,7 +607,7 @@ test('unsupported native lifecycle seam refuses serving rather than retaining un
   assert.equal(f.routes.has('/extras/host-timezone'),false);
 });
 
-for (const phase of ['mount', 'proof'] as const) for (const version of ['0.4.0-alpha.1', '0.2.2-rc.99']) test(`connection package pin rejects ${version} with current RPC bytes at ${phase}`, async t => {
+for (const phase of ['mount', 'proof'] as const) for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.2', '0.2.2-rc.99']) test(`connection package pin rejects ${version} with current RPC bytes at ${phase}`, async t => {
   const root=await mkdtemp(join(tmpdir(),'host-zone-connection-pin-'));
   assert.equal(dirname(root),tmpdir());
   t.after(()=>rm(root,{recursive:true,force:true}));

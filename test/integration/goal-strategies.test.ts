@@ -532,7 +532,7 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   const state = await until(() => goalWait.runtimeStatus(f.fiber.ctx), value => value.capabilities.continuation.phase !== 'unavailable' || !!value.details.goalWait.fallback, 'replacement mount')
   assert.equal(state.details.goalWait.mounted, 'replacement-port', JSON.stringify(state))
   assert.deepEqual(state.details.goalWait.host, {
-    distribution: '0.4.0-alpha.2', cordis: '4.2.2-alpha.4',
+    distribution: '0.4.0-rc.1', cordis: '4.3.0',
     driverSha256: '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c',
   })
   const handle = await runtime.createAgent({ sessionId: 'parity-goal-port' })
@@ -637,7 +637,7 @@ test('a first-step subagent fork inherits the open turn but holds only its live 
   } finally { releaseRoot.resolve(); releaseChild.resolve(); off(); await fork?.dispose() }
 })
 
-for (const strategy of ['native', 'replacement']) test(`0.4.0-alpha.2 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
+for (const strategy of ['native', 'replacement']) test(`0.4.0-rc.1 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', strategy+' tree owner')
   const root = await f.createAgent({ sessionId: 'tree-root-'+strategy, route: 'tree-root-route-'+strategy })
