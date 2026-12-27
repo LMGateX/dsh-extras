@@ -18,6 +18,9 @@ const signal = () => new AbortController().signal;
 const history = 'Synthetic project history, decisions and implementation details. '.repeat(1200);
 const nativePolicy = { auto: false, thresholdRatio: 0.6, headroomTokens: 0, retainTokens: 0, maxTokens: 100, retainTail: true, maxOverflowRetries: 1 };
 const inherit = { enabled: true, rules: [{ scope: 'all', mode: 'inherit' }] };
+const fixedHigh = { enabled: true, rules: [{ scope: 'all', mode: 'fixed', effort: 'high' }] };
+// RC Basic inherits on matching routes. Cross-model inheritance proves Extras ran.
+const summaryRoute = { summarizationProvider: 'synthetic-native', summarizationModel: 'summary-model' };
 
 class CaptureAdapter extends llm.LlmAdapter {
   calls: any[] = [];
@@ -272,7 +275,7 @@ test('native quote policy ignores retained-tail tokens and embeds recent dialogu
 });
 
 test('native /compact applies inherited reasoning with compactTool=false', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { native: summaryRoute });
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   assert.deepEqual(compactContext.resolveConfig({ compactionReasoning: inherit }).compactionReasoning, inherit);
@@ -293,12 +296,13 @@ test('native /compact applies inherited reasoning with compactTool=false', async
   assert.equal(result.result.sourceEventSeq, transaction.summary.seq);
   assert.equal(f.adapter.calls.length - calls, 1);
   assert.equal(f.summaries().length, 1);
+  assert.equal(f.summaries()[0].model, summaryRoute.summarizationModel);
   assert.equal(f.summaries()[0].reasoningEffort, 'low');
 });
 
 test('native automatic pressure applies policy with compactTool=false and leaves LOOP effort unchanged', async t => {
   const f = await fixture(t, { pruner: true, native: { auto: true }, windows: { 'large-model': 10000 },
-    plugin: { compactionReasoning: { enabled: true, rules: [{ scope: 'all', mode: 'fixed', effort: 'high' }] } } });
+    plugin: { compactionReasoning: fixedHigh } });
   const prune = t.mock.method(f.ctx.toolResultPruner, 'pruneSession');
   await runTurn(f.turns, history);
   assert.equal(f.summaries().length, 0, 'the first pre-step has no durable request header');
@@ -317,7 +321,7 @@ test('native automatic pressure applies policy with compactTool=false and leaves
 });
 
 test('native overflow recovery applies inherited reasoning with compactTool=false and retries once', async t => {
-  const f = await fixture(t, { pruner: true, native: { auto: true } });
+  const f = await fixture(t, { pruner: true, native: { auto: true, ...summaryRoute } });
   const prune = t.mock.method(f.ctx.toolResultPruner, 'pruneSession');
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   assert.ok(f.ctx.tokenMeter.measure(f.agent.session).totalTokens < 600000, 'pressure must not steal overflow coverage');
@@ -331,6 +335,7 @@ test('native overflow recovery applies inherited reasoning with compactTool=fals
   assert.equal(f.ctx.tools.get('compact_context', f.agent), undefined);
   const calls = f.adapter.calls.slice(before);
   assert.deepEqual(calls.map(call => call.purpose === 'compaction'), [false, true, false]);
+  assert.equal(calls[1].model, summaryRoute.summarizationModel);
   assert.ok(calls.every(call => call.reasoningEffort === 'low'));
   assert.equal(f.summaries().length, 1);
   const assistant = f.events().filter((event: any) => event.type === 'assistant/message').at(-1);
@@ -361,11 +366,13 @@ test('native summary route uses the last answer while inheritance uses the lates
   assert.equal(f.agent.session.requestHeader().config.provider, 'synthetic-new-route');
 });
 
-test('native model switch summarizes the old answered route and durable effort before committing the new header', async t => {
-  const f = await fixture(t, { native: { auto: true }, windows: { 'small-model': 10000 } });
+for (const [policy, expected] of [[inherit, 'low'], [fixedHigh, 'high']] as const)
+test(`native model switch summarizes the old route with ${policy.rules[0]!.mode} before committing the new header`, async t => {
+  const f = await fixture(t, { native: { auto: true }, windows: { 'small-model': 10000 }, plugin: { compactionReasoning: policy } });
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   assert.equal(f.summaries().length, 0);
   const oldHeader = f.agent.session.requestHeader();
+  assert.equal(oldHeader.config.reasoningEffort, 'low');
   assert.ok(f.ctx.tokenMeter.measure(f.agent.session, { ...oldHeader, config: { ...oldHeader.config, model: 'small-model' } }).totalTokens > 6000);
   const seq = f.events().at(-1).seq;
   const generation = f.agent.session.surface.replaceGeneration;
@@ -376,7 +383,7 @@ test('native model switch summarizes the old answered route and durable effort b
   const transaction = assertTransaction(f, seq, generation);
   const calls = f.adapter.calls.slice(before);
   assert.deepEqual(calls.map(call => [call.purpose === 'compaction', call.model, call.reasoningEffort]),
-    [[true, 'large-model', 'low'], [false, 'small-model', 'high']]);
+    [[true, 'large-model', expected], [false, 'small-model', 'high']]);
   const header = f.events().find((event: any) => event.seq > seq && event.type === 'request/header' && event.data.header.config.model === 'small-model');
   assert.ok(header.seq > transaction.end.seq);
   assert.equal(f.agent.session.requestHeader().config.reasoningEffort, 'high');
@@ -384,7 +391,7 @@ test('native model switch summarizes the old answered route and durable effort b
 });
 
 test('agent compact_context tool uses native retained region transaction through the ordinary executor', async t => {
-  const f = await fixture(t, { native: { retainTokens: 100 }, plugin: { compactTool: true } });
+  const f = await fixture(t, { native: { retainTokens: 100 }, plugin: { compactTool: true, compactionReasoning: fixedHigh } });
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   const tool = f.ctx.tools.get('compact_context', f.agent);
   assert.ok(tool);
@@ -398,12 +405,12 @@ test('agent compact_context tool uses native retained region transaction through
   assert.notEqual(transaction.start.data.turn, null);
   const calls = f.adapter.calls.slice(before);
   assert.deepEqual(calls.map(call => call.purpose === 'compaction'), [false, true, false]);
-  assert.ok(calls.every(call => call.reasoningEffort === 'low'));
+  assert.deepEqual(calls.map(call => call.reasoningEffort), ['low', 'high', 'low']);
   assert.equal(f.events().filter((event: any) => event.seq > seq && event.type === 'tool/result').length, 1);
 });
 
 test('public native compactRegion honors an explicit balanced surface range without the agent tool', async t => {
-  const f = await fixture(t);
+  const f = await fixture(t, { plugin: { compactionReasoning: fixedHigh } });
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   const nodes = [...f.agent.session.surface.nodes];
   const selected = nodes.filter((seq: number) => ['user/message', 'assistant/message'].includes(f.agent.session.eventAt(seq).type)).slice(0, 2);
@@ -423,7 +430,7 @@ test('public native compactRegion honors an explicit balanced surface range with
   assert.deepEqual(transaction.summary.data.shadowedSeqs, selected);
   assert.ok(nodes.filter((node: number) => !selected.includes(node)).every((node: number) => f.agent.session.surface.nodes.includes(node)));
   assert.equal(f.adapter.calls.length - before, 1);
-  assert.equal(f.summaries()[0].reasoningEffort, 'low');
+  assert.equal(f.summaries()[0].reasoningEffort, 'high');
 });
 
 test('native explicit summary routing matches exact provider-model ahead of broader rules and conversation route', async t => {
@@ -450,7 +457,7 @@ test('native explicit summary routing matches exact provider-model ahead of broa
 });
 
 test('native manual compaction inherits adapter-default effort materialized in the durable header', async t => {
-  const f = await fixture(t, { defaultEffort: 'low', agentOptions: { reasoningEffort: undefined } });
+  const f = await fixture(t, { native: summaryRoute, defaultEffort: 'low', agentOptions: { reasoningEffort: undefined } });
   await runTurn(f.turns, history); await runTurn(f.turns, history);
   const header = f.agent.session.requestHeader();
   assert.equal(header.config.reasoningEffort, 'low');
@@ -491,8 +498,7 @@ test('native summary inheritance treats latest headers as complete snapshots and
 });
 
 test('native /compact resumes same-route effort after policy disable and root module disable', async t => {
-  const fixed = { enabled: true, rules: [{ scope: 'all', mode: 'fixed', effort: 'high' }] };
-  const f = await fixture(t, { loader: true, plugin: { compactionReasoning: fixed } });
+  const f = await fixture(t, { loader: true, plugin: { compactionReasoning: fixedHigh } });
   async function compact(expected: string) {
     await runTurn(f.turns, history); await runTurn(f.turns, history);
     assert.equal(f.agent.session.requestHeader().config.reasoningEffort, 'low');
@@ -508,7 +514,7 @@ test('native /compact resumes same-route effort after policy disable and root mo
     assert.equal(f.summaries().at(-1).reasoningEffort, expected);
   }
   await compact('high');
-  const off = { ...f.initial, modules: { 'compact-context': { enabled: true, compactTool: false, compactionReasoning: { ...fixed, enabled: false } } } };
+  const off = { ...f.initial, modules: { 'compact-context': { enabled: true, compactTool: false, compactionReasoning: { ...fixedHigh, enabled: false } } } };
   await f.loader!.update(off);
   await compact('low');
   await f.loader!.update({ ...off, modules: { 'compact-context': { ...off.modules['compact-context'], enabled: false } } });
@@ -613,7 +619,7 @@ test('retained native preset engines compact exact independent sessions across p
   const presets = ctx.get('agentPresets') as any;
   const register = async (id: string, retainTokens: number) => {
     const remove = await presets.register({ id, plugins: [{ id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true },
-      config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { ...nativePolicy, retainTokens } }] }] });
+      config: [{ id: 'compaction-basic', name: '@deepseek-ai/dsh-compaction-basic', config: { ...nativePolicy, ...summaryRoute, retainTokens } }] }] });
     t.after(remove); return remove;
   };
   const removeOne = await register('one', 100); await register('two', 300);
@@ -650,6 +656,7 @@ test('retained native preset engines compact exact independent sessions across p
   assert.equal(adapter.calls.length - before, 3);
   const summaries = adapter.calls.slice(before);
   assert.ok(summaries.every(call => call.purpose === 'compaction'));
+  assert.ok(summaries.every(call => call.model === summaryRoute.summarizationModel));
   assert.deepEqual(Object.fromEntries(summaries.map(call => [call.sessionId, call.reasoningEffort])),
     { 'synthetic-preset-one': 'low', 'synthetic-preset-two': 'high', 'synthetic-preset-fresh': 'low' });
   [one, two, fresh].forEach((handle, index) => assertTransaction({ agent: handle.agent, events: () => handle.agent.session.snapshotEvents() }, markers[index]!.seq, markers[index]!.generation));

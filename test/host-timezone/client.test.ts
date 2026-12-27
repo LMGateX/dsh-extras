@@ -327,6 +327,8 @@ test('unsupported module ports keep sensitive native calls fenced rather than re
     services => { services.modules.manifest.release.version = '0.3.0-rc.4'; },
     services => { services.modules.manifest.release.version = '0.4.0-alpha.1'; },
     services => { services.modules.manifest.release.version = '0.4.0-alpha.2'; },
+    services => { services.modules.manifest.release.version = '0.4.0-alpha.3'; },
+    services => { services.modules.manifest.release.version = '0.4.0-alpha.2-custom'; },
     services => { services.modules.manifest.release.version = '0.4.0-rc.2'; },
     services => { services.modules.manifest.release.version = '0.4.0-rc.1-custom'; },
     services => { services.modules.manifest.release.version = '0.4.0'; },

@@ -74,8 +74,8 @@ test('preparation rejects unknown IDs, versions, bytes and unavailable or non-IA
   const unsupported = [
     '0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
     '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4',
-    '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.2', '0.4.0-alpha.3', '0.4.0', '0.2.3', '0.3.0', '0.3.0-alpha.2',
-    '0.4.0-rc.1-custom', '0.4.0-alpha.1-custom', '0.2.3-alpha.4-custom', '',
+    '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0', '0.2.3', '0.3.0', '0.3.0-alpha.2',
+    '0.4.0-rc.1-custom', '0.4.0-alpha.2-custom', '0.4.0-alpha.1-custom', '0.2.3-alpha.4-custom', '',
   ];
   for (const id of HOST_TIMEZONE_TARGET_IDS) {
     const { version, source } = native(id);

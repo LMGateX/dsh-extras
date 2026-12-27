@@ -268,7 +268,7 @@ test('owned resource paths reject unknown epochs, query zone selectors, wrong me
 });
 
 test('a different graph release revokes boot and proof despite identical native target bytes', async t => {
-  for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.2', '0.4.0-alpha.3', '0.4.0-rc.1-custom', 'next-unknown']) {
+  for (const version of ['0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-alpha.2-custom', '0.4.0-rc.2', '0.4.0-rc.1-custom', 'next-unknown']) {
     const f = await fixture(t);
     const page = f.table().find(row => row.name === '__DSH_EXTRAS_HOST_TIMEZONE_PAGE__').value;
     assert.equal((await f.request(page.proofUrl)).status, 204);

@@ -9,6 +9,7 @@ import {createHash} from 'node:crypto';
 import {createRequire} from 'node:module';
 import {resolve, join} from 'node:path';
 import {pathToFileURL} from 'node:url';
+import {evaluatePluginCompatibility} from '@deepseek-ai/dsh-app-boot';
 import {distributions} from '../../scripts/distributions.mjs';
 const root = resolve(import.meta.dirname, '../..');
 const version = JSON.parse(await readFile(join(root,'package.json'),'utf8')).version;
@@ -42,6 +43,12 @@ for(const {name,modules} of distributions) test('packed installable distribution
   assert.ok(readme.includes('actual published npm DSH packages'));
   assert.ok(readme.includes('Unknown or changed driver bytes still fail closed'));
   assert.equal(pkg.engines.dsh,'0.4.0-rc.1');assert.equal(pkg.engines.node,'^24.22.3 || >=26.13.1');assert.equal(pkg.dsh.client.platform,'web');
+  assert.equal(evaluatePluginCompatibility(pkg), undefined);
+  for (const other of ['0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-rc.2', '0.4.0']) {
+    const issue = evaluatePluginCompatibility(pkg, {}, other);
+    assert.deepEqual(issue?.requirements, { 'engines.dsh': pkg.engines.dsh });
+    assert.equal(issue.exempted, false);
+  }
   assert.equal(pkg.dsh.client.platforms,undefined);assert.equal(pkg.dsh.bundle.patch,'cordis.patch.yml');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-session-controller'), modules.includes('retry') || modules.includes('chime') || modules.includes('host-timezone'), 'selected session-controller dependency does not depend on chime transitively');
   assert.equal(pkg.dsh.client.inject.includes('@deepseek-ai/dsh-api-workspace-controller'), modules.includes('model-policy') || modules.includes('compact-context'), 'native workspace discovery dependency belongs only to workspace settings distributions');
