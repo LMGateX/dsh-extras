@@ -93,6 +93,9 @@ async function checkStockProfile() {
         }
         const system = JSON.stringify(request.messages.filter((message) => message.role === 'system'));
         assert.equal(system.includes(guidance), !isChat, `${preset} prompt guidance`);
+        if (preset === 'ptc') {
+          for (const name of [compact, status]) assert.ok(system.includes(`tools.${name}: (args:`), `PTC SDK declares ${name}`);
+        }
         if (isChat) assert.doesNotMatch(system, /compact_context|context_status/);
         const results = agent.session.snapshotEvents().filter((event) => event.type === 'tool/result');
         assert.equal(results.length, 1, `${preset} recorded one native tool result`);
@@ -111,7 +114,7 @@ async function checkStockProfile() {
 if (process.argv[2] === worker) {
   await checkStockProfile();
 } else {
-  test('stock Web admits Extras compaction through PTC bindings or direct Standard tools, never Chat', async () => {
+  test('stock Web declares PTC bindings but only Standard permits direct Extras calls; Chat hides them', async () => {
     // The boot process must not inherit a live profile, credentials, or launcher options.
     const root = await mkdtemp(join(await realpath(tmpdir()), 'extras-stock-profile-'));
     const home = join(root, 'home');
