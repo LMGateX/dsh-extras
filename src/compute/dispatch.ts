@@ -1,4 +1,5 @@
 import { channel } from 'node:diagnostics_channel';
+import type { Fiber } from '@deepseek-ai/cordis';
 import { ElasticPool, type Lease, type Options } from './pool.ts';
 import { createResourceSampler } from './resources.ts';
 
@@ -20,8 +21,10 @@ export class ComputeDisposed extends Error {
  * A worker reply is data, never authority. Recheck live state before any effect. */
 export async function runCompute<T>(ctx: object, kind: string, payload: unknown, options: Options): Promise<{value:T} | undefined> {
   if (!entry || !ctx || options.signal?.aborted) return;
-  const scope = ctx as {fiber?: {uid?: number | null; state?: number}; effect?: (start: () => () => Promise<void>, label: string) => unknown};
+  const scope = ctx as {fiber?: Fiber; effect?: (start: () => () => Promise<void>, label: string) => unknown};
   if (typeof scope.effect !== 'function') return;
+  const fiber = scope.fiber;
+  if (fiber && (fiber.isDisposed || !fiber.isLive)) throw new ComputeDisposed();
   const owner = scope.fiber ?? ctx;
   let lease = leases.get(owner);
   const pool = shared[key] ?? new ElasticPool(createResourceSampler());
@@ -38,9 +41,8 @@ export async function runCompute<T>(ctx: object, kind: string, payload: unknown,
     leases.set(owner, lease = current);
   }
   const result = await pool.submit(lease, kind, payload, options);
-  // Cordis revokes the uid/state before its asynchronous disposers finish.
-  const fiber = scope.fiber;
-  if (lease.closed || fiber?.uid === null || (fiber?.state !== undefined && fiber.state !== 2)) throw new ComputeDisposed();
+  // A restart can make the same fiber ready again, but never reopens its old lease.
+  if (lease.closed || (fiber && (fiber.isDisposed || !fiber.isReady))) throw new ComputeDisposed();
   if (options.signal?.aborted) return;
   // Local opt-in counters only. Never publish payloads, session IDs or policy details.
   if (observations.hasSubscribers) observations.publish({kind, offloaded: !!result, ...pool.stats()});

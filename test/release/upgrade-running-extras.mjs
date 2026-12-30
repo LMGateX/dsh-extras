@@ -159,7 +159,7 @@ async function launch({ anchor, cli, caseName, oldVersion, installedVersion, nex
         };
         await apply('remove previous bundle', manager.removeBundle(rowId));
         assert.equal((await manager.listPlugins()).some(row => row.entryId === id), false);
-        assert.equal(original.uid, null, 'the old owner must actually be disposed');
+        assert.equal(original.isDisposed, true, 'the old owner must actually be disposed');
         await status(s => s.code === 404, 'old status route still present');
         await apply('install verified tarball', manager.installBundle(nextArchive));
         assert.equal((await installed()).version, installedVersion);
@@ -231,7 +231,7 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     const anchor = await realpath(resolve(root, 'node_modules/@deepseek-ai/dsh/package.json'));
     const pkg = await json(anchor);
     assert.equal(pkg.name, '@deepseek-ai/dsh');
-    assert.equal(pkg.version, '0.4.0-alpha.2');
+    assert.equal(pkg.version, '0.4.0-rc.1');
     prior = { anchor, cli: join(dirname(anchor), pkg.bin.dsh), version: pkg.version };
   }
   const managerMode = options.includes('--manager-from');
@@ -248,7 +248,7 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
   const strictIdle = !options.includes('--allow-late-status');
   [graph, runningArchive, peerArchive] = [graph, runningArchive, peerArchive].map(file => resolve(file));
   const { anchor, nativeVersion } = await checkNativeHost(graph);
-  assert.equal(nativeVersion, '0.4.0-rc.1');
+  assert.equal(nativeVersion, '0.4.1-alpha.1');
   const cli = join(dirname(anchor), (await json(anchor)).bin.dsh);
   const parent = await realpath(tmpdir());
   const work = await mkdtemp(join(parent, cleanupMarker));

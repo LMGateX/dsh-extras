@@ -1,4 +1,4 @@
-/** Exact 0.4.0-rc.1 official npm artifact, independently compared with the official tag; see provenance. */
+/** Exact 0.4.1-alpha.1 official npm artifact, independently compared with the official tag; see provenance. */
 import { createHash } from 'node:crypto'
 import { readFile } from 'node:fs/promises'
 import { createRequire } from 'node:module'
@@ -13,9 +13,9 @@ export interface HostProfile {
   /** Exact runtime artifact; used only by the temporary lifecycle authority observer. */
   artifactPath: string
 }
-const version = '0.4.0-rc.1'
-const cordis = '4.3.0'
-const digest = '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c'
+const version = '0.4.1-alpha.1'
+const cordis = '4.3.1-alpha.1'
+const digest = 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884'
 const packages = ['dsh', 'dsh-agent', 'dsh-agent-loop', 'dsh-goal', 'dsh-goal-round-driver', 'dsh-session', 'dsh-session-store', 'dsh-session-data-persisted', 'dsh-session-projection', 'dsh-llm', 'dsh-system-prompt', 'dsh-tools', 'dsh-tool-goal', 'dsh-jobs', 'dsh-jobs-local', 'dsh-tool-jobs', 'dsh-scope']
 
 /** Resolve the host, not a stale first-party peer beside an installed plugin. */

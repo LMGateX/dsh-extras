@@ -69,11 +69,11 @@ export function apply(ctx: Context, config: Config = {}, admits?: FeatureAdmissi
     let fiber = ctx.fiber
     const seen = new Set<typeof fiber>()
     while (!seen.has(fiber)) {
-      if (fiber.state !== 2) return false
+      if (fiber.isDisposed || !fiber.isReady) return false
       seen.add(fiber)
       fiber = fiber.parent.fiber
     }
-    return fiber.uid === 0 && fiber.parent.fiber === fiber
+    return fiber.id === 0 && fiber.parent.fiber === fiber
   }
   const stopRequested = () => stopOnCyberPolicyEnabled(config) && (admits?.('stopOnCyberPolicy', true) ?? true)
   const liveScope = () => !closed && activeAncestry()

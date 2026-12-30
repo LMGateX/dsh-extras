@@ -14,7 +14,7 @@ const root = resolve(import.meta.dirname, '../..');
 const require = createRequire(join(root, 'package.json'));
 const manifest = require.resolve('@deepseek-ai/dsh/package.json');
 const cliPackage = JSON.parse(await readFile(manifest, 'utf8'));
-const nativeVersion = '0.4.0-rc.1';
+const nativeVersion = '0.4.1-alpha.1';
 const cli = join(dirname(manifest), cliPackage.bin.dsh);
 const artifacts = resolve(process.env.DSH_EXTRAS_ARTIFACT_DIR ?? join(root, 'artifacts'));
 const sandbox = resolve(process.env.DSH_EXTRAS_TIMEZONE_ROOT ?? tmpdir());
@@ -161,7 +161,7 @@ async function fixture(t: TestContext, name: string, browserZone: string, mode: 
     wires.push({ channel: String(value.channel ?? value.method ?? '').replaceAll('/', '.'), body, value });
   });
   await page.goto(url); await page.waitForFunction(() => Boolean((globalThis as any).__DSH_BOOT__));
-  assert.equal(await page.evaluate(() => (globalThis as any).__DSH_BOOT__.release.version), nativeVersion);
+  assert.deepEqual(await page.evaluate(() => (globalThis as any).__DSH_BOOT__.release), { version: nativeVersion, commit: 'dbc578b' });
   try {
     await page.getByRole('button', { name: 'Continue', exact: true }).click();
     await page.waitForFunction(() => Boolean((globalThis as any).__HTZ_NATIVE__));

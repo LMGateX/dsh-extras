@@ -30,7 +30,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.3.0') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.3.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
     const { Context } = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis')).href) as typeof import('@deepseek-ai/cordis');
     const incompatible = {verified:false,stockActive:false,reason:'anchored Cordis Context/root shape cannot be verified; supported native runtime verification required'};
     // Context.is intentionally accepts other physical copies; verify this anchored runtime instead.
@@ -46,7 +46,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis-plugin-loader/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.3.0') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.3.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
     const {default: Loader} = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis-plugin-loader')).href) as typeof import('@deepseek-ai/cordis-plugin-loader');
     nativeLoader = ctx.get('loader');
     if (typeof Loader !== 'function' || nativeLoader !== undefined && (!(nativeLoader instanceof Loader) || typeof nativeLoader.entries !== 'function')) return {verified:false,stockActive:false,reason:'anchored Loader runtime identity cannot be verified'};
@@ -59,9 +59,9 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/dsh-goal-round-driver/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.4.0-rc.1') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.4.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
     const path = anchored.resolve('@deepseek-ai/dsh-goal-round-driver');
-    if (createHash('sha256').update(await readFile(path)).digest('hex') !== '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c') return {verified:false,stockActive:false,reason:'anchored native driver source fingerprint mismatch; supported native runtime verification required'};
+    if (createHash('sha256').update(await readFile(path)).digest('hex') !== 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884') return {verified:false,stockActive:false,reason:'anchored native driver source fingerprint mismatch; supported native runtime verification required'};
     originalNative = (await import(pathToFileURL(path).href)).apply;
     if (typeof originalNative !== 'function') throw new Error('native callback unavailable');
   } catch { return {verified:false,stockActive:false,reason:'native continuation callback identity cannot be verified'}; }
@@ -80,11 +80,11 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
     stockEntry.moduleNamespace?.apply === originalNative && stockEntry.fiber?.ctx?.fiber === fiber && fiber.runtime?.callback === originalNative &&
     fiber.ctx[rootKey] === root && (fiber as Fiber & {entry?: unknown}).entry === stockEntry &&
     !!stockRow && stockRow.value.name === '@deepseek-ai/dsh-goal-round-driver' && !stockRow.disabled && !stockRow.dynamic;
-  const stockMatches = (fiber: Fiber | undefined): boolean => !!fiber && stockTupleMatches(fiber) && fiber.uid !== null && nativeFibers.has(fiber);
+  const stockMatches = (fiber: Fiber | undefined): boolean => !!fiber && stockTupleMatches(fiber) && !fiber.isDisposed && nativeFibers.has(fiber);
   const stockRaw = stockEntry?.fiber?.ctx?.fiber;
   // Runtime-only suppression leaves the exact disposed Loader pointer in place.
   // It proves known inactivity only, never a new live-stock restoration grant.
-  const retiredStock = !!stockRaw && stockTupleMatches(stockRaw) && stockRaw.uid === null && ![...nativeFibers].some(fiber => fiber.uid !== null);
+  const retiredStock = !!stockRaw && stockTupleMatches(stockRaw) && stockRaw.isDisposed && !stockRaw.inertia && ![...nativeFibers].some(fiber => !fiber.isDisposed);
   const mismatch = (): NativeGoalOwner => ({verified:false,stockActive:false,reason:'unverified programmatic native continuation callback: no matching native Loader ownership'});
   if (nativeEntries.length > 1 || nativeEntries.some(entry => !!entry.fiber) && !stockMatches(stockRaw) && !retiredStock) return mismatch();
   const ownsLoaderEntry = (entry: LoaderEntry): boolean => {
@@ -93,14 +93,14 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   };
   const allowed = entries.filter(entry => ownsLoaderEntry(entry) && (entry.options.id === target.rowId && entry.options.name === (target.packageName ?? target.rowId) || sources.some(source => source.moduleId === 'goalWait' && !source.problem && source.rowId === entry.options.id && (source.moduleName ?? source.packageName) === entry.options.name)));
   for (const runtime of ctx.registry.values()) {
-    if ([...runtime.fibers].length && Object.getOwnPropertyDescriptor(runtime.callback, marker)?.value === true) return {verified:false,stockActive:false,reason:'unsupported programmatic startup owner callback'};
+    if (runtime.fibers.size && Object.getOwnPropertyDescriptor(runtime.callback, marker)?.value === true) return {verified:false,stockActive:false,reason:'unsupported programmatic startup owner callback'};
     if (runtime.callback === originalNative) {
       for (const fiber of runtime.fibers) if (!allowed.some(entry => within(fiber, entry.fiber))) {
         if (fiber === stockRaw && retiredStock) continue;
         // Callback identity says what runs, not who owns it. A programmatic
         // mount of the exact official callback must never impersonate stock.
         if (!stockMatches(fiber)) return mismatch();
-        stockCount++; if (fiber.state === 2) stockActive = true;
+        stockCount++; if (fiber.isReady) stockActive = true;
       }
     } else if (ownerNames.has(runtime.name ?? '')) for (const fiber of runtime.fibers) {
       if (!allowed.some(entry => within(fiber, entry.fiber))) return {verified:false,stockActive:false,reason:'unverified foreign continuation owner in the actual runtime registry'};

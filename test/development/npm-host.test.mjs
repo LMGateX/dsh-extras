@@ -10,7 +10,7 @@ const root = resolve(import.meta.dirname, '../..');
 const cli = join(root, 'scripts/native-host.mjs');
 const modules = await realpath(join(root, 'node_modules'));
 const owner = dirname(modules);
-const driverHash = '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c';
+const driverHash = 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884';
 const json = async path => JSON.parse(await readFile(path, 'utf8'));
 
 async function consumer(run) {
@@ -70,7 +70,7 @@ test('actual clean npm graph accepts read-only reruns and borrowed whole graphs 
     }
     const before = await snapshot(paths);
     const direct = accepted(invoke(root));
-    assert.equal(direct.nativeVersion, '0.4.0-rc.1'); assert.equal(direct.cordisVersion, '4.3.0'); assert.equal(direct.driverSha256, driverHash);
+    assert.equal(direct.nativeVersion, '0.4.1-alpha.1'); assert.equal(direct.cordisVersion, '4.3.1-alpha.1'); assert.equal(direct.driverSha256, driverHash);
     assert.equal(direct.owner, owner); assert.equal(direct.anchor, join(modules, '@deepseek-ai/dsh/package.json'));
     assert.deepEqual(accepted(invoke(root)), direct);
     await borrow(cwd);
@@ -127,6 +127,10 @@ test('copied published metadata refuses wrong versions, missing entries, unknown
       ['dsh-goal-round-driver', '0.3.0-rc.2'],
       ['dsh-goal-round-driver', '0.3.0-rc.3'],
       ['dsh-goal-round-driver', '0.4.0-alpha.2'],
+      ['dsh-goal-round-driver', '0.4.0-rc.1'],
+      ['cordis', '4.3.0'],
+      ['cordis-plugin-loader', '1.3.0'],
+      ['cordis-plugin-include', '1.3.0'],
       ['cordis', '4.2.2-alpha.4'],
       ['cordis-plugin-loader', '1.2.2-alpha.4'],
       ['cordis-plugin-include', '1.2.2-alpha.4'],

@@ -2,29 +2,29 @@ Host time-zone privacy adapter — original DSH Extras implementation.
 Copyright (c) 2026 LMGateX. MIT License; see the distribution LICENSE.
 
 The exact-version adapter includes minimal function anchors and replacement
-forms derived from DeepSeek Harness 0.4.0-rc.1 session-controller and schedule
+forms derived from DeepSeek Harness 0.4.1-alpha.1 session-controller and schedule
 client artifacts, plus an exact callable-source compatibility expectation from
 client-connection. Native installation files are read only and are not rewritten.
-Source: https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc
-The published @deepseek-ai/dsh-client-modules@0.4.0-rc.1 Host embeds
-ffc697b as the boot graph release.commit, distinct from the public source tag.
+Source: https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c
+The published @deepseek-ai/dsh-client-modules@0.4.1-alpha.1 Host embeds
+dbc578b as the boot graph release.commit, distinct from the public source tag.
 The pins below cover the actual npm artifacts, not a rebuild of the tag.
 
-Audited npm package: @deepseek-ai/dsh-api-session-controller@0.4.0-rc.1
+Audited npm package: @deepseek-ai/dsh-api-session-controller@0.4.1-alpha.1
   Source function: src/client/time-zone.ts resolvedClientTimeZone().
   lib/client.js SHA-256:
-  fb4c040aaafa8a0105655cf23a030e021862918c732f175a82e5026b97d01600
-Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.4.0-rc.1
+  fbc35c5b5c17ee43dd4c34c753aa4b344a96c33c2991dbc10ed3dccc05637fb0
+Audited npm package: @deepseek-ai/dsh-client-ui-schedule@0.4.1-alpha.1
   Source function: src/client/editor-timing.ts defaultTiming(); replacement uses
   its existing startInZone() formatter and preserves explicit/stored rules.
   lib/client.js SHA-256:
-  64b3a8398432e6d88cb380cfac89636f00e741967b1846707dda3e780e9181f1
-Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.4.0-rc.1
+  9077d76bd1969c18c42447ce681551d80e7fc7f7a2e14186e459a82292c68518
+Audited unmodified support package: @deepseek-ai/dsh-client-connection@0.4.1-alpha.1
   Source callable: src/client/rpc.ts createWebConnectionRpc().call, the default
   installed by src/client/index.ts installConnection(). The selected client
   adapter checks its exact emitted source; the raw browser pin covers its closure.
   lib/client.browser.js SHA-256:
-  46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc
+  3e68748c198f08cf9ebd69b60809f8f52bca1fb4f2eb1d27765fb74d3481e8a3
   Emitted callable source SHA-256 (Function.prototype.toString):
   cdc2f2cf439765f8fb5e6d100d54a4cd9cdf2d34fc174801d39800f05e244b55
   This support artifact is verified only: it is neither transformed nor marked.

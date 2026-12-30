@@ -389,6 +389,37 @@ test('AbortSignal cancels official backoff without another adapter dispatch', { 
   } finally { await runtime.dispose(); }
 });
 
+test('disposing the native retry fiber cancels backoff without aborting the turn', { timeout: 10000 }, async () => {
+  const runtime = await createRuntime({ retry: false, config: { refreshMode: 'time' } });
+  try {
+    const executor = runtime.ctx.plugin(await load('dsh-llm-retry'), {});
+    await executor.await();
+    const lifetime = executor.signal;
+    const handle = await runtime.createAgent({
+      sessionId: 'dispose-native-backoff',
+      adapter: { emptyFirst: true, failures: 0, delayMs: 60000 },
+    });
+    const scheduled = Promise.withResolvers<void>();
+    runtime.ctx.on('session/event', (session: any, event: any) => {
+      if (session === handle.agent.session && event.type === 'llm/retry') scheduled.resolve();
+    });
+    const turn = runTurn(handle);
+    await scheduled.promise;
+    assert.equal(lifetime.aborted, false);
+    const disposed = executor.dispose();
+    assert.equal(lifetime.aborted, true);
+    await disposed;
+    const state = await turn;
+    assert.equal(state.requests.length, 1);
+    assert.equal(state.requests[0]!.signal?.aborted, false);
+    assert.equal(events(state, 'llm/retry').length, 1);
+    assert.equal(events(state, 'llm/retry-started').length, 0);
+    const reason = events(state, 'turn/end').at(-1).data.reason;
+    assert.equal(reason.kind, 'error');
+    assert.equal(reason.error.code, 'EMPTY_RESPONSE');
+  } finally { await runtime.dispose(); }
+});
+
 // These call the real public subagent service/providers, not model-facing
 // dsh-tool-subagent (tool argument validation/UI dispatch is deliberately out of scope).
 for (const kind of ['spawn', 'fork'] as const) {

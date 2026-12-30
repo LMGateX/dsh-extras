@@ -48,7 +48,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     // Apply the optional official package's actual published layer, not an Extras dependency or override.
     const manifestPath=requireHost.resolve(autoResumeName+'/package.json');
     const manifest=JSON.parse(await readFile(manifestPath,'utf8'));
-    assert.equal(manifest.version,'0.4.0-rc.1');
+    assert.equal(manifest.version,'0.4.1-alpha.1');
     const patch=parseYaml(await readFile(join(dirname(manifestPath),manifest.dsh.bundle.patch),'utf8'));
     assert.deepEqual(patch,[{insert:[{id:'session-auto-resume',name:autoResumeName}]}]);
     const restart=sessionAutoResume===true?undefined:sessionAutoResume;
@@ -78,7 +78,7 @@ async function packedGoal(t:TestContext, packageName:string, strategy='replaceme
     await f.update({...config,modules:{...config.modules,goalWait:{enabled:true,strategy:next}}});
     return until(status,value=>value?.capabilities?.continuation?.phase==='active'&&value.details.goalWait.requested===next,'packed '+next+' owner');
   };
-  const liveNative=()=>[...(ctx.registry.get(native)?.fibers??[])].filter((fiber:any)=>fiber.uid!==null);
+  const liveNative=()=>[...(ctx.registry.get(native)?.fibers??[])].filter((fiber:any)=>!fiber.isDisposed);
   return {runtime,ctx,f,stock,status,config,select,liveNative,attemptedRecovery};
 }
 
@@ -108,7 +108,7 @@ const blockedReason={code:'cyber-policy-refusal',message:'Goal stopped after a c
 const goalBlocks=(handle:any)=>events(handle.state,'goal/change').filter(event=>event.data.operation==='block');
 const goalOwners=(ctx:any):string[]=>[...ctx.registry.values()]
   .filter(row=>row.name==='goal-round-driver'||row.name==='goal-wait-owned-replacement-driver')
-  .flatMap(row=>[...row.fibers].filter(fiber=>fiber.uid!==null).map(()=>row.name));
+  .flatMap(row=>[...row.fibers].filter(fiber=>!fiber.isDisposed).map(()=>row.name));
 
 test('published Session Auto Resume coexists with packed Goal Wait and never acquires the Goal slot', {timeout:20000}, async t=>{
   const {runtime,ctx,f,stock,status,select,liveNative,attemptedRecovery}=await packedGoal(t,'dsh-extras-goal-wait','activation',undefined,false,true);
@@ -503,7 +503,8 @@ for(const packageName of ['dsh-extras','dsh-extras-goal-wait']) {
   test(packageName+': packed replacement waits armed and quiet Job completion dispatches once', {timeout:20000}, async t=>{
     const {runtime,ctx,f,stock,status,config,liveNative}=await packedGoal(t,packageName);
     assert.equal(status().details.goalWait.mounted,'replacement-port');
-    assert.equal(stock.fiber!.ctx.fiber.uid,null,'stock is fully stopped before replacement activation');
+    assert.equal(stock.fiber!.ctx.fiber.isDisposed,true);
+    assert.equal(stock.fiber!.ctx.fiber.inertia,undefined,'stock is fully stopped before replacement activation');
     const handle=await runtime.createAgent({sessionId:'packed-goal-job',adapter:{failures:0}});
     const job=ownedJob(t,ctx,handle.agent.session.id);
     const goal=ctx.goals.create(handle.agent,{objective:'Synthetic packed continuation',maxGoalRounds:1});

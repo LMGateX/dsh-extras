@@ -23,7 +23,7 @@ test('native Loader toggles only selected feature scopes; policy writes retain r
   assert.equal(ready.modules['compact-context'].phase, 'active'); assert.equal(ready.modules.retry.phase, 'active');
   assert.equal(ready.modules.chime.phase, 'disabled'); assert.equal(ready.modules.goalWait.phase, 'disabled');
   const rootFiber = f.entry.fiber;
-  const live = (name: string) => [...runtime.ctx.registry.values()].flatMap((item: any) => item.name === name ? [...item.fibers] : []).filter((fiber: any) => fiber.uid !== null);
+  const live = (name: string) => [...runtime.ctx.registry.values()].flatMap((item: any) => item.name === name ? [...item.fibers] : []).filter((fiber: any) => !fiber.isDisposed);
   const retryFiber = live('extras-retry')[0];
   assert.ok(runtime.ctx.tools.get('compact_context'));
   await f.update({ ...initial, modules: { ...initial.modules, retry: { enabled: true, errorCodes: [], providers: ['custom'], retryEmptyResponse: false } } });

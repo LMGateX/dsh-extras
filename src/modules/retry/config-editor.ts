@@ -7,7 +7,7 @@ import type { Context } from '@deepseek-ai/cordis';
 import type {} from '@deepseek-ai/dsh-config-editor';
 import type {} from '@deepseek-ai/dsh-app-boot';
 
-const digest = '344dc25df017178e8ee6be56d0b96ef93deefc9531ea87da5dd3b044e37b0d3c';
+const digest = '20a60e9640e77422f0e50f791cb1d4ad8a02dc5634b4b8b0102faf535b8f1943';
 type Editor = Context['configEditor'];
 type Profile = Context['profileContext'];
 const refuse = (): never => { throw new Error('native-retry-settings-unavailable'); };

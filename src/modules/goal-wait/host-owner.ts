@@ -36,8 +36,9 @@ const requireExtras = createRequire(import.meta.url);
 const claimsKey = Symbol.for('dsh-extras.native-driver-owner.claims.v1');
 const globals = globalThis as unknown as Record<symbol, unknown>;
 const claims = (globals[claimsKey] ??= new WeakMap<object, object>()) as WeakMap<object, object>;
-const driverDigest = '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c';
-const live = (fiber: Fiber | undefined): fiber is Fiber => !!fiber && fiber.uid !== null;
+const driverDigest = 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884';
+// PENDING fibers already own a registry slot, before they are live or ready.
+const registered = (fiber: Fiber | undefined): fiber is Fiber => !!fiber && !fiber.isDisposed;
 const message = (error: unknown) => error instanceof Error ? error.message : String(error);
 const nativeDisabledDescriptor = Object.getOwnPropertyDescriptor(Entry.prototype, 'disabled');
 function sameDescriptor(left: PropertyDescriptor | undefined, right: PropertyDescriptor | undefined): boolean {
@@ -84,12 +85,12 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     if (descriptorFailure) return { ...result, effective: 'unknown', phase: 'conflict', reason: descriptorFailure };
     if (!closing && !conflicted && owned && (state.phase === 'active' || state.phase === 'missing-dependency')) {
       const fiber = owned.rawFiber;
-      result.effective = live(fiber) && fiber.state === 2 ? 'replacement' : 'none';
-      result.phase = !live(fiber) || fiber.state === 3 ? 'failed' : fiber.state === 2 ? 'active' : 'missing-dependency';
+      result.effective = registered(fiber) && fiber.isReady ? 'replacement' : 'none';
+      result.phase = !registered(fiber) || fiber.state === 3 ? 'failed' : fiber.isReady ? 'active' : 'missing-dependency';
       // Retire only this resolved dependency diagnostic, never conflict/failure reasons.
       if (result.phase === 'active' && state.phase === 'missing-dependency'
         && result.reason === 'Replacement driver is waiting for native dependencies') delete result.reason;
-    } else if (state.effective === 'stock' && state.phase === 'active' && stock && (!live(stock.fiber) || stock.fiber.state !== 2)) {
+    } else if (state.effective === 'stock' && state.phase === 'active' && stock && (!registered(stock.fiber) || !stock.fiber.isReady)) {
       result.effective = 'none'; result.phase = 'missing-dependency';
     }
     return result;
@@ -98,8 +99,8 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     state = { requested: state.requested, effective: 'unknown', phase: 'switching', ...next,
       ...(conflicted ? { phase: 'conflict' as const, effective: 'unknown' as const, reason: conflicted } : {}) };
     if (stock) state.stockEntryId = stock.id;
-    if (live(stock?.fiber)) state.stockFiberUid = stock.fiber.uid!;
-    if (live(owned?.rawFiber)) state.ownedFiberUid = owned.rawFiber.uid!;
+    if (registered(stock?.fiber)) state.stockFiberUid = stock.fiber.id;
+    if (registered(owned?.rawFiber)) state.ownedFiberUid = owned.rawFiber.id;
     try { options.onChange?.(snapshot()); } catch { /* Diagnostics cannot break owner cleanup. */ }
     return snapshot();
   };
@@ -144,8 +145,8 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     if (record.before) Object.defineProperty(record.entry, 'disabled', record.before);
     else Reflect.deleteProperty(record.entry, 'disabled');
   };
-  const canRestore = () => currentEntry() && !disabledDescriptorIssue() && !nativeDisabled() && root.fiber.state === 2
-    && stock!.parent.ctx.fiber.uid !== null && stock!.parent.ctx.fiber.state !== 4;
+  const canRestore = () => currentEntry() && !disabledDescriptorIssue() && !nativeDisabled() && root.fiber.isReady
+    && !stock!.parent.ctx.fiber.isDisposed && stock!.parent.ctx.fiber.isLive;
   const drain = async () => {
     let failed = false;
     let failure: unknown;
@@ -166,7 +167,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     let stopped: Promise<void>;
     try { stopped = Promise.resolve(target.stop()); }
     catch (error) { stopped = Promise.reject(error); }
-    // uid is revoked synchronously, including when stop waits on policy cleanup.
+    // isDisposed is set synchronously, including when stop waits on policy cleanup.
     const disposed = Promise.resolve(target.rawFiber.dispose());
     const task = Promise.allSettled([stopped, disposed, target.rawFiber.await()]).then(results => {
       const failure = results.find(result => result.status === 'rejected');
@@ -181,7 +182,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     if (!callback) return;
     const runtime = ctx.registry.get(callback);
     if (!runtime) return;
-    const fibers = [...runtime.fibers].filter(live);
+    const fibers = [...runtime.fibers].filter(registered);
     if (fibers.some(fiber => fiber.entry !== stock || fiber.parent.fiber.entry === stock)) {
       throw new Error('Native driver callback has another unmanaged or duplicate owner');
     }
@@ -191,7 +192,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     ctx.registry.delete(callback);
   };
   const foreignFibers = () => [...ctx.registry.values()].flatMap(runtime => [...runtime.fibers])
-    .filter(fiber => live(fiber) && fiber !== owned?.rawFiber
+    .filter(fiber => registered(fiber) && fiber !== owned?.rawFiber
       && (fiber.runtime?.name === 'goal-round-driver' || fiber.runtime?.name === 'goal-wait-owned-replacement-driver')
       && !(fiber.entry === stock && fiber.parent.fiber.entry !== stock && fiber.runtime?.callback === callback));
   const cancelRestoreCandidate = (fiber: Fiber) => {
@@ -201,7 +202,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // cancel while PENDING (state 0), before native apply; never detach an active
     // stock/foreign fiber. Detach before dispose to avoid Loader's self-disable
     // commit. Never registry.delete(callback): foreign fibers may share it.
-    if (!restoreTicket || fiber !== restoreTicket.candidate || !live(fiber) || fiber.state !== 0) return;
+    if (!restoreTicket || fiber !== restoreTicket.candidate || !registered(fiber) || fiber.state !== 0) return;
     // The native Loader otherwise reattaches entry during dispose.
     // Isolate only this candidate's public parent metadata; the original context
     // and every active/foreign fiber remain untouched.
@@ -225,9 +226,9 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
     // Prefer the native profile's installation anchor, not a possibly shadowed peer tree.
     const profile = ctx.get('profileContext') as { installAnchor?: string } | undefined;
     const requireHost = createRequire(profile?.installAnchor ?? requireExtras.resolve('@deepseek-ai/dsh/package.json'));
-    if (requireHost(nativeName + '/package.json').version !== '0.4.0-rc.1'
-      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.3.0'
-      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.3.0'
+    if (requireHost(nativeName + '/package.json').version !== '0.4.1-alpha.1'
+      || requireHost('@deepseek-ai/cordis/package.json').version !== '4.3.1-alpha.1'
+      || requireHost('@deepseek-ai/cordis-plugin-loader/package.json').version !== '1.3.1-alpha.1'
       || createHash('sha256').update(readFileSync(requireHost.resolve(nativeName))).digest('hex') !== driverDigest) {
       throw new Error('Unavailable: unverified native driver/Cordis artifact');
     }
@@ -262,7 +263,7 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
   };
   const ensureGuard = () => {
     offGuard ??= root.on('internal/plugin', fiber => {
-      if (!claimed || !live(fiber)) return;
+      if (!claimed || !registered(fiber)) return;
       checkOwnership();
       if (fiber === owned?.rawFiber || fiber === pendingOwned) return;
       if (mountingOwned && !pendingOwned && fiber.parent.fiber === ctx.fiber
@@ -305,12 +306,12 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
         restoreOwed = false;
         return publish({ effective: 'none', phase: 'active', reason: 'Stock entry is disabled, removed, or its host is stopping' });
       }
-      if (!live(stock!.fiber) && restoreOwed) {
+      if (!registered(stock!.fiber) && restoreOwed) {
         restoreTicket = ticket;
         await stock!.init(); // Public explicit init bypasses the owned effective-disabled view, not user intent.
         if (foreign() || stale()) { if (ticket.candidate) cancelRestoreCandidate(ticket.candidate); await drain(); return snapshot(); }
       }
-      if (live(stock!.fiber)) {
+      if (registered(stock!.fiber)) {
         await stock!.fiber.await();
         if (foreign() || stale()) { if (ticket.candidate) cancelRestoreCandidate(ticket.candidate); await drain(); return snapshot(); }
       }
@@ -318,9 +319,9 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
       if (foreign() || stale()) return snapshot();
       restoreOwed = false;
       if (!canRestore()) return publish({ effective: 'none', phase: 'active', reason: 'Stock entry was disabled or removed during restoration' });
-      if (!live(stock!.fiber)) return publish({ effective: 'none', phase: 'failed', reason: 'Native driver failed to restore' });
-      return publish({ effective: live(stock!.fiber) && stock!.fiber.state === 2 ? 'stock' : 'none',
-        phase: live(stock!.fiber) && stock!.fiber.state === 2 ? 'active' : 'missing-dependency' });
+      if (!registered(stock!.fiber)) return publish({ effective: 'none', phase: 'failed', reason: 'Native driver failed to restore' });
+      return publish({ effective: registered(stock!.fiber) && stock!.fiber.isReady ? 'stock' : 'none',
+        phase: registered(stock!.fiber) && stock!.fiber.isReady ? 'active' : 'missing-dependency' });
     } finally {
       restoring = false;
       if (restoreTicket === ticket) restoreTicket = undefined;
@@ -375,8 +376,8 @@ export function createHostDriverOwner(ctx: Context, options: HostDriverOwnerOpti
         pendingOwned = undefined;
         await owned.rawFiber.await();
         if (closing || epoch !== generation) { await stopOwned(); return snapshot(); }
-        if (live(owned.rawFiber) && owned.rawFiber.state === 0) return publish({ effective: 'none', phase: 'missing-dependency', reason: 'Replacement driver is waiting for native dependencies' });
-        if (!live(owned.rawFiber) || owned.rawFiber.state !== 2) throw new Error('Replacement driver did not become active');
+        if (registered(owned.rawFiber) && owned.rawFiber.state === 0) return publish({ effective: 'none', phase: 'missing-dependency', reason: 'Replacement driver is waiting for native dependencies' });
+        if (!registered(owned.rawFiber) || !owned.rawFiber.isReady) throw new Error('Replacement driver did not become active');
       }
       return publish({ effective: request.strategy === 'off' ? 'none' : 'replacement', phase: 'active' });
     });

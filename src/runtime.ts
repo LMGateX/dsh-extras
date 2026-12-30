@@ -32,6 +32,8 @@ export function createExtrasPlugin(distribution: Distribution) {
       const scopes = new Map<ModuleId, RunningModule>();
       const statuses: Partial<Record<ModuleId, ModuleState>> = {};
       let closed = false;
+      // Retirement starts before asynchronous cleanup; queued work must not register another child.
+      const retiring = () => closed || ctx.fiber.isDisposed || !ctx.fiber.isLive;
       let queue: Promise<void> = Promise.resolve();
       let controller: MigrationController;
       let unsubscribe = () => {};
@@ -43,10 +45,10 @@ export function createExtrasPlugin(distribution: Distribution) {
         return enabled === undefined ? moduleDefaultEnabled(id) : enabled === true;
       };
       const retains = (id: ModuleId, current: RunningModule | undefined) => current !== undefined &&
-        !current.continuityLost && current.fiber.state === 2 &&
+        !current.continuityLost && current.fiber.isReady &&
         controller.mayRetainCurrent(id) && current.fingerprint === JSON.stringify(moduleConfig(id));
       for (const id of distribution.moduleIds) distribution.modulePlugins[id]?.mountSettings?.(ctx, distribution.name, () => {
-        if (closed) return false;
+        if (retiring()) return false;
         return enabledSetting(id)
           && controller?.state().modules[id]?.ready === true && statuses[id]?.phase === 'active';
       }, () => moduleConfig(id));
@@ -75,7 +77,7 @@ export function createExtrasPlugin(distribution: Distribution) {
         moduleConfig,
         moduleEnabled,
         runningDistribution: () => {
-          if (closed || !loadedDir || !distribution.releasedVersion || ctx.fiber.state !== 2) return;
+          if (closed || !loadedDir || !distribution.releasedVersion || !ctx.fiber.isReady) return;
           const entries = [...root.loader.entries()].filter(entry => entry.options.id === distribution.name && entry.options.name === distribution.name);
           // Loader exposes a traced facade; its own config adapter also unwraps through ctx.fiber.
           if (entries.length !== 1 || entries[0]?.fiber?.ctx.fiber !== ctx.fiber) return;
@@ -109,11 +111,11 @@ export function createExtrasPlugin(distribution: Distribution) {
       const setFiberState = (id: ModuleId, fiber: Fiber) => {
         const current = scopes.get(id);
         if (closed || current?.fiber !== fiber) return;
-        if (fiber.state !== 2 && controller?.mayRetainCurrent(id)) {
+        if (!fiber.isReady && controller?.mayRetainCurrent(id)) {
           current.continuityLost = true;
           schedule();
         }
-        if (fiber.state === 2) statuses[id] = {phase: 'active'};
+        if (fiber.isReady) statuses[id] = {phase: 'active'};
         else if (fiber.state === 0) {
           const dependencies = Object.keys(fiber.inject).filter(key => !get(key));
           statuses[id] = {phase: 'missing-dependency', reason: 'Waiting for services: ' + dependencies.join(', ')};
@@ -122,9 +124,9 @@ export function createExtrasPlugin(distribution: Distribution) {
       };
 
       const reconcile = async () => {
-        if (closed) return;
+        if (retiring()) return;
         for (const id of distribution.moduleIds) {
-          if (closed) return;
+          if (retiring()) return;
           const values = moduleConfig(id);
           // A previous sibling may have awaited asynchronous disposal. Never reuse its admission snapshot.
         const handover = controller.state().modules[id];
@@ -139,7 +141,7 @@ export function createExtrasPlugin(distribution: Distribution) {
           if (current && !allowed) {
             scopes.delete(id);
             await current.fiber.dispose();
-            if (closed) return;
+            if (retiring()) return;
           }
           if (!allowed) {
             statuses[id] = !enabled && handover?.phase !== 'conflict' && handover?.phase !== 'failed' ? {phase: 'disabled'} : {
@@ -174,20 +176,20 @@ export function createExtrasPlugin(distribution: Distribution) {
             const input: Record<string, unknown> = {};
             const fields = (plugin.Config as Schemastery<any>).dict ?? {};
             for (const key of Object.keys(fields)) Object.defineProperty(input, key, {enumerable: true, get: () => running.values[key]});
-            const mounted = ctx.plugin({name: plugin.name, inject: plugin.inject, apply: (scope: Context, settings: Record<string, unknown>) => {
+            const mounted = ctx.use({name: plugin.name, inject: plugin.inject, apply: (scope: Context, settings: Record<string, unknown>) => {
               // Cordis can invoke apply later, or again on this same Fiber, when a
               // dependency returns. Retention never authorizes that new activation.
-              if (closed || !controller.isModuleReady(id) || !launchUsesLoadedGeneration()) {
+              if (retiring() || !controller.isModuleReady(id) || !launchUsesLoadedGeneration()) {
                 throw new Error('Extras feature activation requires the current installed generation and a fresh ownership grant');
               }
               return plugin.apply(scope, settings, (key, expected) => {
-                if (closed || scopes.get(id) !== running) return false;
+                if (retiring() || scopes.get(id) !== running) return false;
                 const live = config.modules?.[id];
                 const enabled = plain(live?.enabled) ?? moduleDefaultEnabled(id);
                 return enabled === true && plain(live?.[key]) === expected && (controller.isModuleReady(id) || retains(id, running));
               });
             }} as Plugin, input);
-            // ctx.plugin returns a thenable facade; native event filters compare the raw fiber.
+            // ctx.use returns a thenable facade; native event filters compare the raw fiber.
             const fiber = mounted.ctx.fiber;
             running.fiber = fiber;
             scopes.set(id, running);
@@ -200,7 +202,7 @@ export function createExtrasPlugin(distribution: Distribution) {
         }
       };
       const schedule = () => {
-        if (closed) return;
+        if (retiring()) return;
         queue = queue.then(reconcile).catch(error => { if (!closed) log.warn('Module reconciliation failed: %s', error); });
       };
       const start = () => {
@@ -237,7 +239,7 @@ export function createExtrasPlugin(distribution: Distribution) {
       }));
       const diagnostics = (id: ModuleId): Pick<ModuleState, 'capabilities' | 'details'> | undefined => {
         const current = scopes.get(id);
-        if (!current || current.fiber.state !== 2 || statuses[id]?.phase !== 'active') return undefined;
+        if (!current || !current.fiber.isReady || statuses[id]?.phase !== 'active') return undefined;
         try { return distribution.modulePlugins[id]?.runtimeStatus?.(current.fiber.ctx); }
         catch { return undefined; } // A status reader must never break the authenticated status route.
       };

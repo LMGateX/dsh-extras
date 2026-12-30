@@ -1,5 +1,5 @@
 // Derived from @deepseek-ai/dsh-goal-round-driver historical published bundles
-// and the audited 0.4.0-rc.1 artifact (byte-identical to 0.4.0-alpha.2).
+// and the audited 0.4.1-alpha.1 artifact.
 // Copyright (c) 2026 DeepSeek. MIT; see
 // UPSTREAM-LICENSE.txt and provenance.json.
 import { isDeepStrictEqual } from 'node:util';
@@ -34,7 +34,7 @@ export interface DriverBehavior {
 	readonly disarmsOnDisposedAbort: boolean;
 }
 /**
-* Exact 0.4.0-rc.1 root-tree join. Ordinary members return false natively; the port
+* Exact 0.4.1-alpha.1 root-tree join. Ordinary members return false natively; the port
 * never substitutes an obsolete creator-subtree join or an all-resident hold.
 */
 interface ProgressingDescendants {
@@ -114,7 +114,7 @@ export function installNativeDriver(ctx: Context, policy: DriverPolicy | undefin
 	}
 	/** Whether this exact lifecycle is quiescent with no competing prompt. */
 	function readyToDrive(state: DriverState): boolean {
-		return ctx.fiber.state === 2 && !stopping && !state.stopping && ctx.agents.get(state.agent.id) === state.agent && state.agent.status === "idle" && !state.competingQueued;
+		return ctx.fiber.isLive && !ctx.fiber.isDisposed && !stopping && !state.stopping && ctx.agents.get(state.agent.id) === state.agent && state.agent.status === "idle" && !state.competingQueued;
 	}
 	/** Recheck every condition that an awaited checkpoint may have changed. */
 	function readyAfterCheckpoint(state: DriverState): boolean {
@@ -392,7 +392,7 @@ export function installNativeDriver(ctx: Context, policy: DriverPolicy | undefin
 		function validReservation(state: DriverState, content: readonly ContentBlock[], source: GoalMessageSource): boolean {
 			const attempt = state.attempt;
 			const goal = currentGoal(state);
-			return ctx.fiber.state === 2 && !stopping && !state.stopping && attempt !== void 0 && attempt.phase === "claimed" && !attempt.stale && sameQueued(content, source, attempt) && goal !== void 0 && goal.id === source.goalId && goal.revision === source.revision && goal.phase === "active" && goal.activation === "armed" && source.round === goal.roundsStarted + 1 && allows(state.agent);
+			return ctx.fiber.isLive && !ctx.fiber.isDisposed && !stopping && !state.stopping && attempt !== void 0 && attempt.phase === "claimed" && !attempt.stale && sameQueued(content, source, attempt) && goal !== void 0 && goal.id === source.goalId && goal.revision === source.revision && goal.phase === "active" && goal.activation === "armed" && source.round === goal.roundsStarted + 1 && allows(state.agent);
 		}
 		ctx.on("agent/pre-step", async ({ agent, messages, signal }, next) => {
 			const submitted = messages.find((message): message is UserMessage & { readonly source: GoalMessageSource } => isGoalRoundSource(message.source));
@@ -467,7 +467,7 @@ export function installNativeDriver(ctx: Context, policy: DriverPolicy | undefin
 		// Install inside the composite effect, after the native mount disarm.
 		// An eager subscription callback therefore sees all native fences installed.
 		unsubscribe = policy?.subscribe((agent) => {
-			if (stopping || ctx.fiber.state !== 2 || ctx.agents.get(agent.id) !== agent) return;
+			if (stopping || !ctx.fiber.isLive || ctx.fiber.isDisposed || ctx.agents.get(agent.id) !== agent) return;
 			const state = stateFor(agent);
 			if (state !== void 0) requestDrive(state);
 		});

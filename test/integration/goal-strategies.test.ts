@@ -49,7 +49,7 @@ test('replacement to off and native restore one original stock driver while pres
   assert.equal(off.activation, 'armed')
   assert.equal(off.phase, 'active')
   assert.equal(handle.state.requests.length, 0)
-  assert.equal(f.stockEntry().fiber?.uid, null)
+  assert.equal(f.stockEntry().fiber?.isDisposed, true)
   await f.update({ strategy: 'native' })
   await until(f.status, state => state.capabilities.continuation.phase === 'active' && state.details.goalWait.mounted === 'host-driver', 'stock restored')
   await until(() => handle.state.requests.length, count => count === 1, 'official native ignores owned Jobs')
@@ -104,7 +104,7 @@ test('unloading replacement restores stock and eligible goal, with no leaked tra
   const descriptor = Object.getOwnPropertyDescriptor(f.ctx.goals, 'disarm')
   await f.fiber.dispose()
   assert.equal(f.stockEntry().fiber?.state, 2)
-  assert.notEqual(f.stockEntry().fiber?.uid, null)
+  assert.equal(f.stockEntry().fiber?.isDisposed, false)
   assert.equal(f.ctx.goals.get(handle.agent).id, before.id)
   await until(() => handle.state.requests.length, count => count === 1, 'restored official continuation')
   assert.deepEqual(Object.getOwnPropertyDescriptor(f.ctx.goals, 'disarm'), descriptor)
@@ -186,7 +186,7 @@ test('live replacement policy wakes existing eligible goals without remounting i
   await f.update({ strategy: 'replacement', waitForJobs: false })
   await until(() => handle.state.requests.length, count => count === 1, 'saved policy wakes port')
   assert.equal([...runtime.fibers][0], before)
-  assert.equal(before.uid !== null, true)
+  assert.equal(before.isDisposed, false)
   assert.equal(f.ctx.goals.get(handle.agent).roundsStarted, 1)
 })
 
@@ -223,7 +223,7 @@ test('busy replacement drain stays pending with no stock admission and honors ex
     await f.update({ strategy: 'native' })
     await until(f.status, state => state.details.goalWait.requested === 'native' && state.capabilities.continuation.phase === 'unavailable', 'busy drain pending')
     assert.equal(f.status().details.goalWait.mounted, 'none')
-    assert.equal(f.stockEntry().fiber?.uid, null)
+    assert.equal(f.stockEntry().fiber?.isDisposed, true)
     f.ctx.goals.disarm(handle.agent)
     release.resolve()
     await handle.agent.whenIdle()
@@ -287,7 +287,7 @@ test('module runtimeStatus reports an actual dependency-pending replacement unti
   await until(f.status, state => !!state.details.goalWait.fallback, 'missing Jobs pending diagnostic')
   assert.equal(f.status().capabilities.continuation.phase, 'unavailable')
   assert.equal(f.status().details.goalWait.mounted, 'none')
-  assert.equal(f.stockEntry().fiber?.uid, null)
+  assert.equal(f.stockEntry().fiber?.isDisposed, true)
   const handle = await f.createAgent({ sessionId: 'pending-created-goal' })
   const goal = f.ctx.goals.create(handle.agent, { objective: 'goal created during pending mount', maxGoalRounds: 1 })
   await f.ctx.sessions.flush(handle.agent.session)
@@ -415,7 +415,7 @@ test('a nonconfigurable foreign disarm descriptor cannot prevent replacement unl
   Object.defineProperty(f.ctx.goals, 'disarm', foreign)
   await f.fiber.dispose()
   assert.equal(f.stockEntry().fiber?.state, 2, 'stock restoration runs even when a temporary observer cannot be installed')
-  assert.notEqual(f.stockEntry().fiber?.uid, null)
+  assert.equal(f.stockEntry().fiber?.isDisposed, false)
   const after = f.ctx.goals.get(handle.agent)
   assert.equal(after.id, before.id); assert.equal(after.revision, before.revision)
   assert.equal(after.activation, 'disarmed'); assert.equal(after.phase, 'active')
@@ -532,8 +532,8 @@ test('ordinary module replacement uses the pinned port, retains armed authority 
   const state = await until(() => goalWait.runtimeStatus(f.fiber.ctx), value => value.capabilities.continuation.phase !== 'unavailable' || !!value.details.goalWait.fallback, 'replacement mount')
   assert.equal(state.details.goalWait.mounted, 'replacement-port', JSON.stringify(state))
   assert.deepEqual(state.details.goalWait.host, {
-    distribution: '0.4.0-rc.1', cordis: '4.3.0',
-    driverSha256: '8c56696eaac68e61a38b1068ea0f0dff976440e72b49ef4814fbea93c8b48b0c',
+    distribution: '0.4.1-alpha.1', cordis: '4.3.1-alpha.1',
+    driverSha256: 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884',
   })
   const handle = await runtime.createAgent({ sessionId: 'parity-goal-port' })
   let finish!: (value: { status: string }) => void
@@ -637,7 +637,7 @@ test('a first-step subagent fork inherits the open turn but holds only its live 
   } finally { releaseRoot.resolve(); releaseChild.resolve(); off(); await fork?.dispose() }
 })
 
-for (const strategy of ['native', 'replacement']) test(`0.4.0-rc.1 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
+for (const strategy of ['native', 'replacement']) test(`0.4.1-alpha.1 `+strategy+' joins the whole root tree but does not block a member goal on its grandchild', { timeout: 15000 }, async t => {
   const f = await createGoalRuntime(t, { subagents: true, config: { strategy } })
   await until(f.status, state => state.capabilities.continuation.phase === 'active', strategy+' tree owner')
   const root = await f.createAgent({ sessionId: 'tree-root-'+strategy, route: 'tree-root-route-'+strategy })

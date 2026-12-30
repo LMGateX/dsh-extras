@@ -14,7 +14,7 @@ export interface Config { enabled: boolean }
 export const Config: Schemastery<any, any, any> = z.object({ enabled: z.boolean().default(false).volatile() });
 export const name = 'extras-host-timezone';
 export const inject = ['clientModules', 'webServer', 'profileContext'];
-const VERSION = '0.4.0-rc.1';
+const VERSION = '0.4.1-alpha.1';
 const PREFIX = '/extras/host-timezone';
 // The pinned session script alone is ~100 KiB. Batch only schedule-sized work.
 const MIN_SCRIPT_CHARS = 384 * 1024;
@@ -108,7 +108,7 @@ async function verifyHost(anchor: unknown): Promise<void> {
     if (id === '@deepseek-ai/dsh-client-connection') {
       // Verify the unmodified browser implementation and its closed-over support, not a transformed target.
       const source = await readFile(join(dirname(manifestPath), 'lib/client.browser.js'));
-      if (createHash('sha256').update(source).digest('hex') !== '46e64ab672cb3ca611d23dccf579e005a93d96d4cad41b3696c809df0bcbe9cc') throw new Error('unsupported-native-connection-artifact');
+      if (createHash('sha256').update(source).digest('hex') !== '3e68748c198f08cf9ebd69b60809f8f52bca1fb4f2eb1d27765fb74d3481e8a3') throw new Error('unsupported-native-connection-artifact');
     }
   }));
 }

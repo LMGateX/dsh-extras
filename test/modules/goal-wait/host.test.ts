@@ -2,7 +2,53 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import { goalWaitGate } from '../../../src/modules/goal-wait/index.ts'
+import { assertHostVersion } from '../../../src/modules/goal-wait/driver/host-version.ts'
+import { installNativeDriver } from '../../../src/modules/goal-wait/driver/native-driver.ts'
+import { until } from '../../integration/loader-harness.ts'
 import { createRuntime, load, runtimeVersion } from '../retry/runtime.ts'
+
+for (const strategy of ['native', 'replacement']) test(`${strategy} drives a goal while the driver is live but still loading`, { timeout: 10000 }, async t => {
+  const runtime = await createRuntime({ product: false, retry: false })
+  t.after(() => runtime.dispose())
+  const { ctx } = runtime
+  await ctx.use((await load<any>('dsh-goal')).default).await()
+  const native = await load<any>('dsh-goal-round-driver')
+  const host = await assertHostVersion(ctx)
+  const entered = Promise.withResolvers<void>()
+  const release = Promise.withResolvers<void>()
+  const driver = ctx.use({
+    inject: native.inject,
+    async apply(scope: typeof ctx) {
+      if (strategy === 'native') native.apply(scope)
+      else installNativeDriver(scope, undefined, host.driver)
+      entered.resolve()
+      await release.promise
+    },
+  })
+  try {
+    await Promise.race([entered.promise, driver.await()])
+    assert.equal(driver.isLive, true)
+    assert.equal(driver.isReady, false)
+    const handle = await runtime.createAgent({ sessionId: `loading-${strategy}` })
+    ctx.goals.create(handle.agent, { objective: 'live before ready', maxGoalRounds: 1 })
+    await until(() => handle.state.requests.length, count => count === 1, 'round during loading')
+    await handle.agent.whenIdle()
+    assert.equal(ctx.goals.get(handle.agent).roundsStarted, 1)
+    if (strategy === 'replacement') {
+      const signal = driver.signal
+      void driver.dispose()
+      assert.equal(driver.isDisposed, true)
+      assert.equal(driver.isLive, true, 'loading is still live until apply returns')
+      assert.equal(signal.aborted, false)
+      const late = await runtime.createAgent({ sessionId: 'disposed-while-loading', route: 'late-mock' })
+      ctx.goals.create(late.agent, { objective: 'no late round', maxGoalRounds: 1 })
+      await ctx.sessions.flush(late.agent.session)
+      await new Promise<void>(resolve => setImmediate(resolve))
+      assert.equal(late.state.requests.length, 0)
+      assert.equal(ctx.goals.get(late.agent).roundsStarted, 0)
+    }
+  } finally { release.resolve(); await driver.await() }
+})
 
 test('a quiet native Job settlement wakes an activation hold without an artificial agent event', { timeout: 10000 }, async () => {
   const runtime = await createRuntime({ product: false, retry: false })
@@ -62,7 +108,7 @@ test('conventional gate holds and releases beside the current official goal driv
     await ended
     assert.equal(ctx.goals.get(agent).roundsStarted, 1)
     assert.equal(handle.state.requests.length, 1)
-    assert.equal(driver.uid === null, false, 'the original native driver was not unloaded')
+    assert.equal(driver.isDisposed, false, 'the original native driver was not unloaded')
     t.diagnostic('real native goal driver and job registry: DSH ' + runtimeVersion)
   } finally { detachController?.(); await runtime.dispose() }
 })

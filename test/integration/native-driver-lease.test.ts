@@ -46,7 +46,7 @@ async function fixture(t: TestContext, options: HostDriverOwnerOptions = {}, bef
   const row = ctx.plugin({ name: 'synthetic-extras-row', apply(scope: any) { owner = createHostDriverOwner(scope, options); } });
   await row.await();
   const native = await loadHost('dsh-goal-round-driver');
-  const live = () => [...ctx.registry.get(native)?.fibers ?? []].filter((fiber: any) => fiber.uid !== null);
+  const live = () => [...ctx.registry.get(native)?.fibers ?? []].filter((fiber: any) => !fiber.isDisposed);
   t.after(async () => { await owner.close(); });
   const blockImport = () => {
     blocked = { entered: Promise.withResolvers<void>(), release: Promise.withResolvers<void>() };
@@ -55,9 +55,9 @@ async function fixture(t: TestContext, options: HostDriverOwnerOptions = {}, bef
   return { runtime, ctx, loader, entry, commits, owner: owner!, row, live, native, blockImport };
 }
 
-test('unverified native version or changed 0.4.0-rc.1 driver bytes never acquire the stock slot', async t => {
+test('unverified native version or changed 0.4.1-alpha.1 driver bytes never acquire the stock slot', async t => {
   const refused = ['0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
-    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '99.0.0'];
+    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '99.0.0'];
   for (const kind of [...refused, 'changed-artifact']) await t.test(kind, async t => {
     const root = await mkdtemp(join(tmpdir(), 'ex-owner-refusal-'));
     t.after(async () => { assert.ok(root.startsWith(join(tmpdir(), 'ex-owner-refusal-'))); await rm(root, {recursive:true,force:true}); });
@@ -68,7 +68,7 @@ test('unverified native version or changed 0.4.0-rc.1 driver bytes never acquire
     for (const name of ['cordis', 'cordis-plugin-loader']) await symlink(dirname(requireHost.resolve('@deepseek-ai/' + name + '/package.json')), join(scope, name), 'dir');
     const driver = join(scope, 'dsh-goal-round-driver');
     await mkdir(driver);
-    const version = kind === 'changed-artifact' ? '0.4.0-rc.1' : kind;
+    const version = kind === 'changed-artifact' ? '0.4.1-alpha.1' : kind;
     await writeFile(join(driver, 'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version,type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
     const published = await readFile(requireHost.resolve('@deepseek-ai/dsh-goal-round-driver'));
     await writeFile(join(driver, 'index.js'), kind === 'changed-artifact' ? 'export function apply() {}\n' : published);
@@ -78,7 +78,7 @@ test('unverified native version or changed 0.4.0-rc.1 driver bytes never acquire
     const denied = await f.owner.transition({strategy:'off'});
     assert.equal(denied.phase, 'failed');
     assert.match(denied.reason ?? '', /unverified native driver\/Cordis artifact/);
-    assert.equal(original.uid === null, false, 'stock authority was not revoked');
+    assert.equal(original.isDisposed, false, 'stock authority was not revoked');
     assert.deepEqual(f.live(), [original]);
     assert.deepEqual(f.entry.options, options);
     assert.equal(Object.hasOwn(f.entry, 'disabled'), false);
@@ -89,11 +89,17 @@ test('unverified native version or changed 0.4.0-rc.1 driver bytes never acquire
 test('off suppresses only runtime, then close restores the original enabled Loader entry', async t => {
   const f = await fixture(t);
   const old = f.entry.fiber!.ctx.fiber;
+  const oldId = old.id;
+  const signal = old.signal;
+  assert.ok(old.runtime?.fibers instanceof Set);
   const options = structuredClone(f.entry.options);
   const held = await f.owner.transition({ strategy: 'off' });
   assert.equal(held.phase, 'active');
   assert.equal(held.effective, 'none');
-  assert.equal(old.uid, null);
+  assert.equal(old.isDisposed, true);
+  assert.equal(old.id, oldId);
+  assert.equal(signal.aborted, true);
+  assert.equal(old.runtime?.fibers.size, 0);
   assert.equal(f.live().length, 0);
   assert.deepEqual(f.entry.options, options);
   assert.deepEqual(f.commits, [], 'no implicit self-dispose disabled write');
@@ -102,6 +108,7 @@ test('off suppresses only runtime, then close restores the original enabled Load
   assert.equal(restored.phase, 'active');
   assert.equal(f.live().length, 1);
   assert.notEqual(f.entry.fiber!.ctx.fiber, old);
+  assert.notEqual(f.entry.fiber!.id, oldId);
   assert.equal(f.entry.fiber!.state, 2);
   assert.deepEqual(f.entry.options, options);
   assert.deepEqual(f.commits, []);
@@ -118,7 +125,7 @@ test('late foreign native mount synchronously revokes replacement and reports co
     return { rawFiber: replacement, stop: async () => { await replacement.dispose(); } };
   } });
   const stranger = f.ctx.plugin(f.native);
-  assert.equal(replacement.uid, null, 'old owner is revoked before foreign driver can apply');
+  assert.equal(replacement.isDisposed, true, 'old owner is revoked before foreign driver can apply');
   await stranger.await();
   assert.equal(f.owner.snapshot().phase, 'conflict');
   assert.ok(changes.includes('conflict'));
@@ -151,7 +158,7 @@ test('activation/native keep stock identity and known Loader remounts stay suppr
   await f.owner.transition({ strategy: 'off' });
   await f.entry.init(); // The public path used when configuration/HMR remounts this entry.
   await f.entry.fiber!.await();
-  assert.equal(f.entry.fiber!.uid, null);
+  assert.equal(f.entry.fiber!.isDisposed, true);
   assert.equal(f.live().length, 0);
   await f.row.dispose();
   assert.equal(f.owner.snapshot().effective, 'stock');
@@ -233,13 +240,28 @@ test('pending replacement dependency is not reported active, then snapshot follo
   } });
   assert.equal(pending.phase, 'missing-dependency');
   assert.notEqual(pending.effective, 'replacement');
+  const id = raw.id;
+  assert.equal(raw.isDisposed, false);
+  assert.equal(raw.isLive, false);
+  assert.equal(pending.ownedFiberUid, id);
   f.ctx.reflect.provide('syntheticLeaseDependency', {});
   await new Promise<void>(done => setImmediate(done)); await raw.await();
   assert.equal(f.owner.snapshot().effective, 'replacement');
   assert.equal(f.owner.snapshot().phase, 'active');
   assert.equal(changes.at(-1), 'active', 'live status projection also observes native dependency activation');
   assert.equal(f.owner.snapshot().reason, undefined);
-  await raw.dispose();
+  const signal = raw.signal;
+  const restarting = raw.restart();
+  assert.equal(signal.aborted, true, 'unload revokes a retained signal synchronously');
+  assert.notEqual(f.owner.snapshot().phase, 'active');
+  await restarting;
+  assert.equal(raw.id, id);
+  assert.equal(raw.signal.aborted, false);
+  assert.equal(f.owner.snapshot().phase, 'active');
+  const disposing = raw.dispose();
+  assert.equal(raw.isDisposed, true);
+  await disposing;
+  assert.equal(raw.id, id);
   assert.notEqual(f.owner.snapshot().phase, 'active');
 });
 
@@ -276,7 +298,7 @@ test('explicit stock disable/removal is preserved and unmanaged composition stay
   const unavailable = await owner.transition({ strategy: 'off' });
   assert.equal(unavailable.phase, 'failed');
   assert.match(unavailable.reason!, /Loader is required/);
-  assert.notEqual(native.uid, null, 'manual native callback is never disposed or adopted');
+  assert.equal(native.isDisposed, false, 'manual native callback is never disposed or adopted');
   await owner.close();
 });
 
@@ -315,9 +337,9 @@ test('a same-name foreign mount during an awaited factory revokes the exact pend
   } });
   await ready.promise;
   let revokedBeforeApply = false;
-  const foreign = f.ctx.plugin({ name: 'goal-wait-owned-replacement-driver', apply() { revokedBeforeApply = candidate.uid === null; } });
+  const foreign = f.ctx.plugin({ name: 'goal-wait-owned-replacement-driver', apply() { revokedBeforeApply = candidate.isDisposed; } });
   try {
-    assert.equal(candidate.uid, null);
+    assert.equal(candidate.isDisposed, true);
     await foreign.await();
     assert.equal(revokedBeforeApply, true);
   } finally { release.resolve(); }
@@ -332,7 +354,7 @@ test('autoDispose false gives the mode exactly one observed unload transaction',
   const events: string[] = [];
   let observing = false;
   const off = f.ctx.on('internal/plugin', (fiber: any) => {
-    if (fiber.uid !== null && fiber.runtime?.name === 'goal-round-driver') events.push(observing ? 'observed-native' : 'unobserved-native');
+    if (!fiber.isDisposed && fiber.runtime?.name === 'goal-round-driver') events.push(observing ? 'observed-native' : 'unobserved-native');
   }, { global: true });
   f.row.ctx.effect(() => async () => {
     observing = true; events.push('observer-on');
@@ -352,7 +374,7 @@ test('a factory that mounts then throws cannot leave an unreturned candidate act
     throw new Error('synthetic factory failure after mount');
   } });
   assert.equal(result.phase, 'failed');
-  assert.equal(raw.uid, null);
+  assert.equal(raw.isDisposed, true);
   await f.owner.close();
   assert.equal(f.live().length, 1);
 });
@@ -380,11 +402,12 @@ test('foreign native arriving inside blocked restoration import is not duplicate
   const closing = f.owner.close();
   await blocked.entered.promise;
   const foreign = f.ctx.plugin(f.native); await foreign.await();
-  const foreignUid = foreign.uid;
+  const foreignId = foreign.id;
   blocked.release.resolve();
   const result = await closing;
   assert.equal(f.live().filter((fiber: any) => fiber.state === 2).length, 1, 'restoration must not create a second executable native callback');
-  assert.equal(foreign.uid, foreignUid, 'foreign fiber is not ours to kill');
+  assert.equal(foreign.id, foreignId);
+  assert.equal(foreign.isDisposed, false, 'foreign fiber is not ours to kill');
   assert.equal(foreign.state, 2);
   assert.equal(result.phase, 'conflict');
   assert.notEqual(result.effective, 'stock');
@@ -410,12 +433,13 @@ test('activation/native retain read-only foreign observation without stopping ei
     const f = await fixture(t, { onConflict: () => { withdrewGate = true; } });
     await f.owner.transition({ strategy });
     const stock = f.entry.fiber!.ctx.fiber;
-    const stockUid = stock.uid;
+    const stockId = stock.id;
     const foreign = f.ctx.plugin(f.native); await foreign.await();
     assert.equal(withdrewGate, true, strategy + ' must synchronously notify the feature to withdraw its gate');
     assert.equal(f.owner.snapshot().phase, 'conflict');
-    assert.equal(stock.uid, stockUid, 'observer does not own the original stock callback');
-    assert.notEqual(foreign.uid, null);
+    assert.equal(f.entry.fiber!.id, stockId);
+    assert.equal(stock.isDisposed, false, 'observer does not own the original stock callback');
+    assert.equal(foreign.isDisposed, false);
     assert.equal(f.live().filter((fiber: any) => fiber.state === 2).length, 2, 'observer reports the pre-existing foreign composition instead of pretending to repair unknown owners');
     await f.owner.close();
     assert.equal(f.owner.snapshot().phase, 'conflict');
@@ -428,7 +452,7 @@ test('foreign arriving before restoration publication cancels only the exact PEN
   let pending: any;
   let publishedState: number | undefined;
   const f = await fixture(t, {}, (ctx, entry) => ctx.on('internal/plugin', (fiber: any) => {
-    if (fiber.uid === null || fiber.entry !== entry || fiber.runtime?.name !== 'goal-round-driver') return;
+    if (fiber.isDisposed || fiber.entry !== entry || fiber.runtime?.name !== 'goal-round-driver') return;
     pending = fiber; publishedState = fiber.state;
   }, { global: true }));
   await f.owner.transition({ strategy: 'off' });
@@ -439,9 +463,9 @@ test('foreign arriving before restoration publication cancels only the exact PEN
   blocked.release.resolve();
   const result = await closing;
   assert.equal(publishedState, 0, 'only a not-yet-applied candidate is cancelled');
-  assert.equal(pending.uid, null);
+  assert.equal(pending.isDisposed, true);
   assert.equal(pending.entry === undefined, true, 'candidate remains detached after Loader disposal observers');
-  assert.notEqual(foreign.uid, null); assert.equal(foreign.state, 2);
+  assert.equal(foreign.isDisposed, false); assert.equal(foreign.state, 2);
   assert.equal(f.live().filter((fiber: any) => fiber.state === 2).length, 1);
   assert.equal(result.phase, 'conflict');
   assert.deepEqual(f.commits, []);
@@ -485,12 +509,12 @@ test('public native HMR restoration race with concurrent row disposal preserves 
   await blocked.entered.promise;
   const unloading = f.row.dispose();
   const foreign = f.ctx.plugin(f.native); await foreign.await();
-  const uid = foreign.uid;
+  const id = foreign.id;
   blocked.release.resolve();
   const [result] = await Promise.all([restoring, unloading]);
   assert.equal(result.phase, 'conflict');
   assert.equal(f.owner.snapshot().phase, 'conflict');
-  assert.equal(foreign.uid, uid); assert.equal(foreign.state, 2);
+  assert.equal(foreign.id, id); assert.equal(foreign.state, 2);
   assert.equal(f.live().filter((fiber: any) => fiber.state === 2).length, 1);
   assert.deepEqual(f.commits, []);
 });
@@ -542,7 +566,7 @@ test('real ConfigEditor Save/recompose recognizes intentional runtime suppressio
   const descriptor = Object.getOwnPropertyDescriptor(stock, 'disabled');
   await f.update({ strategy: 'off' }); // Public ConfigEditor.edit -> native Include recompose + inactiveEntries.
   assert.equal(owner!.snapshot().effective, 'none', JSON.stringify(owner!.snapshot()));
-  assert.equal(stock.fiber!.uid, null);
+  assert.equal(stock.fiber!.isDisposed, true);
   assert.deepEqual(stock.options, before);
   const patches = parseYaml(await readFile(join(f.profile, 'cordis.patch.yml'), 'utf8'));
   assert.equal(JSON.stringify(patches).includes('"disabled"'), false);
@@ -571,9 +595,9 @@ test('runtime disabled view delegates native intent and only CAS-restores a desc
   const foreign = { configurable: true, enumerable: true, get() { return true; } };
   Object.defineProperty(f.entry, 'disabled', foreign);
   assert.equal(f.owner.snapshot().phase, 'conflict');
-  assert.notEqual(raw.uid, null, 'a pure snapshot must not dispose a driver');
+  assert.equal(raw.isDisposed, false, 'a pure snapshot must not dispose a driver');
   f.ctx.emit('loader/config-update');
-  assert.equal(raw.uid, null, 'next public checkpoint revokes owned execution');
+  assert.equal(raw.isDisposed, true, 'next public checkpoint revokes owned execution');
   assert.equal((await f.owner.close()).phase, 'conflict');
   assert.deepEqual(Object.getOwnPropertyDescriptor(f.entry, 'disabled'), { ...foreign, set: undefined });
   assert.deepEqual(f.entry.options, options);
@@ -585,12 +609,13 @@ test('runtime disabled view delegates native intent and only CAS-restores a desc
 
 test('unknown initial disabled getter is not adopted or overwritten', async t => {
   const f = await fixture(t);
-  const uid = f.entry.fiber!.uid;
+  const id = f.entry.fiber!.id;
   const foreign = { configurable: true, enumerable: false, get() { return false; } };
   Object.defineProperty(f.entry, 'disabled', foreign);
   const result = await f.owner.transition({ strategy: 'off' });
   assert.equal(result.phase, 'conflict');
-  assert.equal(f.entry.fiber!.uid, uid);
+  assert.equal(f.entry.fiber!.id, id);
+  assert.equal(f.entry.fiber!.isDisposed, false);
   await f.owner.close();
   assert.deepEqual(Object.getOwnPropertyDescriptor(f.entry, 'disabled'), { ...foreign, set: undefined });
   assert.deepEqual(f.commits, []);
@@ -622,7 +647,7 @@ test('descriptor takeover at a real native Agent pre-step revokes owned driver b
   await handle.agent.whenIdle();
   await raw.await(); off();
   assert.equal(handle.state.requests.length, 0, 'no offline provider call crossed the invalid lease');
-  assert.equal(raw.uid, null);
+  assert.equal(raw.isDisposed, true);
   assert.equal(f.owner.snapshot().phase, 'conflict');
   await f.owner.close();
   assert.deepEqual(Object.getOwnPropertyDescriptor(f.entry, 'disabled'), { ...foreign, set: undefined });
@@ -709,7 +734,7 @@ test('native user disable at a real owned pre-step also revokes execution withou
   await changed.promise;
   await handle.agent.whenIdle(); off();
   assert.equal(handle.state.requests.length, 0, 'native user-disabled intent fences the next owned provider dispatch');
-  assert.equal(raw.uid, null);
+  assert.equal(raw.isDisposed, true);
   await f.owner.close();
   assert.equal(f.entry.options.disabled, true);
   assert.equal(f.entry.disabled, true);

@@ -60,7 +60,8 @@ export function createGoalMode(ctx: Context, policy: () => ResolvedConfig, mayEv
     host = await assertHostVersion(ctx)
     gate?.closeWithoutRearm(); gate = undefined
     let stop: (() => Promise<void>) | undefined
-    const rawFiber = ctx.plugin({
+    if (closed || ctx.fiber.isDisposed || !ctx.fiber.isLive) throw new Error('Goal driver scope is unloading')
+    const rawFiber = ctx.use({
       name: 'goal-wait-owned-replacement-driver', inject: ['agents', 'goals', 'sessions', 'jobs'],
       apply(scope: Context) {
         const installed = installNativeDriver(scope, createBackgroundPolicy(scope, policy), host!.driver,
@@ -142,7 +143,7 @@ export function createGoalMode(ctx: Context, policy: () => ResolvedConfig, mayEv
         const closing = owner.close()
         await queue
         const state = await closing
-        const reason = authority?.finish(ctx[Context.root].fiber.state === 2 && state.phase === 'active' && state.effective === 'stock')
+        const reason = authority?.finish(ctx[Context.root].fiber.isReady && state.phase === 'active' && state.effective === 'stock')
         if (reason) fault = reason
       } finally { authority?.finish(false); authority = undefined }
     },

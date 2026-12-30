@@ -27,7 +27,7 @@ export interface RetrySettingsSnapshot {
   diagnostic?: string;
 }
 export const RETRY_BODY_LIMIT = 8192;
-const HOST_VERSION = '0.4.0-rc.1';
+const HOST_VERSION = '0.4.1-alpha.1';
 const deepseekApiKey = '@deepseek-ai/dsh-llm-deepseek-api-key';
 const deepseekAccount = '@deepseek-ai/dsh-llm-deepseek-account';
 const pi = '@deepseek-ai/dsh-llm-pi-ai';
@@ -58,7 +58,7 @@ async function nativeContract(anchor: string) {
   };
   const llm: typeof import('@deepseek-ai/dsh-llm') = await load('@deepseek-ai/dsh-llm');
   const boot: typeof import('@deepseek-ai/dsh-app-boot') = await load('@deepseek-ai/dsh-app-boot');
-  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.3.0');
+  const include: typeof import('@deepseek-ai/cordis-plugin-include') = await load('@deepseek-ai/cordis-plugin-include', '', '1.3.1-alpha.1');
   const official: typeof import('@deepseek-ai/dsh-official-bundles') = await load('@deepseek-ai/dsh-official-bundles');
   const editorName = '@deepseek-ai/dsh-config-editor';
   const scopedEditor = await qualifyEditor(requireHost.resolve(editorName),(await load(editorName)).ConfigEditor);
@@ -238,7 +238,8 @@ function inventory(services: NativeServices, contract: NativeContract): NativeTa
     const prototype = isPi ? contract.piAdapter : contract.deepseekAdapter;
     if (!adapter || !prototype || Object.getPrototypeOf(adapter) !== prototype) continue;
     const adapterOwner = isPi ? piOwner.length === 1 ? piOwner[0] : undefined : entry;
-    if (!adapterOwner?.fiber?.getEffects().some(effect => effect.label === 'llm.registerAdapter()')) continue;
+    // Settings checks the row, but a separate pi adapter can retain effects while draining tasks.
+    if (!adapterOwner?.fiber?.isReady || !adapterOwner.fiber.getEffects().some(effect => effect.label === 'llm.registerAdapter()')) continue;
     if (isPi && (!piModule || !ownsPiRoute(adapter, piModule.apply, provider, adapters))) continue;
     if (!writable(entry)) continue;
     const configured = retryProfile(row.value, path);

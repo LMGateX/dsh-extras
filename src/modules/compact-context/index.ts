@@ -617,7 +617,7 @@ function applyTools(ctx: Context, rawConfig: Record<string, unknown> = {}, obser
 /** Keep the native request modifier alive even when tool injection is pending. */
 export function apply(ctx: Context, rawConfig: Record<string, unknown> = {}): void | Promise<void> {
   // Direct module users may supply the documented minimal tool composition.
-  if (typeof ctx.plugin !== 'function') { applyTools(ctx, rawConfig); return; }
+  if (typeof ctx.use !== 'function') { applyTools(ctx, rawConfig); return; }
   let accepted = resolveConfig(rawConfig);
   validateConfig(accepted);
   const state: CapabilityState = { compactionReasoning: { phase: 'disabled' }, tools: { phase: 'disabled' } };
@@ -644,7 +644,7 @@ export function apply(ctx: Context, rawConfig: Record<string, unknown> = {}): vo
       toolCtx.effect(() => () => { updateTools = undefined; refreshToolsStatus(); });
     },
   };
-  ctx.plugin(child);
+  ctx.use(child);
   const on = ctx.on as unknown as (event: string, listener: () => void) => void;
   on('loader/volatile-update', () => {
     let next: ResolvedConfig;

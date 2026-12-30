@@ -49,7 +49,7 @@ test('root policy-only goal updates preserve held authority beside the unmodifie
   const jobId = ctx.jobs.start({ kind: 'workflow', label: 'root policy gate fixture', owner: handle.agent.id, run: () => ({ done, cancel: () => finish({ status: 'killed' }) }) });
   const goal = ctx.goals.create(handle.agent, { objective: 'Maintain held authority through live edits', maxGoalRounds: 1 });
   await pause(); assert.equal(ctx.goals.get(handle.agent).activation, 'disarmed');
-  const live = () => [...ctx.registry.values()].flatMap((item: any) => item.name === 'extras-goal-wait' ? [...item.fibers] : []).find((fiber: any) => fiber.uid !== null);
+  const live = () => [...ctx.registry.values()].flatMap((item: any) => item.name === 'extras-goal-wait' ? [...item.fibers] : []).find((fiber: any) => !fiber.isDisposed);
   const before = live();
   await f.update({ ...initial, modules: { goalWait: { ...initial.modules.goalWait, waitForSubagents: false } } }); await pause();
   assert.equal(live(), before);

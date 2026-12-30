@@ -305,6 +305,27 @@ async function foreignStockPiAdapter() {
   });
 }
 
+test('a provider draining tasks during restart cannot authorize retry edits', async t => {
+  const f = await fixture(t, { piRows: [{ id: 'openai-row', config: { provider: 'openai' } }] });
+  const target = (await f.request()).json.targets.find((item: any) => item.namespace === 'openai-row');
+  const fiber = f.ctx.get('configEditor')!.entries().find(entry => entry.options.id === 'native-pi')!.fiber!;
+  const gate = Promise.withResolvers<void>();
+  const task = fiber.task(() => gate.promise);
+  const restart = fiber.restart();
+  try {
+    assert.equal(fiber.isReady, false);
+    assert.ok(fiber.getEffects().some(effect => effect.label === 'llm.registerAdapter()'));
+    assert.deepEqual((await f.request()).json.targets.map((item: any) => item.provider), ['deepseek-official']);
+    const put = await f.request('PUT', { targetId: target.id, expectedRevision: target.revision, policy: normalPolicy });
+    assert.equal(put.code, 404);
+  } finally {
+    gate.resolve();
+    await Promise.all([task, restart]);
+  }
+  await f.loader.await();
+  assert.ok((await f.request()).json.targets.some((item: any) => item.id === target.id));
+});
+
 test('a dormant pi directory address cannot authorize changes for a foreign active adapter', async t => {
   const f=await fixture(t);
   const editor=f.ctx.get('configEditor')!;
@@ -382,28 +403,35 @@ test('a foreign Loader row cannot become a retry target by reusing the native pr
 
 test('older, unknown, and wrongly named host manifests close native policy access before inventory', async t => {
   const f=await fixture(t);
+  const current = '0.4.1-alpha.1';
   for (const [index, [name, version, llmVersion]] of [
-    ['@deepseek-ai/dsh','0.2.2-rc.4','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.1','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.3','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.4','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.2.3-alpha.40','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.20','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-alpha.1','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.1','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.2','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.3','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.3.0-rc.4','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.4.0-alpha.1','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.4.0-alpha.1'],
-    ['@deepseek-ai/dsh','0.4.0-alpha.2','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.4.0-alpha.2'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.3.0-rc.4'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.3.0-alpha.1'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.3.0-rc.1'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.3.0-rc.3'],
-    ['foreign-dsh','0.4.0-rc.1','0.4.0-rc.1'],
-    ['@deepseek-ai/dsh','0.4.0-rc.1','0.2.3-alpha.4'],
+    ['@deepseek-ai/dsh','0.4.0-rc.1',current],
+    ['@deepseek-ai/dsh',current,'0.4.0-rc.1'],
+    ['@deepseek-ai/dsh','0.4.0-rc.2',current],
+    ['@deepseek-ai/dsh',current,'0.4.0-rc.2'],
+    ['@deepseek-ai/dsh','0.4.1-alpha.10',current],
+    ['@deepseek-ai/dsh',current,'0.4.1-alpha.10'],
+    ['@deepseek-ai/dsh','0.2.2-rc.4',current],
+    ['@deepseek-ai/dsh','0.2.3-alpha.1',current],
+    ['@deepseek-ai/dsh','0.2.3-alpha.3',current],
+    ['@deepseek-ai/dsh','0.2.3-alpha.4',current],
+    ['@deepseek-ai/dsh','0.2.3-alpha.40',current],
+    ['@deepseek-ai/dsh','0.3.0-rc.20',current],
+    ['@deepseek-ai/dsh','0.3.0-alpha.1',current],
+    ['@deepseek-ai/dsh','0.3.0-rc.1',current],
+    ['@deepseek-ai/dsh','0.3.0-rc.2',current],
+    ['@deepseek-ai/dsh','0.3.0-rc.3',current],
+    ['@deepseek-ai/dsh','0.3.0-rc.4',current],
+    ['@deepseek-ai/dsh','0.4.0-alpha.1',current],
+    ['@deepseek-ai/dsh',current,'0.4.0-alpha.1'],
+    ['@deepseek-ai/dsh','0.4.0-alpha.2',current],
+    ['@deepseek-ai/dsh',current,'0.4.0-alpha.2'],
+    ['@deepseek-ai/dsh',current,'0.3.0-rc.4'],
+    ['@deepseek-ai/dsh',current,'0.3.0-alpha.1'],
+    ['@deepseek-ai/dsh',current,'0.3.0-rc.1'],
+    ['@deepseek-ai/dsh',current,'0.3.0-rc.3'],
+    ['foreign-dsh',current,current],
+    ['@deepseek-ai/dsh',current,'0.2.3-alpha.4'],
   ].entries()) {
     const scope=join(f.root,`synthetic-host-${index}`,'node_modules','@deepseek-ai');
     await mkdir(join(scope,'dsh'),{recursive:true});

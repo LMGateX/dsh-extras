@@ -62,7 +62,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
   assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:true});
   const stockEntry=ctx.loader.resolve('goal-round-driver');const official=await load('@deepseek-ai/dsh-goal-round-driver');
   ctx.registry.delete(official.apply);await stock.await();
-  assert.equal(stockEntry.fiber.ctx.fiber.uid,null,'actual MemoryLoader retains its exact stopped stock pointer');
+  assert.equal(stockEntry.fiber.ctx.fiber.isDisposed,true,'actual MemoryLoader retains its exact stopped stock pointer');
   assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:false},'known retired canonical stock is inactive, not foreign');
   assert.equal((await runMigration(f.host,target)).modules.goalWait?.ready,false,'a disposed pointer cannot grant the first stock restoration proof');
   await stockEntry.init();await ctx.loader.await();
@@ -101,7 +101,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
         // configuration below executes the actual module Config/apply/status seam.
         const previous=slot.fiber;ctx.registry.delete(official.apply);await previous.await();
       }
-      assert.equal(slot.fiber.ctx.fiber.uid,null);
+      assert.equal(slot.fiber.ctx.fiber.isDisposed,true);
       assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:false});
       assert.equal((await runMigration(f.host,target)).modules.goalWait?.ready,true,strategy+' rescan retains only the original root-local stock proof');
     } finally {

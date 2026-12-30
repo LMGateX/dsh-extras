@@ -30,11 +30,11 @@ async function checkStockProfile() {
   const { createUserMessage, LlmAdapter } = await import('@deepseek-ai/dsh-llm');
   const compactContext = await import('../../src/modules/compact-context/index.ts');
   assert.equal(await realpath(INSTALL_ANCHOR), await realpath(new URL('../../node_modules/@deepseek-ai/dsh/package.json', import.meta.url)));
-  assert.equal(JSON.parse(await readFile(INSTALL_ANCHOR, 'utf8')).version, '0.4.0-rc.1');
+  assert.equal(JSON.parse(await readFile(INSTALL_ANCHOR, 'utf8')).version, '0.4.1-alpha.1');
   const { ctx } = await runProfile({ profile: 'web', patchFiles: [],
     environment: createLaunchEnvironmentSnapshot([]), args: ['--host', '127.0.0.1', '--port', '0', '--no-open'] });
   try {
-    await ctx.plugin(compactContext, { compactTool: true, statusTool: true, guidance: true, guidanceText: guidance }).await();
+    await ctx.use(compactContext, { compactTool: true, statusTool: true, guidance: true, guidanceText: guidance }).await();
     assert.ok(ctx.tools.get(compact), 'Extras is registered in the host native root');
     const captures = new Map<SessionId, GenerateOptions[]>();
     const provider = 'extras-offline-chat-test';
@@ -45,7 +45,7 @@ async function checkStockProfile() {
       async *stream(options: GenerateOptions): AsyncGenerator<StreamChunk> {
         assert.ok(options.sessionId);
         const calls = captures.get(options.sessionId);
-        assert.ok(calls, 'only the two fixture Agents may call the model');
+        assert.ok(calls, 'only fixture Agents may call the model');
         assert.equal(options.purpose, undefined, 'first-turn history does not warrant a summary');
         calls.push(options);
         if (calls.length === 1) {
@@ -65,7 +65,8 @@ async function checkStockProfile() {
       }
     }
     ctx.llm.registerAdapter([provider], new OfflineModel());
-    for (const preset of ['chat', 'standard'] as const) {
+    assert.equal(ctx.agentPresets.defaultId, 'ptc');
+    for (const preset of ['chat', 'standard', 'ptc'] as const) {
       const sessionId = `native-admission-${preset}` as SessionId;
       const calls: GenerateOptions[] = [];
       captures.set(sessionId, calls);
@@ -75,7 +76,8 @@ async function checkStockProfile() {
       try {
         const { agent } = handle;
         const isChat = preset === 'chat';
-        assert.equal(Boolean(ctx.tools.get(compact, agent)), !isChat, `${preset} native tool lookup`);
+        const direct = preset === 'standard';
+        assert.equal(Boolean(ctx.tools.get(compact, agent)), direct, `${preset} native tool lookup`);
         agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Synthetic admission probe.' }], source: { kind: 'user' } }));
         await agent.whenIdle();
         assert.equal(calls.length, 2, `${preset} reached the provider and followed up after the tool result`);
@@ -84,6 +86,8 @@ async function checkStockProfile() {
         if (isChat) {
           assert.ok(names.includes('web_fetch'), 'the stock Chat root declares an enabled tool');
           assert.ok(names.every((name) => name === 'web_fetch' || name === 'web_search'), 'only native allowlisted tools are visible');
+        } else if (preset === 'ptc') {
+          assert.deepEqual(names, ['run_code'], 'Extras tools are bindings, not additional model tools');
         } else {
           for (const name of [compact, status]) assert.ok(names.includes(name), `Standard declares ${name}`);
         }
@@ -94,7 +98,7 @@ async function checkStockProfile() {
         assert.equal(results.length, 1, `${preset} recorded one native tool result`);
         const { error, message } = results[0]!.data;
         assert.equal(message.toolCallId, 'compact-probe');
-        if (isChat) assert.equal(error?.code, 'UNKNOWN_TOOL');
+        if (!direct) assert.equal(error?.code, 'UNKNOWN_TOOL');
         else {
           assert.equal(message.isError, false);
           assert.match(JSON.stringify(message.content), /neither the native pressure policy nor the native retained-tail selector produced a safe compaction/);
@@ -107,7 +111,7 @@ async function checkStockProfile() {
 if (process.argv[2] === worker) {
   await checkStockProfile();
 } else {
-  test('stock Chat neither advertises nor executes Extras compaction, unlike Standard', async () => {
+  test('stock Web admits Extras compaction through PTC bindings or direct Standard tools, never Chat', async () => {
     // The boot process must not inherit a live profile, credentials, or launcher options.
     const root = await mkdtemp(join(await realpath(tmpdir()), 'extras-stock-profile-'));
     const home = join(root, 'home');

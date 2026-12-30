@@ -11,22 +11,22 @@ const request = (): GenerateOptions => Object.freeze({ provider: 'route', model:
 async function consume(stream: AsyncIterable<StreamChunk>): Promise<void> { for await (const _chunk of stream) { /* drain */ } }
 async function fixture(t: TestContext) {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  const llm = ctx.plugin(LlmRuntime); await llm.await();
+  const llm = ctx.use(LlmRuntime); await llm.await();
   const raw = (ctx.llm as unknown as Record<symbol, unknown>)[symbols.original] as LlmRuntime;
   const seen: GenerateOptions[] = [];
   ctx.on('llm/stream', options => { seen.push(options); return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } as StreamChunk; })(); }, { global: true });
-  const mount = async () => { const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await(); return fork; };
+  const mount = async () => { const fork = ctx.use(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await(); return fork; };
   return { ctx, llm, raw, seen, mount };
 }
 
 test('no native runtime is unavailable, native provision activates, withdrawal and reprovision recover', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await();
+  const fork = ctx.use(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await();
   const status = () => plugin.runtimeStatus(fork.ctx).capabilities.compactionReasoning;
   assert.equal(status().phase, 'unavailable'); assert.match(status().reason!, /no native LLM/);
-  const first = ctx.plugin(LlmRuntime); await first.await(); assert.equal(status().phase, 'active');
+  const first = ctx.use(LlmRuntime); await first.await(); assert.equal(status().phase, 'active');
   await first.dispose(); assert.equal(status().phase, 'unavailable');
-  await ctx.plugin(LlmRuntime).await(); assert.equal(status().phase, 'active');
+  await ctx.use(LlmRuntime).await(); assert.equal(status().phase, 'active');
 });
 
 test('an unknown isolated runtime withdraws all modifiers without breaking native compaction and removal recovers', async t => {
@@ -87,7 +87,7 @@ test('a borrowed wrapper rejects a different native Context root but preserves t
   assert.equal(Object.getOwnPropertyDescriptor(one.raw, 'stream'), undefined);
 });
 
-for (const unsupportedVersion of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', 'unverified-test-version']) test('public package version '+unsupportedVersion+' fails closed without modifying native runtime', async t => {
+for (const unsupportedVersion of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', 'unverified-test-version']) test('public package version '+unsupportedVersion+' fails closed without modifying native runtime', async t => {
   const { ctx, raw, seen, mount } = await fixture(t);
   // Public package metadata in the in-memory module cache only; never edit node_modules.
   const metadata = createRequire(import.meta.url)('@deepseek-ai/dsh-llm/package.json'); const version = metadata.version;
@@ -100,7 +100,7 @@ for (const unsupportedVersion of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2
   } finally { metadata.version = version; }
 });
 
-for (const unsupportedVersion of ['4.1.0', '4.2.1', '4.2.0-alpha.2', '4.2.0-alpha.3', '4.2.0-alpha.4', '4.2.2-alpha.3', '4.2.2-alpha.4', 'unverified-test-version']) test('unverified Cordis version '+unsupportedVersion+' refuses the modifier while native dispatch continues', async t => {
+for (const unsupportedVersion of ['4.1.0', '4.2.1', '4.2.0-alpha.2', '4.2.0-alpha.3', '4.2.0-alpha.4', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.3.0', 'unverified-test-version']) test('unverified Cordis version '+unsupportedVersion+' refuses the modifier while native dispatch continues', async t => {
   const { ctx, raw, seen, mount } = await fixture(t);
   const metadata = createRequire(import.meta.url)('@deepseek-ai/cordis/package.json'); const version = metadata.version;
   metadata.version = unsupportedVersion;

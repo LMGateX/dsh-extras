@@ -15,7 +15,7 @@ for (const action of ['pause', 'edit', 'disable', 'unload', 'unload-parent', 'un
   await entered.promise
   const goal = f.ctx.goals.create(handle.agent, { objective: 'preserve external pause', maxGoalRounds: 2 })
   const goals = f.ctx.goals
-  const fibers = { parentIsRoot: f.fiber.parent.fiber === f.ctx.fiber, childUid: f.fiber.uid, parentUid: f.fiber.parent.fiber.uid, rootUid: f.ctx.fiber.uid }
+  const fibers = { parentIsRoot: f.fiber.parent.fiber === f.ctx.fiber, childId: f.fiber.id, parentId: f.fiber.parent.fiber.id, rootId: f.ctx.fiber.id }
   let blockedCalls = 0
   const block = goals.block
   goals.block = function (...args: any[]) { blockedCalls++; return block.apply(this, args) }
