@@ -8,6 +8,7 @@ import test from 'node:test';
 import { fileURLToPath } from 'node:url';
 import { promisify } from 'node:util';
 import type {} from '@deepseek-ai/dsh-agent-preset-registry';
+import type {} from '@deepseek-ai/dsh-session-title-llm';
 import type { GenerateOptions, StreamChunk, ToolCallId } from '@deepseek-ai/dsh-llm';
 import type { SessionId } from '@deepseek-ai/dsh-session';
 
@@ -46,17 +47,21 @@ async function checkStockProfile() {
         assert.ok(options.sessionId);
         const calls = captures.get(options.sessionId);
         assert.ok(calls, 'only fixture Agents may call the model');
-        assert.equal(options.purpose, undefined, 'first-turn history does not warrant a summary');
-        calls.push(options);
-        if (calls.length === 1) {
-          // Try the same name even if the server did not declare it to the model.
-          const block = { type: 'tool-call', name: compact, arguments: '{}', id: 'compact-probe' as ToolCallId } as const;
+        // The stock title generator can run concurrently and is not a turn step.
+        if (options.purpose !== 'session-title') calls.push(options);
+        // Probe direct admission first, then use the actual PTC binding during the same turn.
+        const nested = options.sessionId === 'native-admission-ptc' && calls.length === 2;
+        if (options.purpose === undefined && (calls.length === 1 || nested)) {
+          const block = { type: 'tool-call', name: nested ? 'run_code' : compact,
+            arguments: nested ? JSON.stringify({
+              code: 'inspect(await tools.compact_context({}));', description: 'Check native PTC compaction binding',
+            }) : '{}', id: (nested ? 'ptc-compact-probe' : 'compact-probe') as ToolCallId } as const;
           yield { type: 'block-start', index: 0, blockType: 'tool-call' };
           yield { type: 'tool-call-delta', index: 0, id: block.id, name: block.name, argumentsDelta: block.arguments };
           yield { type: 'block-end', index: 0, block };
           yield { type: 'finish', reason: { kind: 'tool-calls' } };
         } else {
-          const text = 'Synthetic reply.';
+          const text = options.purpose === 'compaction' ? 'Synthetic checkpoint.' : 'Synthetic reply.';
           yield { type: 'block-start', index: 0, blockType: 'text' };
           yield { type: 'text-delta', index: 0, text };
           yield { type: 'block-end', index: 0, block: { type: 'text', text } };
@@ -80,7 +85,10 @@ async function checkStockProfile() {
         assert.equal(Boolean(ctx.tools.get(compact, agent)), direct, `${preset} native tool lookup`);
         agent.followup(createUserMessage({ content: [{ type: 'text', text: 'Synthetic admission probe.' }], source: { kind: 'user' } }));
         await agent.whenIdle();
-        assert.equal(calls.length, 2, `${preset} reached the provider and followed up after the tool result`);
+        const probes = preset === 'ptc' ? 2 : 1;
+        assert.deepEqual(calls.map(call => call.purpose), preset === 'ptc'
+          ? [undefined, undefined, 'compaction', undefined] : [undefined, undefined],
+          `${preset} requested a summary only for nested compaction and resumed the turn`);
         const request = calls[0]!;
         const names = request.tools?.map((tool) => tool.name) ?? [];
         if (isChat) {
@@ -97,14 +105,20 @@ async function checkStockProfile() {
           for (const name of [compact, status]) assert.ok(system.includes(`tools.${name}: (args:`), `PTC SDK declares ${name}`);
         }
         if (isChat) assert.doesNotMatch(system, /compact_context|context_status/);
-        const results = agent.session.snapshotEvents().filter((event) => event.type === 'tool/result');
-        assert.equal(results.length, 1, `${preset} recorded one native tool result`);
+        const events = agent.session.snapshotEvents();
+        assert.equal(events.filter(event => event.type === 'compaction/summary').length, preset === 'ptc' ? 1 : 0);
+        const results = events.filter(event => event.type === 'tool/result');
+        assert.equal(results.length, probes, `${preset} recorded each native tool result`);
         const { error, message } = results[0]!.data;
         assert.equal(message.toolCallId, 'compact-probe');
         if (!direct) assert.equal(error?.code, 'UNKNOWN_TOOL');
-        else {
-          assert.equal(message.isError, false);
-          assert.match(JSON.stringify(message.content), /neither the native pressure policy nor the native retained-tail selector produced a safe compaction/);
+        if (!isChat) {
+          const reply = results[probes - 1]!.data.message;
+          assert.equal(reply.toolCallId, direct ? 'compact-probe' : 'ptc-compact-probe');
+          assert.equal(reply.isError, false);
+          assert.match(JSON.stringify(reply.content), direct
+            ? /neither the native pressure policy nor the native retained-tail selector produced a safe compaction/
+            : /Compacted [1-9]\d* older history items?.*into one checkpoint/);
         }
       } finally { await handle.dispose(); }
     }
