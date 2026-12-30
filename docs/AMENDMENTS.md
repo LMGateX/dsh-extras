@@ -4,6 +4,12 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2026-12-30 — Extras 0.16.2: exact DSH 0.4.1-alpha.1
+
+The [official tag](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c) is excluded by the previous engine. Its Goal driver now uses `fiber.isLive`, the [Cordis contract](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/docs/upgrade-guide/v0.4.1-alpha.1/cordis-fiber-liveness/guide.md) distinguishes live, ready and disposed fibers and uses a Set, and native retry binds backoff to the fiber signal. Qualify the combined package and six splits only on this exact npm host. Audit ownership, cancellation, dispatch, driver frames and Web bytes against shipped code. Preserve defaults, migration, native retry and compaction authority, and refusal of foreign identities or changed artifacts.
+
+Require lifecycle regression coverage, independent review, isolated native and packed browser suites, stopped-host transition from verified 0.16.1 / 0.4.0-rc.1 and separate same-host retirement in both migration modes, and byte-identical clean rebuild. Push main and an annotated tag, release seven archives and SHA256SUMS via GitHub, verify remote bytes and fast-forward local main. No live DSH installation, profile or GUI operations, exemptions, Actions or npm publish.
+
 ## 2026-12-27 — Extras 0.16.1: exact DSH 0.4.0-rc.1
 
 The [release tag](https://github.com/deepseek-ai/deepseek-harness/tree/a27af8b2726eccfcbdbffc1c79b5100248bb81bc) and published CLI require requalification: the previous exact engine excludes this RC. Target only 0.4.0-rc.1 across the combined package and six splits, including the actual npm Cordis 4.3.0 and Loader / Include 1.3.0 graph. Verify the shipped Goal driver and Web resources independently of source tags; reject previous, unknown, changed or foreign owners.

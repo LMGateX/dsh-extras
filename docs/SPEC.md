@@ -1,5 +1,7 @@
 # DSH Extras first-release specification
 
+For Extras 0.16.2 apply the [exact DSH 0.4.1-alpha.1 amendment](AMENDMENTS.md) and retain all applicable earlier gates.
+
 For Extras 0.16.1 apply the [exact DSH 0.4.0-rc.1 amendment](AMENDMENTS.md) before the applicable earlier gates.
 
 For Extras 0.16.0 apply the [exact DSH 0.4.0-alpha.2 and settings contract](AMENDMENTS.md) before earlier, still applicable gates.
