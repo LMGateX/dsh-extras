@@ -315,6 +315,16 @@ async function main([graph, runningArchive, peerArchive, ...options]) {
     const secondArchive = await pack(2);
     const thirdArchive = await pack(3);
     if (prior) {
+      // Updating an existing lock can reuse resolutions without populating pnpm’s
+      // metadata mirror for the new transitive versions. Seed only the disposable
+      // cache, outside the profile, so every subsequent offline add stays offline.
+      const warm = join(work, 'candidate-cache-seed');
+      await mkdir(warm);
+      const dependencies = { ...base.dependencies, '@deepseek-ai/cosmokit': base.peerDependencies['@deepseek-ai/cosmokit'] };
+      await writeFile(join(warm, 'package.json'), JSON.stringify({ private: true, dependencies }));
+      exec('pnpm', ['--dir', warm, 'install', '--ignore-scripts']);
+      // pnpm 11 uses the unfiltered metadata-full mirror for this offline resolution.
+      exec('pnpm', ['--dir', warm, 'outdated', '--compatible', '--format=json', '@deepseek-ai/cosmokit', '@deepseek-ai/schemastery']);
       exec(process.execPath, [prior.cli, ...addArgs(coldArchive)]);
       await seed(true);
       probe({ anchor: prior.anchor, cli: prior.cli, caseName: 'prior host before cold upgrade', oldVersion: published.version });
