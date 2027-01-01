@@ -43,7 +43,7 @@ function fixture(protectedPage = true, initialEnabled: boolean | undefined = tru
   const connection = nativeHandle ?? installStockConnection();
   const originalCall = connection.rpc.call;
   connection.generation = generation; connection.state = state;
-  const modules = { version: 'client', manifest: { release: { version: '0.4.1-alpha.1' }, modules: [...ids, connectionId].map(id => ({ id, rev: 'same', isolation: { script: false, style: false } })) }, entries: { state: entries }, loadCache: records };
+  const modules = { version: 'client', manifest: { release: { version: '0.4.1-alpha.2' }, modules: [...ids, connectionId].map(id => ({ id, rev: 'same', isolation: { script: false, style: false } })) }, entries: { state: entries }, loadCache: records };
   const services: Record<string, unknown> = { connection, modules, sessions: {} };
   let intentSubscriptions = 0;
   let enabled: boolean | undefined = initialEnabled; const intentListeners = new Set<() => void>(); const effects: (() => unknown)[] = [];
@@ -188,8 +188,8 @@ test('fresh disabled page never registers a guard, proof request or connection l
   } finally { h.close(); }
 });
 
-test('actual 0.4.1-alpha.1 installConnection own plain method passes admission before native JSON serialization', async () => {
-  assert.equal(JSON.parse(readFileSync(nativeConnectionManifest, 'utf8')).version, '0.4.1-alpha.1');
+test('actual 0.4.1-alpha.2 installConnection own plain method passes admission before native JSON serialization', async () => {
+  assert.equal(JSON.parse(readFileSync(nativeConnectionManifest, 'utf8')).version, '0.4.1-alpha.2');
   const connection = installStockConnection();
   assert.equal(createHash('sha256').update(nativeConnectionSource).digest('hex'), '3e68748c198f08cf9ebd69b60809f8f52bca1fb4f2eb1d27765fb74d3481e8a3');
   assert.equal(createHash('sha256').update(Function.prototype.toString.call(connection.rpc.call)).digest('hex'), 'cdc2f2cf439765f8fb5e6d100d54a4cd9cdf2d34fc174801d39800f05e244b55');
@@ -331,8 +331,10 @@ test('unsupported module ports keep sensitive native calls fenced rather than re
     services => { services.modules.manifest.release.version = '0.4.0-alpha.2-custom'; },
     services => { services.modules.manifest.release.version = '0.4.0-rc.1'; },
     services => { services.modules.manifest.release.version = '0.4.0-rc.2'; },
+    services => { services.modules.manifest.release.version = '0.4.1-alpha.2-custom'; },
+    services => { services.modules.manifest.release.version = '0.4.1-alpha.1'; },
     services => { services.modules.manifest.release.version = '0.4.1-alpha.1-custom'; },
-    services => { services.modules.manifest.release.version = '0.4.1-alpha.2'; },
+    services => { services.modules.manifest.release.version = '0.4.1-alpha.3'; },
     services => { services.modules.manifest.release.version = '0.4.1'; },
     services => { services.modules.manifest.release.version = '0.4.0-rc.1-custom'; },
     services => { services.modules.manifest.release.version = '0.4.0'; },
@@ -353,7 +355,7 @@ test('unsupported module ports keep sensitive native calls fenced rather than re
   }
 });
 
-test('0.4.1-alpha.1 rejects script-isolated senders or protected sources before any wire dispatch', async () => {
+test('0.4.1-alpha.2 rejects script-isolated senders or protected sources before any wire dispatch', async () => {
   const changes: ((services: Record<string, any>) => void)[] = [
     ...[...ids, connectionId].map(id => (services: Record<string, any>) => {
       services.modules.manifest.modules.find((row: any) => row.id === id).isolation = { script: true, style: true };

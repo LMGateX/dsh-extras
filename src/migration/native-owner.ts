@@ -7,8 +7,7 @@ import type { Distribution, LoaderEntry, NativeMigrationHost, Source, Values } f
 
 const ownerNames = new Set(['goal-round-driver', 'goal-wait-gate', 'goal-wait-startup', 'background-aware-goal-driver', 'goal-wait-owned-native-compatible-driver', 'goal-wait-owned-replacement-driver']);
 function within(fiber: Fiber, ancestor: unknown): boolean {
-  // Native Loader retains Cordis's public Fiber proxy; registry iteration yields
-  // raw fibers. Normalize through the public context rather than comparing proxies.
+  // Normalize Loader ancestry through the public context used for stock proof.
   const raw = (ancestor as {ctx?: {fiber?: Fiber}} | undefined)?.ctx?.fiber ?? ancestor;
   for (let current: Fiber | undefined = fiber; current; current = current.parent?.fiber) {
     if (current === raw) return true;
@@ -27,18 +26,21 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   let root: Context;
   let rootKey: typeof Context.root;
   let rootLifetime: object;
+  let components: Context[typeof Context.components];
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.3.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis' || manifest.version !== '4.3.1-alpha.3') return {verified:false,stockActive:false,reason:'unsupported anchored Cordis version; supported native runtime verification required'};
     const { Context } = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis')).href) as typeof import('@deepseek-ai/cordis');
     const incompatible = {verified:false,stockActive:false,reason:'anchored Cordis Context/root shape cannot be verified; supported native runtime verification required'};
     // Context.is intentionally accepts other physical copies; verify this anchored runtime instead.
     if (typeof Context !== 'function' || typeof Context.root !== 'symbol' || typeof Context.isolate !== 'symbol' || !(ctx instanceof Context)) return incompatible;
+    if (typeof Context.components !== 'symbol') return incompatible;
+    components = ctx[Context.components];
     rootKey = Context.root;
     root = ctx[rootKey];
     if (!(root instanceof Context) || root[rootKey] !== root || root.fiber?.ctx?.[rootKey] !== root ||
-      typeof ctx.get !== 'function' || typeof ctx.registry?.values !== 'function' ||
+      typeof ctx.get !== 'function' || typeof components?.values !== 'function' ||
       !root[Context.isolate] || typeof root[Context.isolate] !== 'object') return incompatible;
     rootLifetime = root[Context.isolate];
   } catch { return {verified:false,stockActive:false,reason:'anchored Cordis runtime unavailable; verify the explicit host installation and restart with native runtime verification'}; }
@@ -46,7 +48,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/cordis-plugin-loader/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.3.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/cordis-plugin-loader' || manifest.version !== '1.3.1-alpha.3') return {verified:false,stockActive:false,reason:'unsupported anchored Loader version; supported native runtime verification required'};
     const {default: Loader} = await import(pathToFileURL(anchored.resolve('@deepseek-ai/cordis-plugin-loader')).href) as typeof import('@deepseek-ai/cordis-plugin-loader');
     nativeLoader = ctx.get('loader');
     if (typeof Loader !== 'function' || nativeLoader !== undefined && (!(nativeLoader instanceof Loader) || typeof nativeLoader.entries !== 'function')) return {verified:false,stockActive:false,reason:'anchored Loader runtime identity cannot be verified'};
@@ -59,7 +61,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   try {
     const anchored = createRequire(host.profileContext.installAnchor);
     const manifest = JSON.parse(await readFile(anchored.resolve('@deepseek-ai/dsh-goal-round-driver/package.json'), 'utf8')) as {name?: unknown; version?: unknown};
-    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.4.1-alpha.1') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
+    if (manifest.name !== '@deepseek-ai/dsh-goal-round-driver' || manifest.version !== '0.4.1-alpha.2') return {verified:false,stockActive:false,reason:'unsupported anchored native driver version; supported native runtime verification required'};
     const path = anchored.resolve('@deepseek-ai/dsh-goal-round-driver');
     if (createHash('sha256').update(await readFile(path)).digest('hex') !== 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884') return {verified:false,stockActive:false,reason:'anchored native driver source fingerprint mismatch; supported native runtime verification required'};
     originalNative = (await import(pathToFileURL(path).href)).apply;
@@ -75,7 +77,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
   const nativeEntries = entries.filter(entry => entry.options.id === 'goal-round-driver' && entry.options.name === '@deepseek-ai/dsh-goal-round-driver');
   const stockEntry = nativeEntries.length === 1 ? nativeEntries[0] : undefined;
   const stockRow = nativeRows.length === 1 ? nativeRows[0] : undefined;
-  const nativeFibers = new Set([...ctx.registry.values()].filter(runtime => runtime.callback === originalNative).flatMap(runtime => [...runtime.fibers]));
+  const nativeFibers = new Set([...components.values()].filter(runtime => runtime.callback === originalNative).flatMap(runtime => [...runtime.fibers]));
   const stockTupleMatches = (fiber: Fiber | undefined): boolean => !!fiber && !!stockEntry && nativeInventory.has(stockEntry) &&
     stockEntry.moduleNamespace?.apply === originalNative && stockEntry.fiber?.ctx?.fiber === fiber && fiber.runtime?.callback === originalNative &&
     fiber.ctx[rootKey] === root && (fiber as Fiber & {entry?: unknown}).entry === stockEntry &&
@@ -92,7 +94,7 @@ export async function inspectNativeGoalOwner(host: NativeMigrationHost, target: 
     return !!raw && nativeInventory.has(entry) && raw.ctx[rootKey] === root && (raw as Fiber & {entry?: unknown}).entry === entry;
   };
   const allowed = entries.filter(entry => ownsLoaderEntry(entry) && (entry.options.id === target.rowId && entry.options.name === (target.packageName ?? target.rowId) || sources.some(source => source.moduleId === 'goalWait' && !source.problem && source.rowId === entry.options.id && (source.moduleName ?? source.packageName) === entry.options.name)));
-  for (const runtime of ctx.registry.values()) {
+  for (const runtime of components.values()) {
     if (runtime.fibers.size && Object.getOwnPropertyDescriptor(runtime.callback, marker)?.value === true) return {verified:false,stockActive:false,reason:'unsupported programmatic startup owner callback'};
     if (runtime.callback === originalNative) {
       for (const fiber of runtime.fibers) if (!allowed.some(entry => within(fiber, entry.fiber))) {

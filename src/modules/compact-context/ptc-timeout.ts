@@ -104,10 +104,10 @@ export function installPtcTimeoutOverride(ctx: Context, config: ResolvedConfig):
   if (ctx instanceof Context) {
     const reconcile = (extra?: unknown): void => {
       const required = new Set<PtcRuntimeLike>();
-      const store = ctx[Context.root].reflect.store;
+      const store = ctx[Context.root][Context.services].store;
       for (const key of Reflect.ownKeys(store)) {
         const entry = store[key as symbol];
-        if (entry?.name === 'ptcRuntime') { const value = raw(entry.value); if (value) required.add(value); }
+        if (entry?.name === 'ptcRuntime' && entry.ctx.fiber.isReady) { const value = raw(entry.value); if (value) required.add(value); }
       }
       const value = raw(extra); if (value) required.add(value);
       for (const [runtime, restore] of restores) if (!required.has(runtime)) { restore(); restores.delete(runtime); }

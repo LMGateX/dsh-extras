@@ -1,4 +1,4 @@
-import { Context, type Fiber, type Plugin } from '@deepseek-ai/cordis';
+import { Context, type Fiber, type Component } from '@deepseek-ai/cordis';
 import { readFileSync, realpathSync } from 'node:fs';
 import { readFile, realpath } from 'node:fs/promises';
 import type { IncomingMessage, ServerResponse } from 'node:http';
@@ -115,11 +115,11 @@ export function createExtrasPlugin(distribution: Distribution) {
           current.continuityLost = true;
           schedule();
         }
+        const snapshot = fiber.snapshot;
         if (fiber.isReady) statuses[id] = {phase: 'active'};
-        else if (fiber.state === 0) {
-          const dependencies = Object.keys(fiber.inject).filter(key => !get(key));
-          statuses[id] = {phase: 'missing-dependency', reason: 'Waiting for services: ' + dependencies.join(', ')};
-        } else if (fiber.state === 3) statuses[id] = {phase: 'failed', reason: 'Feature activation failed; inspect the host log.'};
+        else if ('inject' in snapshot) {
+          statuses[id] = {phase: 'missing-dependency', reason: 'Waiting for services: ' + snapshot.inject.join(', ')};
+        } else if ('reason' in snapshot) statuses[id] = {phase: 'failed', reason: 'Feature activation failed; inspect the host log.'};
         else statuses[id] = {phase: 'migration-pending', reason: 'Feature lifecycle transition in progress.'};
       };
 
@@ -176,7 +176,7 @@ export function createExtrasPlugin(distribution: Distribution) {
             const input: Record<string, unknown> = {};
             const fields = (plugin.Config as Schemastery<any>).dict ?? {};
             for (const key of Object.keys(fields)) Object.defineProperty(input, key, {enumerable: true, get: () => running.values[key]});
-            const mounted = ctx.use({name: plugin.name, inject: plugin.inject, apply: (scope: Context, settings: Record<string, unknown>) => {
+            const fiber = ctx.use({name: plugin.name, inject: plugin.inject, apply: (scope: Context, settings: Record<string, unknown>) => {
               // Cordis can invoke apply later, or again on this same Fiber, when a
               // dependency returns. Retention never authorizes that new activation.
               if (retiring() || !controller.isModuleReady(id) || !launchUsesLoadedGeneration()) {
@@ -188,13 +188,11 @@ export function createExtrasPlugin(distribution: Distribution) {
                 const enabled = plain(live?.enabled) ?? moduleDefaultEnabled(id);
                 return enabled === true && plain(live?.[key]) === expected && (controller.isModuleReady(id) || retains(id, running));
               });
-            }} as Plugin, input);
-            // ctx.use returns a thenable facade; native event filters compare the raw fiber.
-            const fiber = mounted.ctx.fiber;
+            }} as Component, input);
             running.fiber = fiber;
             scopes.set(id, running);
             setFiberState(id, fiber);
-            void fiber.await().then(() => setFiberState(id, fiber), () => setFiberState(id, fiber));
+            void fiber.settle().then(() => setFiberState(id, fiber));
           } catch (error) {
             statuses[id] = {phase: 'failed', reason: error instanceof Error ? error.message : 'Feature activation failed'};
             log.warn('Module %s did not activate: %s', id, error);

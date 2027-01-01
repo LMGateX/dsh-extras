@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { Context } from '@deepseek-ai/cordis';
 import Schema from '@deepseek-ai/schemastery';
 import * as context from '../../src/modules/compact-context/index.ts';
 import * as retry from '../../src/modules/retry/index.ts';
@@ -14,8 +15,8 @@ const off = () => ({ modules: { 'compact-context': { enabled: false }, retry: { 
 test('native Loader toggles only selected feature scopes; policy writes retain root and retry child identity', { timeout: 10000 }, async t => {
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
-  runtime.ctx.reflect.provide('compaction', { compactIfNeeded: async () => null });
-  runtime.ctx.reflect.provide('tokenMeter', { measure: () => ({ nodes: [] }) });
+  runtime.ctx[Context.services].provide('compaction', { compactIfNeeded: async () => null });
+  runtime.ctx[Context.services].provide('tokenMeter', { measure: () => ({ nodes: [] }) });
   const initial = off(); initial.modules['compact-context'] = { enabled: true };
   initial.modules.retry = { enabled: true };
   const f = await loaderFixture(t, distribution, initial, runtime.ctx);
@@ -23,7 +24,7 @@ test('native Loader toggles only selected feature scopes; policy writes retain r
   assert.equal(ready.modules['compact-context'].phase, 'active'); assert.equal(ready.modules.retry.phase, 'active');
   assert.equal(ready.modules.chime.phase, 'disabled'); assert.equal(ready.modules.goalWait.phase, 'disabled');
   const rootFiber = f.entry.fiber;
-  const live = (name: string) => [...runtime.ctx.registry.values()].flatMap((item: any) => item.name === name ? [...item.fibers] : []).filter((fiber: any) => !fiber.isDisposed);
+  const live = (name: string) => [...runtime.ctx[Context.components].values()].flatMap((item: any) => item.name === name ? [...item.fibers] : []).filter((fiber: any) => !fiber.isDisposed);
   const retryFiber = live('extras-retry')[0];
   assert.ok(runtime.ctx.tools.get('compact_context'));
   await f.update({ ...initial, modules: { ...initial.modules, retry: { enabled: true, errorCodes: [], providers: ['custom'], retryEmptyResponse: false } } });
@@ -50,7 +51,7 @@ test('missing feature services isolate that module and later service publication
   assert.equal(state.modules.retry.phase, 'missing-dependency');
   assert.match(state.modules.retry.reason, /llm/);
   assert.equal(state.modules.chime.phase, 'active');
-  f.ctx.reflect.provide('llm', {});
+  f.ctx[Context.services].provide('llm', {});
   await until(() => f.status(), value => value.modules.retry.phase === 'active', 'retry dependency publication');
   assert.equal(f.status().modules.chime.phase, 'active');
 });
@@ -68,4 +69,16 @@ test('root awaits a feature disposer before activating a later enable of that ca
   await pause(); assert.deepEqual(events, ['mount', 'drain-start']);
   release(); await until(() => events.length, n => n >= 4, 'new capability admitted');
   assert.deepEqual(events.slice(0, 4), ['mount', 'drain-start', 'drain-end', 'mount']);
+});
+
+test('a non-Error activation failure stays local and is safe to dispose', async t => {
+  const feature = { name: 'failed-scope', inject: [], Config: Schema.object({}), apply() { throw 'private failure'; } };
+  const d: Distribution = { ...distribution, modulePlugins: { ...distribution.modulePlugins, retry: feature } };
+  const f = await loaderFixture(t, d, { ...off(), modules: { ...off().modules, retry: { enabled: true }, chime: { enabled: true } } });
+  const state = await f.ready();
+  assert.equal(state.modules.retry.phase, 'failed');
+  assert.doesNotMatch(state.modules.retry.reason, /private failure/);
+  assert.equal(state.modules.chime.phase, 'active');
+  await f.update(off());
+  await until(() => f.status(), value => value.modules.retry.phase === 'disabled', 'failed child disposed');
 });

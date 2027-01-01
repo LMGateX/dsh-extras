@@ -5,10 +5,10 @@ import {pathToFileURL} from 'node:url';
 import {createRequire} from 'node:module';
 import {createHash} from 'node:crypto';
 
-const VERSION = '0.4.1-alpha.1';
-const CORDIS = '4.3.1-alpha.1';
-const LOADER = '1.3.1-alpha.1';
-const INCLUDE = '1.3.1-alpha.1';
+const VERSION = '0.4.1-alpha.2';
+const CORDIS = '4.3.1-alpha.3';
+const LOADER = '1.3.1-alpha.3';
+const INCLUDE = '1.3.1-alpha.3';
 // Independently observed published npm bytes; not an authorization for product owner guards.
 const DRIVER = 'c082abf80611dada42063dc9424f6b0c8a68133a1072cd87a6e00f57ccf10884';
 const native = name => name.startsWith('@deepseek-ai/');
@@ -86,7 +86,7 @@ export async function checkNativeHost(root) {
     const entry = lock.packages['node_modules/' + name];
     const version = short === 'dsh' || short.startsWith('dsh-') ? VERSION :
       ({cordis: CORDIS, 'cordis-plugin-loader': LOADER, 'cordis-plugin-include': INCLUDE,
-        schemastery: '3.21.1-alpha.1', cosmokit: '1.11.1-alpha.1'})[short];
+        schemastery: '3.21.1-alpha.3', cosmokit: '1.11.1-alpha.3'})[short];
     if (!entry || manifest.name !== name || manifest.version !== entry.version || (version && manifest.version !== version)) {
       throw new Error('Wrong native version or unlocked identity: ' + name);
     }

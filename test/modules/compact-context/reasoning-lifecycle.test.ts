@@ -25,14 +25,14 @@ test('real Loader volatile updates capture in-flight policy, remove disabled eff
   const directory = await mkdtemp(join(tmpdir(), 'reasoning-lifecycle-'));
   const ctx = new Context(); t.after(async () => { await ctx.fiber.dispose(); await rm(directory, { recursive: true, force: true }); });
   (await nativeProfileFixture(t, { home: join(directory, 'home') })).provide(ctx);
-  await ctx.plugin(LlmRuntime).await();
+  await ctx.plugin(LlmRuntime);
   const seen: GenerateOptions[] = [];
   ctx.on('llm/stream', options => { seen.push(options); return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } as StreamChunk; })(); }, { global: true });
   const raw = (ctx.llm as unknown as Record<symbol, unknown>)[symbols.original] as LlmRuntime;
   const before = Object.getOwnPropertyDescriptor(raw, 'stream'); const prototype = Object.getOwnPropertyDescriptor(LlmRuntime.prototype, 'stream');
-  await ctx.plugin(Storage).await();
-  await ctx.plugin(Json, { root: directory }).await();
-  await ctx.plugin(Domain, { backend: 'json' }).await();
+  await ctx.plugin(Storage);
+  await ctx.plugin(Json, { root: directory });
+  await ctx.plugin(Domain, { backend: 'json' });
   const canonical = await openSharedCompactionStore(ctx);
   const savePolicy = (effort: string) => canonical.write({ expectedRevision: canonical.read().revision,
     defaults: policy(effort) as CompactionReasoningPolicy, workspaceOverrides: {} });
@@ -64,7 +64,7 @@ test('real Loader volatile updates capture in-flight policy, remove disabled eff
   assert.deepEqual(seen.map(value => value.reasoningEffort), ['one', 'two']);
   assert.equal(original.reasoningEffort, undefined);
   await consume(ctx.llm.stream(original)); assert.equal(seen.at(-1), original);
-  const late = ctx.isolate('llm'); await late.plugin(LlmRuntime).await();
+  const late = ctx.isolate('llm'); await late.plugin(LlmRuntime);
   const lateRaw = (late.llm as unknown as Record<symbol, unknown>)[symbols.original] as LlmRuntime;
   assert.equal(Object.getOwnPropertyDescriptor(lateRaw, 'stream'), undefined);
   for (const effort of ['three', 'four', 'five']) {
@@ -86,7 +86,7 @@ test('real Loader volatile updates capture in-flight policy, remove disabled eff
 });
 
 test('native live-view notification rejects a malformed candidate as a whole and retains the last accepted policy and tool state', async t => {
-  const ctx = new Context(); t.after(() => ctx.fiber.dispose()); await ctx.plugin(LlmRuntime).await();
+  const ctx = new Context(); t.after(() => ctx.fiber.dispose()); await ctx.plugin(LlmRuntime);
   const seen: GenerateOptions[] = [];
   ctx.on('llm/stream', options => { seen.push(options); return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } as StreamChunk; })(); });
   let value: Record<string, unknown> = { compactTool: false, compactionReasoning: policy('accepted-one') };
@@ -94,7 +94,7 @@ test('native live-view notification rejects a malformed candidate as a whole and
   for (const key of ['compactTool', 'compactionReasoning']) Object.defineProperty(view, key, { enumerable: true, get: () => value[key] });
   // This is the stable public input view and own-fiber notification used by the
   // root module boundary, without any private hook or reflection-store patch.
-  const fork = ctx.plugin({ name: plugin.name, inject: plugin.inject, apply: plugin.apply }, view); await fork.await();
+  const fork = ctx.plugin({ name: plugin.name, inject: plugin.inject, apply: plugin.apply }, view); await fork;
   const notify = () => { const receiver = Object.create(fork.ctx); receiver[Context.filter] = (owner: Context) => owner.fiber === fork.ctx.fiber; fork.ctx.emit(receiver, 'loader/volatile-update', [['compactionReasoning'], ['compactTool']]); };
   const status = () => plugin.runtimeStatus(fork.ctx).capabilities;
   const original = request(); const pending = ctx.llm.stream(original);

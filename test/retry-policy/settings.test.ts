@@ -403,12 +403,14 @@ test('a foreign Loader row cannot become a retry target by reusing the native pr
 
 test('older, unknown, and wrongly named host manifests close native policy access before inventory', async t => {
   const f=await fixture(t);
-  const current = '0.4.1-alpha.1';
+  const current = '0.4.1-alpha.2';
   for (const [index, [name, version, llmVersion]] of [
     ['@deepseek-ai/dsh','0.4.0-rc.1',current],
     ['@deepseek-ai/dsh',current,'0.4.0-rc.1'],
     ['@deepseek-ai/dsh','0.4.0-rc.2',current],
     ['@deepseek-ai/dsh',current,'0.4.0-rc.2'],
+    ['@deepseek-ai/dsh','0.4.1-alpha.1',current],
+    ['@deepseek-ai/dsh',current,'0.4.1-alpha.1'],
     ['@deepseek-ai/dsh','0.4.1-alpha.10',current],
     ['@deepseek-ai/dsh',current,'0.4.1-alpha.10'],
     ['@deepseek-ai/dsh','0.2.2-rc.4',current],

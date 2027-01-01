@@ -9,18 +9,18 @@ import { installCompactionReasoning, type ReasoningCapability } from '../../../s
 test('injected reads fetch the reflection table once per adapter check and publish only transitions', async t => {
   const ctx = new Context();
   t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LlmRuntime).await();
+  await ctx.plugin(LlmRuntime);
   const raw = (ctx.llm as unknown as Record<symbol, LlmRuntime>)[symbols.original]!;
   const ptc = { resolve(request: { timeoutMs?: number }) { return request; } };
-  ctx.reflect.provide('ptcRuntime', ptc);
-  for (let i = 0; i < 64; i++) ctx.reflect.provide(`unrelated${i}`, {});
+  ctx.provide('ptcRuntime', ptc);
+  for (let i = 0; i < 64; i++) ctx.provide(`unrelated${i}`, {});
   let injected!: Context;
-  await ctx.plugin({ name: 'lookup', inject: ['llm', 'ptcRuntime'], apply(scope) { injected = scope; } }).await();
+  await ctx.plugin({ name: 'lookup', inject: ['llm', 'ptcRuntime'], apply(scope) { injected = scope; } });
   const states: ReasoningCapability[] = [];
   const stop = installCompactionReasoning(ctx, { enabled: true, rules: [] }, value => states.push(value));
   const stopPtc = installPtcTimeoutOverride(ctx, resolveConfig({ ptcTimeoutMs: 300000 }))!;
   try {
-    const reflect = ctx.reflect;
+    const reflect = ctx[Context.services];
     const descriptor = Object.getOwnPropertyDescriptor(reflect, 'store')!;
     let reads = 0;
     Object.defineProperty(reflect, 'store', { configurable: true, get() { reads++; return descriptor.value; } });
@@ -38,13 +38,13 @@ test('injected reads fetch the reflection table once per adapter check and publi
 
     // Cordis set does not emit internal/service. A known lookup must check other isolates.
     const isolated = ctx.isolate('llm');
-    const remove = isolated.reflect.provide('llm', raw);
-    isolated.reflect.set('llm', {});
+    const remove = isolated.provide('llm', raw);
+    isolated.set('llm', {});
     void injected.llm;
     void injected.llm;
     assert.equal(Object.hasOwn(raw, 'stream'), false);
     assert.deepEqual(states.slice(1), [{ phase: 'unavailable', reason: 'unverified native LlmRuntime lineage' }]);
-    isolated.reflect.set('llm', Object.preventExtensions(Object.create(LlmRuntime.prototype)));
+    isolated.set('llm', Object.preventExtensions(Object.create(LlmRuntime.prototype)));
     void injected.llm;
     assert.deepEqual(states[2], { phase: 'unavailable', reason: 'unverified or non-replaceable stream descriptor' });
     await remove();
@@ -55,9 +55,9 @@ test('injected reads fetch the reflection table once per adapter check and publi
     const other = ctx.isolate('ptcRuntime');
     const first = { resolve: (request: { timeoutMs?: number }) => request };
     const second = { resolve: first.resolve };
-    other.reflect.provide('ptcRuntime', first);
+    other.provide('ptcRuntime', first);
     assert.equal(first.resolve({}).timeoutMs, 300000);
-    other.reflect.set('ptcRuntime', second);
+    other.set('ptcRuntime', second);
     Reflect.get(injected, 'ptcRuntime');
     assert.equal(first.resolve({}).timeoutMs, undefined);
     assert.equal(second.resolve({}).timeoutMs, 300000);

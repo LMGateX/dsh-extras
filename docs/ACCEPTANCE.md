@@ -1,5 +1,7 @@
 # Release acceptance matrix
 
+For 0.16.3 apply the [exact DSH 0.4.1-alpha.2 amendment](AMENDMENTS.md), including both migration modes from stopped 0.16.2 and all applicable prior gates.
+
 For 0.16.2 apply the [exact DSH 0.4.1-alpha.1 amendment](AMENDMENTS.md). Check Cordis lifecycle, Goal ownership, native retry cancellation, exact npm artifacts and prior-host refusal. Retain E1–E4, native and browser gates, both migration modes from stopped 0.16.1 and same-host retirement, reproducibility and remote verification.
 
 For 0.16.1 apply the [exact DSH 0.4.0-rc.1 amendment](AMENDMENTS.md). Verify native same-route summary effort and explicit Extras rules, prior-version refusal, all seven packages on the published RC, E1–E4, native/browser suites, both migration modes across a stopped 0.16.0 transition and same-host retirement, clean rebuild and remote checksums.

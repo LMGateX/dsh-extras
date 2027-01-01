@@ -19,7 +19,7 @@ async function realSession(t) {
   const host = new Context();
   let data;
   t.after(async () => { try { await data?.close(); } finally { await host.fiber.dispose(); } });
-  await host.plugin(PersistedSessionData).await();
+  await host.plugin(PersistedSessionData);
   data = await host.sessionData.create(SessionId('compact-tool-e2e-test'));
   const session = Session.fromData(data, { mode: 'create' });
   const user = (text) => session.append(

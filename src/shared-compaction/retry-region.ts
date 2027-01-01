@@ -1,4 +1,4 @@
-import { symbols, type Context } from '@deepseek-ai/cordis';
+import { Context, symbols } from '@deepseek-ai/cordis';
 import type { Agent } from '@deepseek-ai/dsh-agent';
 import type { BasicCompactionEngine } from '@deepseek-ai/dsh-compaction-basic';
 import { toolPairingBalancedAfter, toolPairingBalancedBefore, type CompactionResult } from '@deepseek-ai/dsh-compaction';
@@ -24,10 +24,10 @@ function servicesFor(agent: Agent) {
   // The preset registry locates the engine, not its dependencies. Resolve
   // the exact active Cordis provision, then read the provider’s injected
   // meter and LLM as Basic itself does. Sibling provisions may differ.
-  const store = scope.reflect.store;
+  const store = scope[Context.services].store;
   const providers = Object.getOwnPropertySymbols(store).flatMap(key => {
     const impl = store[key];
-    if (impl?.name !== 'compaction' || !impl.value || original(impl.value) !== engine) return [];
+    if (impl?.name !== 'compaction' || !impl.ctx.fiber.isReady || !impl.value || original(impl.value) !== engine) return [];
     const active = impl.ctx.get('compaction');
     return active && original(active) === engine ? [impl.ctx] : [];
   });

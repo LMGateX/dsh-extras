@@ -13,10 +13,10 @@ class CompatibilityError extends Error {
 }
 function unsupported(reason: string): never { throw new CompatibilityError(reason); }
 function baseline(ctx: Context): void {
-    if (requireHost('@deepseek-ai/dsh-llm/package.json').version !== '0.4.1-alpha.1'
-        || requireHost('@deepseek-ai/cordis/package.json').version !== '4.3.1-alpha.1')
+    if (requireHost('@deepseek-ai/dsh-llm/package.json').version !== '0.4.1-alpha.2'
+        || requireHost('@deepseek-ai/cordis/package.json').version !== '4.3.1-alpha.3')
         unsupported('unverified host version');
-    if (!(ctx instanceof Context) || !ctx[Context.root]?.reflect?.store || typeof ctx.on !== 'function')
+    if (!(ctx instanceof Context) || !ctx[Context.root]?.[Context.services]?.store || typeof ctx.on !== 'function')
         unsupported('unverified Cordis reflection shape');
 }
 /** Verify only the audited top-level envelope; native owns nested payloads and value validation. */
@@ -183,10 +183,10 @@ export function installCompactionReasoning(ctx: Context, policy: CompactionReaso
         try {
             const required = new Set<unknown>();
             // Silent replacements in other isolates still require a full check.
-            const store = ctx[Context.root].reflect.store;
+            const store = ctx[Context.root][Context.services].store;
             for (const key of Reflect.ownKeys(store)) {
                 const impl = store[key as symbol];
-                if (impl?.name === 'llm' && impl.value != null)
+                if (impl?.name === 'llm' && impl.ctx.fiber.isReady && impl.value != null)
                     required.add(rawService(impl.value));
             }
             if (extra != null)

@@ -4,6 +4,10 @@ Changes must cite the observed host/source constraint, explain the trade-off, an
 
 No amendments at the original specification freeze. Later approved amendments follow.
 
+## 2027-01-01 — Extras 0.16.3: exact DSH 0.4.1-alpha.2
+
+The [target tag](https://github.com/deepseek-ai/deepseek-harness/tree/361c7c02f1cdfd9afb63042cbbdf7f909d127754) changes Cordis to 4.3.1-alpha.3 (thenable fibers and revised service visibility); the prior exact pin excludes it. Qualify only the matching npm release across all seven bundles. Recheck lifecycle, ownership and shipped byte guards; retain defaults and migration semantics. Repeat the 0.16.2 gates below with stopped 0.16.2 / 0.4.1-alpha.1 as predecessor, including independent review and both retirement modes. No live installation.
+
 ## 2026-12-30 — Extras 0.16.2: exact DSH 0.4.1-alpha.1
 
 The [official tag](https://github.com/deepseek-ai/deepseek-harness/tree/c66d0951286d8351e85186dc50d660ae2703ba4c) is excluded by the previous engine. Its Goal driver now uses `fiber.isLive`, the [Cordis contract](https://github.com/deepseek-ai/deepseek-harness/blob/c66d0951286d8351e85186dc50d660ae2703ba4c/docs/upgrade-guide/v0.4.1-alpha.1/cordis-fiber-liveness/guide.md) distinguishes live, ready and disposed fibers and uses a Set, and native retry binds backoff to the fiber signal. Qualify the combined package and six splits only on this exact npm host. Audit ownership, cancellation, dispatch, driver frames and Web bytes against shipped code. Preserve defaults, migration, native retry and compaction authority, and refusal of foreign identities or changed artifacts.

@@ -1,4 +1,4 @@
-/** Exact 0.4.1-alpha.1 served-artifact adapter. Native files and global browser APIs stay untouched. */
+/** Exact 0.4.1-alpha.2 served-artifact adapter. Native files and global browser APIs stay untouched. */
 import { createHash } from 'node:crypto';
 
 export const HOST_TIMEZONE_TARGET_IDS = [
@@ -54,11 +54,11 @@ const SCHEDULE_MARKER = 'SessionScheduleHover))})}exports.apply=apply;exports.in
 
 /** Verify fresh native bytes and both anchors without constructing a replacement. */
 export function verifyArtifact(id: string, source: string, version: string): VerifiedArtifact {
-  if (version !== '0.4.1-alpha.1') throw new Error('host-timezone: unsupported native version');
+  if (version !== '0.4.1-alpha.2') throw new Error('host-timezone: unsupported native version');
   const isSession = id === HOST_TIMEZONE_TARGET_IDS[0];
   if (!isSession && id !== HOST_TIMEZONE_TARGET_IDS[1]) throw new Error('host-timezone: unsupported native artifact');
   const expected = isSession
-    ? 'fbc35c5b5c17ee43dd4c34c753aa4b344a96c33c2991dbc10ed3dccc05637fb0'
+    ? 'a2eac76c3e2c61dd94f0bec9904a374128b6ba2f8ba9903ab8f4c7434033abbf'
     : '9077d76bd1969c18c42447ce681551d80e7fc7f7a2e14186e459a82292c68518';
   const fingerprint = createHash('sha256').update(source, 'utf8').digest('hex');
   if (fingerprint !== expected) {

@@ -35,10 +35,10 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
   const {createRuntime}=await import('../modules/retry/runtime.ts');
   const runtime=await createRuntime({product:false,retry:false}); const {ctx}=runtime;
   t.after(()=>runtime.dispose()); f.host.continuationContext=ctx;
-  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default).await();
+  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default);
   ctx.baseUrl=pathToFileURL(f.dir).href+'/';
   await writeFile(join(f.dir,'node_modules','dsh-extras','index.js'),"export const name='migration-goal-target-proof';export function apply(){}");
-  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default).await();
+  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default);
   await ctx.loader.create({id:target.rowId,name:target.packageName,config:{modules:{}}});await ctx.loader.await();
   f.host.loader=ctx.loader;
   await f.pkg('native-base','1.0.0',[{insert:[{id:'goal-round-driver',name:'@deepseek-ai/dsh-goal-round-driver'}]}]);
@@ -61,7 +61,8 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
   assert.equal(stock.state,2);
   assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:true});
   const stockEntry=ctx.loader.resolve('goal-round-driver');const official=await load('@deepseek-ai/dsh-goal-round-driver');
-  ctx.registry.delete(official.apply);await stock.await();
+  const {Context}=await load('@deepseek-ai/cordis');
+  ctx[Context.components].delete(official.apply);await stock.settle();
   assert.equal(stockEntry.fiber.ctx.fiber.isDisposed,true,'actual MemoryLoader retains its exact stopped stock pointer');
   assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:false},'known retired canonical stock is inactive, not foreign');
   assert.equal((await runMigration(f.host,target)).modules.goalWait?.ready,false,'a disposed pointer cannot grant the first stock restoration proof');
@@ -70,7 +71,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
   assert.equal(verified.modules.goalWait?.ready,true);
   f.host.continuationContext=ctx.loader.resolve(target.rowId).fiber.ctx;
   assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:true},'actual Extras child context shares the verified native root');
-  const {Context}=await load('@deepseek-ai/cordis');const otherRoot=new Context();
+  const otherRoot=new Context();
   try {
     f.host.continuationContext=otherRoot;
     const mismatched=await inspectMigration(f.host,target);
@@ -80,7 +81,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
   } finally {f.host.continuationContext=ctx;await otherRoot.fiber.dispose();}
   const extrasEntry=process.env.DSH_TEST_EXTRAS_GOAL_ENTRY;
   const goalModule=extrasEntry?await import(pathToFileURL(extrasEntry).href):undefined;
-  if(goalModule) await ctx.plugin((await load('@deepseek-ai/dsh-jobs-local')).default,{}).await();
+  if(goalModule) await ctx.plugin((await load('@deepseek-ai/dsh-jobs-local')).default,{});
   for(const strategy of ['replacement','off']) {
     const policy={enabled:true,strategy,waitForJobs:true,waitForSubagents:true,maxHoldMs:0};
     const draft=parseDocument(await readFile(f.host.profileContext.patchPath,'utf8'));
@@ -90,7 +91,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
     const slot=ctx.loader.resolve('goal-round-driver');let feature:any;
     try {
       if(goalModule) {
-        feature=ctx.loader.resolve(target.rowId).fiber.ctx.plugin(goalModule,policy);await feature.await();
+        feature=ctx.loader.resolve(target.rowId).fiber.ctx.plugin(goalModule,policy);await feature;
         const deadline=Date.now()+5_000;
         while(goalModule.runtimeStatus(feature.ctx).capabilities.continuation.phase!=='active') {
           assert.ok(Date.now()<deadline,JSON.stringify(goalModule.runtimeStatus(feature.ctx)));
@@ -99,7 +100,7 @@ test('latest bundle suppression is recorded as an owned composition delta, not a
       } else {
         // The default fixture is a native suppression actor; the explicit entry
         // configuration below executes the actual module Config/apply/status seam.
-        const previous=slot.fiber;ctx.registry.delete(official.apply);await previous.await();
+        const previous=slot.fiber;ctx[Context.components].delete(official.apply);await previous.settle();
       }
       assert.equal(slot.fiber.ctx.fiber.isDisposed,true);
       assert.deepEqual((await inspectMigration(f.host,target)).goalOwner,{verified:true,stockActive:false});
@@ -155,10 +156,10 @@ test('latest recovery restores only owned bundle delta and cannot claim live suc
   try {
     const {ctx}=runtime;
     ctx.baseUrl=pathToFileURL(f.dir).href+'/';
-    await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default).await();
-    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default).await();
-    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-timer')).default).await();
-    await ctx.plugin((await load('@deepseek-ai/dsh-hmr')).default,{base:f.dir,root:[],ignored:[],debounce:0}).await();
+    await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default);
+    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default);
+    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-timer')).default);
+    await ctx.plugin((await load('@deepseek-ai/dsh-hmr')).default,{base:f.dir,root:[],ignored:[],debounce:0});
     const boot=await load('@deepseek-ai/dsh-app-boot');
     const baseFile=join(f.dir,'cordis.yml'); await writeFile(baseFile,'[]\n');
     const manifest=JSON.parse(await readFile(join(f.dir,'package.json'),'utf8'));
@@ -218,9 +219,9 @@ test('unmarked programmatic official callback cannot impersonate verified native
   const f=await fixture(t);const {createRuntime}=await import('../modules/retry/runtime.ts');
   const runtime=await createRuntime({product:false,retry:false});const {ctx}=runtime;
   t.after(()=>runtime.dispose());f.host.continuationContext=ctx;
-  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default).await();
+  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default);
   const driver=await load('@deepseek-ai/dsh-goal-round-driver');
-  const fiber=ctx.plugin(driver);await fiber.await();assert.equal(fiber.state,2);
+  const fiber=ctx.plugin(driver);await fiber;assert.equal(fiber.state,2);
   const input=await inspectMigration(f.host,target);
   assert.equal(input.goalOwner?.verified,false);
   assert.equal(input.goalOwner?.stockActive,false);
@@ -242,7 +243,7 @@ for(const shape of ['noncanonical-row','nonmatching-artifact-namespace'] as cons
   const f=await fixture(t);const {createRuntime}=await import('../modules/retry/runtime.ts');
   const runtime=await createRuntime({product:false,retry:false});const {ctx}=runtime;
   t.after(()=>runtime.dispose());f.host.continuationContext=ctx;ctx.baseUrl=pathToFileURL(f.dir).href+'/';
-  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default).await();
+  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default);
   const nativePath=hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver');
   if(shape==='nonmatching-artifact-namespace') {
     await f.pkg('@deepseek-ai/dsh-goal-round-driver','0.2.2-alpha.3',[]);
@@ -254,7 +255,7 @@ for(const shape of ['noncanonical-row','nonmatching-artifact-namespace'] as cons
   const row={id:shape==='noncanonical-row'?'programmatic-driver-row':'goal-round-driver',name:'@deepseek-ai/dsh-goal-round-driver'};
   await f.pkg('native-base','1.0.0',[{insert:[row]}]);
   const manifest=JSON.parse(await readFile(join(f.dir,'package.json'),'utf8'));manifest.dsh.profile.bundles.unshift('native-base');await writeFile(join(f.dir,'package.json'),JSON.stringify(manifest));
-  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default).await();
+  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default);
   await ctx.loader.create(row);await ctx.loader.await();f.host.loader=ctx.loader;
   assert.equal(ctx.loader.resolve(row.id).fiber.state,2);
   const input=await inspectMigration(f.host,target);

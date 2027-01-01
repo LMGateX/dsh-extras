@@ -24,22 +24,22 @@ after(async () => {
 });
 
 async function fixture(t: TestContext, config: Record<string, unknown> = {}, loader = false) {
-  assert.equal(runtimeVersion, '0.4.1-alpha.1');
+  assert.equal(runtimeVersion, '0.4.1-alpha.2');
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
   for (const name of ['dsh-token-meter', 'dsh-fs-local', 'dsh-subprocess-local', 'dsh-sandbox-local']) {
-    await ctx.plugin((await loadHost(name)).default).await();
+    await ctx.plugin((await loadHost(name)).default);
   }
-  await ctx.plugin((await loadHost('dsh-sandbox-policy')).default, { mode: 'danger-full-access', workspaceRoot: process.env.HOME }).await();
+  await ctx.plugin((await loadHost('dsh-sandbox-policy')).default, { mode: 'danger-full-access', workspaceRoot: process.env.HOME });
   const row = { compactTool: false, ptcTimeoutMs: 300000, ...config };
   const loaded = loader ? await loaderFixture(t, { name: 'dsh-extras-compact-context', moduleIds: ['compact-context'], modulePlugins: { 'compact-context': compactContext } }, { modules: { 'compact-context': { enabled: true, ...row } }, migration: { auto: false } }, ctx) : undefined;
   const plugin = loaded?.fiber ?? ctx.plugin(compactContext, row);
-  if (loaded) await loaded.ready(); else await plugin.await();
+  if (loaded) await loaded.ready(); else await plugin;
   const NodePtcRuntime = (await loadHost('dsh-ptc-runtime-node')).default;
   const mount = async (scope = ctx, native = {}) => {
     const fiber = scope.plugin(NodePtcRuntime, { timeoutMs: 120000, maxTimeoutMs: 600000, ...native });
-    await fiber.await();
+    await fiber;
     const ptc = scope.get('ptcRuntime'); assert.ok(ptc instanceof NodePtcRuntime);
     return { ptc, fiber };
   };
@@ -61,7 +61,7 @@ test('already-mounted native PTC runtime is discovered and its original descript
   assert.equal(ptc.resolve(f.request()).timeoutMs, 120000);
   await f.plugin.dispose();
   const plugin = f.ctx.plugin(compactContext, { compactTool: false, ptcTimeoutMs: 300000 });
-  await plugin.await();
+  await plugin;
   assert.equal(ptc.resolve(f.request()).timeoutMs, 300000);
   await plugin.dispose();
   assert.deepEqual(Object.getOwnPropertyDescriptor(ptc, 'resolve'), original);
@@ -122,7 +122,7 @@ test('native run_code transport dispatches nested tools under the configured PTC
   const resolve = ptc.resolve.bind(ptc);
   const resolved: any[] = [];
   ptc.resolve = (request: any) => { const spec = resolve(request); resolved.push({ request, spec }); return spec; };
-  await f.ctx.plugin((await loadHost('dsh-working-directory')).default, { defaultDirectory: process.env.HOME }).await();
+  await f.ctx.plugin((await loadHost('dsh-working-directory')).default, { defaultDirectory: process.env.HOME });
   const { PtcToolRegistry } = await loadHost('dsh-tool-registry-ptc');
   const handle = await f.runtime.createAgent({ sessionId: 'ptc-transport' });
   new PtcToolRegistry(handle.agent.ctx, { name: 'run_code' }).mountRoot();
@@ -166,7 +166,7 @@ test('native explicit timeout values keep validation and null authority ahead of
 
 test('exact native agent presets retain isolated PTC runtimes and cap per-model deadlines', async t => {
   const f = await fixture(t, { ptcModelTimeouts: { 'slow/model': 900000 } }, true);
-  await f.ctx.plugin((await loadHost('dsh-agent-preset-registry')).default, { default: 'one' }).await();
+  await f.ctx.plugin((await loadHost('dsh-agent-preset-registry')).default, { default: 'one' });
   const presets = f.ctx.get('agentPresets');
   const native = (await loadHost('dsh-ptc-runtime-node')).default;
   f.loaded!.importTable.set('@deepseek-ai/dsh-ptc-runtime-node', native);

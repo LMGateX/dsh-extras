@@ -19,7 +19,7 @@ async function consume(stream: AsyncIterable<StreamChunk>): Promise<void> { for 
 
 test('native request policy clones only the compaction envelope without tool-only dependencies', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LlmRuntime).await();
+  await ctx.plugin(LlmRuntime);
   const seen: { options: GenerateOptions; ctx: Context }[] = [];
   ctx.on('llm/stream', function (options) {
     seen.push({ options, ctx: this.ctx });
@@ -27,7 +27,7 @@ test('native request policy clones only the compaction envelope without tool-onl
   });
   const raw = (ctx.llm as unknown as Record<symbol, unknown>)[symbols.original] as LlmRuntime;
   const before = Object.getOwnPropertyDescriptor(raw, 'stream');
-  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await();
+  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork;
   const signal = new AbortController().signal;
   const original = request({ signal, tools: [], toolHistory: { tools: [], updates: [] }, maxTokens: 123 });
   await consume(ctx.llm.stream(original));
@@ -56,9 +56,9 @@ function header(session: Session, effort?: string): void {
 
 test('inheritance captures only the exact use-site session durable header before iteration', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LlmRuntime).await(); await ctx.plugin(PersistedSessionData).await();
-  await ctx.plugin(SessionStore).await();
-  const scoped = ctx.isolate('sessions'); await scoped.plugin(SessionStore).await();
+  await ctx.plugin(LlmRuntime); await ctx.plugin(PersistedSessionData);
+  await ctx.plugin(SessionStore);
+  const scoped = ctx.isolate('sessions'); await scoped.plugin(SessionStore);
   async function createSession(scope: Context, id: string) {
     const data = await scope.sessionData.create(SessionId(id));
     t.after(() => data.close());
@@ -80,7 +80,7 @@ test('inheritance captures only the exact use-site session durable header before
     { scope: 'all', mode: 'fixed', effort: 'broader-must-not-win' },
     { scope: 'provider-model', provider: 'route', model: 'model', mode: 'inherit' },
     { scope: 'provider', provider: 'route', mode: 'fixed', effort: 'provider-effort' },
-  ] } }); await fork.await();
+  ] } }); await fork;
   const first = request({ sessionId: one.id }); const other = request({ sessionId: two.id });
   const firstStream = scoped.llm.stream(first); const otherStream = scoped.llm.stream(other);
   header(one, 'too-late');
@@ -107,21 +107,21 @@ test('inheritance captures only the exact use-site session durable header before
 
 test('native discovery covers preexisting and late isolated LLMs, first dependency use, HMR and disposal', async t => {
   const ctx = new Context(); t.after(() => ctx.fiber.dispose());
-  await ctx.plugin(LlmRuntime).await();
-  const pre = ctx.isolate('llm'); await pre.plugin(LlmRuntime).await();
+  await ctx.plugin(LlmRuntime);
+  const pre = ctx.isolate('llm'); await pre.plugin(LlmRuntime);
   const raw = (scope: Context) => (scope.llm as unknown as Record<symbol, unknown>)[symbols.original] as LlmRuntime;
   const rootRaw = raw(ctx); const preRaw = raw(pre); assert.notEqual(rootRaw, preRaw);
   const seen: GenerateOptions[] = [];
   ctx.on('llm/stream', options => { seen.push(options); return (async function* () { yield { type: 'finish', reason: { kind: 'stop' } } as StreamChunk; })(); }, { global: true });
-  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await();
+  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork;
   await consume(pre.llm.stream(request())); assert.equal(seen.at(-1)!.reasoningEffort, 'opaque-effort');
   const late = ctx.isolate('llm');
   let firstUses = 0;
   const dependent = late.plugin({ name: 'first-native-llm-use', inject: ['llm'], async apply(scope: Context) { firstUses++; await consume(scope.llm.stream(request())); } });
-  const provision = late.plugin(LlmRuntime); await provision.await(); await dependent.await();
+  const provision = late.plugin(LlmRuntime); await provision; await dependent;
   assert.equal(firstUses, 1); assert.equal(seen.at(-1)!.reasoningEffort, 'opaque-effort');
   const previous = raw(late); assert.ok(Object.hasOwn(previous, 'stream'));
-  await provision.update({}); await provision.await(); await dependent.await();
+  await provision.update({}); await provision; await dependent;
   assert.equal(firstUses, 2); assert.equal(seen.at(-1)!.reasoningEffort, 'opaque-effort');
   assert.equal(Object.hasOwn(previous, 'stream'), false);
   const replaced = raw(late); assert.notEqual(replaced, previous);
@@ -130,27 +130,27 @@ test('native discovery covers preexisting and late isolated LLMs, first dependen
   assert.equal(plugin.runtimeStatus(fork.ctx).capabilities.compactionReasoning.phase, 'active');
   await fork.dispose();
   assert.equal(Object.hasOwn(rootRaw, 'stream'), false); assert.equal(Object.hasOwn(preRaw, 'stream'), false);
-  const after = ctx.isolate('llm'); await after.plugin(LlmRuntime).await();
+  const after = ctx.isolate('llm'); await after.plugin(LlmRuntime);
   await consume(after.llm.stream(request())); assert.equal(seen.at(-1)!.reasoningEffort, undefined);
 });
 
 test('tool capability reports disabled, missing, ready, withdrawn and recovered independently from reasoning', async t => {
   const runtime = await createRuntime({ product: false, retry: false }); t.after(() => runtime.dispose());
   const ctx = runtime.ctx as Context;
-  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork.await();
+  const fork = ctx.plugin(plugin, { compactTool: false, compactionReasoning: fixed }); await fork;
   const status = () => plugin.runtimeStatus(fork.ctx).capabilities;
   assert.equal(status().compactionReasoning.phase, 'active'); assert.equal(status().tools.phase, 'disabled');
-  await fork.update({ compactTool: true, compactionReasoning: fixed }); await fork.await();
+  await fork.update({ compactTool: true, compactionReasoning: fixed }); await fork;
   assert.equal(status().compactionReasoning.phase, 'active'); assert.equal(status().tools.phase, 'unavailable');
   assert.equal(ctx.tools.get('compact_context'), undefined);
-  const meter = ctx.plugin(TokenMeter); await meter.await();
+  const meter = ctx.plugin(TokenMeter); await meter;
   assert.ok(ctx.tools.get('compact_context')); assert.equal(status().tools.phase, 'active');
   await meter.dispose();
   assert.equal(ctx.tools.get('compact_context'), undefined);
   assert.equal(status().tools.phase, 'unavailable'); assert.equal(status().compactionReasoning.phase, 'active');
-  const restored = ctx.plugin(TokenMeter); await restored.await();
+  const restored = ctx.plugin(TokenMeter); await restored;
   assert.ok(ctx.tools.get('compact_context')); assert.equal(status().tools.phase, 'active');
-  await fork.update({ compactTool: false, statusTool: false, ptcTimeoutMs: 300000, compactionReasoning: fixed }); await fork.await();
+  await fork.update({ compactTool: false, statusTool: false, ptcTimeoutMs: 300000, compactionReasoning: fixed }); await fork;
   assert.equal(ctx.tools.get('compact_context'), undefined, 'a PTC timeout policy does not keep agent-facing compaction tools registered');
   assert.equal(status().tools.phase, 'disabled'); assert.equal(status().compactionReasoning.phase, 'active');
   await restored.dispose(); assert.equal(status().tools.phase, 'disabled');

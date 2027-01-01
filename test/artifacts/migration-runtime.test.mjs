@@ -52,11 +52,11 @@ async function consumer() {
     assert.match(input.goalOwner?.reason??'',pattern);
   };
   try {
-    for(const id of ['dsh-system-prompt','dsh-session-store','dsh-session-data-persisted','dsh-session-projection','dsh-agent','dsh-llm','dsh-tools','dsh-agent-loop','dsh-goal']) {
-      await ctx.plugin((await load('@deepseek-ai/'+id)).default).await();
+    for(const id of ['dsh-session-store','dsh-session-data-persisted','dsh-session-projection','dsh-system-prompt','dsh-agent','dsh-llm','dsh-tools','dsh-agent-loop','dsh-goal']) {
+      await ctx.plugin((await load('@deepseek-ai/'+id)).default);
     }
     ctx.baseUrl=pathToFileURL(dir).href+'/';
-    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default).await();
+    await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default);
     await ctx.loader.create({id:'goal-round-driver',name:'@deepseek-ai/dsh-goal-round-driver'}); await ctx.loader.await();
     host.loader=ctx.loader;
     const stock=ctx.loader.resolve('goal-round-driver');
@@ -72,7 +72,7 @@ async function consumer() {
     // A consumer-visible package must never replace the explicit host's Cordis.
     const shadow=join(process.cwd(),'node_modules','@deepseek-ai','cordis');
     await mkdir(shadow,{recursive:true});
-    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.3.1-alpha.1',type:'module',exports:'./index.js'}));
+    await writeFile(join(shadow,'package.json'),JSON.stringify({name:'@deepseek-ai/cordis',version:'4.3.1-alpha.3',type:'module',exports:'./index.js'}));
     await writeFile(join(shadow,'index.js'),"throw new Error('consumer shadow Cordis must not execute');");
     assert.equal(local.resolve('@deepseek-ai/cordis'),join(shadow,'index.js'));
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:true});
@@ -94,8 +94,8 @@ async function consumer() {
       missing:null, 'unsupported-version':'99.0.0', 'prior-cordis':'4.2.0-alpha.2',
       'prior-cordis-alpha.3':'4.2.0-alpha.3', 'prior-cordis-alpha.4':'4.2.0-alpha.4',
       'prior-cordis-421':'4.2.1', 'prior-cordis-422-alpha.3':'4.2.2-alpha.3', 'prior-cordis-422-alpha.4':'4.2.2-alpha.4',
-      'prior-cordis-430':'4.3.0',
-      'unsupported-root':'4.3.1-alpha.1', 'unsupported-isolate':'4.3.1-alpha.1', 'foreign-context':'4.3.1-alpha.1',
+      'prior-cordis-430':'4.3.0', 'prior-cordis-431-alpha.1':'4.3.1-alpha.1',
+      'unsupported-root':'4.3.1-alpha.3', 'unsupported-isolate':'4.3.1-alpha.3', 'foreign-context':'4.3.1-alpha.3',
     })) {
       const out=join(process.cwd(),'anchors',kind); await mkdir(out,{recursive:true});
       const fakeAnchor=join(out,'package.json'); await writeFile(fakeAnchor,JSON.stringify({name:'incompatible-host',type:'module'}));
@@ -121,10 +121,11 @@ async function consumer() {
       'driver-previous-alpha.4':'0.2.3-alpha.4', 'driver-previous-030-alpha.1':'0.3.0-alpha.1',
       'driver-previous-030-rc.1':'0.3.0-rc.1', 'driver-previous-030-rc.4':'0.3.0-rc.4',
       'driver-previous-040-alpha.1':'0.4.0-alpha.1', 'driver-previous-040-alpha.2':'0.4.0-alpha.2',
-      'driver-previous-040-rc.1':'0.4.0-rc.1', 'driver-bytes':'0.4.1-alpha.1',
+      'driver-previous-040-rc.1':'0.4.0-rc.1', 'driver-previous-041-alpha.1':'0.4.1-alpha.1', 'driver-bytes':'0.4.1-alpha.2',
       'loader-version':'99.0.0', 'loader-prior':'1.2.0-alpha.2', 'loader-prior-alpha.3':'1.2.0-alpha.3',
       'loader-prior-alpha.4':'1.2.0-alpha.4', 'loader-prior-121':'1.2.1', 'loader-prior-122-alpha.3':'1.2.2-alpha.3',
-      'loader-prior-122-alpha.4':'1.2.2-alpha.4', 'loader-prior-130':'1.3.0', 'loader-missing':null, 'loader-foreign':'1.3.1-alpha.1',
+      'loader-prior-122-alpha.4':'1.2.2-alpha.4', 'loader-prior-130':'1.3.0', 'loader-prior-131-alpha.1':'1.3.1-alpha.1',
+      'loader-missing':null, 'loader-foreign':'1.3.1-alpha.3',
     })) {
       const out=join(process.cwd(),'anchors',kind), scope=join(out,'node_modules','@deepseek-ai');
       await mkdir(scope,{recursive:true});
@@ -157,7 +158,7 @@ async function consumer() {
 
     const other=new Context(); host.continuationContext=other;
     try {await refusal(/native.*Loader|ownership/);} finally {host.continuationContext=ctx;await other.fiber.dispose();}
-    const extra=ctx.plugin(driver);await extra.await();
+    const extra=ctx.plugin(driver);await extra;
     try {await refusal(/native.*Loader|ownership/);} finally {await extra.dispose();}
     const namespace=stock.moduleNamespace;
     stock.moduleNamespace={apply(){}};
@@ -170,11 +171,11 @@ async function consumer() {
     try {await refusal(/startup.*lifetime/);} finally {leases.delete(root[Context.isolate]);}
     function apply(){}
     Object.defineProperty(apply,Symbol.for('goal-wait-startup.owner-callback.v1'),{value:true});
-    const marked=ctx.plugin({name:'cooperating-startup',apply});await marked.await();
+    const marked=ctx.plugin({name:'cooperating-startup',apply});await marked;
     try {await refusal(/startup.*callback/);} finally {await marked.dispose();}
     console.log('PASS startup lifetime lease and callback markers preserved');
 
-    ctx.registry.delete(driver.apply);await stock.fiber.await();
+    ctx[Context.components].delete(driver.apply);await stock.fiber.settle();
     assert.equal(stock.fiber.ctx.fiber.isDisposed,true);
     assert.deepEqual((await inspect()).goalOwner,{verified:true,stockActive:false});
     console.log('PASS exact retired stock remains known inactive');

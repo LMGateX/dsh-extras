@@ -55,9 +55,9 @@ async function fixture(t: TestContext, options: HostDriverOwnerOptions = {}, bef
   return { runtime, ctx, loader, entry, commits, owner: owner!, row, live, native, blockImport };
 }
 
-test('unverified native version or changed 0.4.1-alpha.1 driver bytes never acquire the stock slot', async t => {
+test('unverified native version or changed 0.4.1-alpha.2 driver bytes never acquire the stock slot', async t => {
   const refused = ['0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
-    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '99.0.0'];
+    '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.1', '99.0.0'];
   for (const kind of [...refused, 'changed-artifact']) await t.test(kind, async t => {
     const root = await mkdtemp(join(tmpdir(), 'ex-owner-refusal-'));
     t.after(async () => { assert.ok(root.startsWith(join(tmpdir(), 'ex-owner-refusal-'))); await rm(root, {recursive:true,force:true}); });
@@ -68,7 +68,7 @@ test('unverified native version or changed 0.4.1-alpha.1 driver bytes never acqu
     for (const name of ['cordis', 'cordis-plugin-loader']) await symlink(dirname(requireHost.resolve('@deepseek-ai/' + name + '/package.json')), join(scope, name), 'dir');
     const driver = join(scope, 'dsh-goal-round-driver');
     await mkdir(driver);
-    const version = kind === 'changed-artifact' ? '0.4.1-alpha.1' : kind;
+    const version = kind === 'changed-artifact' ? '0.4.1-alpha.2' : kind;
     await writeFile(join(driver, 'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version,type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
     const published = await readFile(requireHost.resolve('@deepseek-ai/dsh-goal-round-driver'));
     await writeFile(join(driver, 'index.js'), kind === 'changed-artifact' ? 'export function apply() {}\n' : published);
@@ -230,6 +230,17 @@ test('close during native drain skips late mount, and close during owned drain k
   assert.deepEqual(g.commits, []);
 });
 
+test('a falsy replacement failure is not a pending dependency and close still restores stock', async t => {
+  const f = await fixture(t);
+  const failed = await f.owner.transition({ strategy: 'replacement', mountOwned: async () => {
+    const rawFiber = f.row.ctx.plugin({ name: 'goal-wait-owned-replacement-driver', apply() { throw 0; } });
+    return { rawFiber, stop: async () => {} };
+  } });
+  assert.equal(failed.phase, 'failed');
+  assert.equal(failed.reason, '0');
+  assert.equal((await f.owner.close()).effective, 'stock');
+});
+
 test('pending replacement dependency is not reported active, then snapshot follows actual native fiber state', async t => {
   const changes: string[] = [];
   const f = await fixture(t, { onChange: state => changes.push(state.phase) });
@@ -240,6 +251,8 @@ test('pending replacement dependency is not reported active, then snapshot follo
   } });
   assert.equal(pending.phase, 'missing-dependency');
   assert.notEqual(pending.effective, 'replacement');
+  assert.deepEqual((await raw.settle()).inject, ['syntheticLeaseDependency']);
+  await assert.rejects(Promise.resolve(raw), { code: 'PENDING' });
   const id = raw.id;
   assert.equal(raw.isDisposed, false);
   assert.equal(raw.isLive, false);
@@ -261,6 +274,7 @@ test('pending replacement dependency is not reported active, then snapshot follo
   const disposing = raw.dispose();
   assert.equal(raw.isDisposed, true);
   await disposing;
+  await assert.rejects(Promise.resolve(raw), { code: 'DISPOSED' });
   assert.equal(raw.id, id);
   assert.notEqual(f.owner.snapshot().phase, 'active');
 });

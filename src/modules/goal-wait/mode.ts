@@ -1,9 +1,9 @@
 /** Strategy lifecycle; native ownership is exclusively delegated to host-owner. */
-import { Context, type Fiber } from '@deepseek-ai/cordis'
+import { Context } from '@deepseek-ai/cordis'
 import type { Agent } from '@deepseek-ai/dsh-agent'
 import type { ResolvedConfig, Strategy } from './config.ts'
 import { GoalWaitGate } from './gate.ts'
-import { createHostDriverOwner } from './host-owner.ts'
+import { createHostDriverOwner, settleDriver } from './host-owner.ts'
 import { observeTransitionAuthority } from './authority.ts'
 import { assertHostVersion, type HostProfile } from './driver/host-version.ts'
 import { createBackgroundPolicy } from './driver/background-work.ts'
@@ -68,8 +68,8 @@ export function createGoalMode(ctx: Context, policy: () => ResolvedConfig, mayEv
           { disarm(agent, action) { if (authority) authority.owned(agent, action); else action() } })
         stop = installed.stop
       },
-    }).ctx.fiber as Fiber
-    await rawFiber.await()
+    })
+    await settleDriver(rawFiber)
     return { rawFiber, stop: () => stop?.() ?? Promise.resolve() }
   }
   const refresh = () => {

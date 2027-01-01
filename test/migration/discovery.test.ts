@@ -90,9 +90,9 @@ test('Stock Web ignores only an absent platform-disabled optional CUA binding', 
   const driver = { id, name, disabled };
   const group = { id: 'cua-runtime', name: '@deepseek-ai/dsh-cua/runtime-group', group: true, config: [driver] };
   const web = '@deepseek-ai/dsh-web-app';
-  await writeFile(f.host.profileContext.installAnchor, JSON.stringify({name: 'fixture-dsh', dependencies: { [web]: '0.4.1-alpha.1' } }));
-  await f.pkg(web, '0.4.1-alpha.1', [{ insert: [group] }], { selected: true, installation: true,
-    declares: { optionalDependencies: { [name]: '0.4.1-alpha.1' } } });
+  await writeFile(f.host.profileContext.installAnchor, JSON.stringify({name: 'fixture-dsh', dependencies: { [web]: '0.4.1-alpha.2' } }));
+  await f.pkg(web, '0.4.1-alpha.2', [{ insert: [group] }], { selected: true, installation: true,
+    declares: { optionalDependencies: { [name]: '0.4.1-alpha.2' } } });
   const problems = async () => (await inspectMigration(f.host, target)).problems;
   assert.deepEqual(await problems(), []);
   const conflict = 'cannot verify package identity for profile row: ' + id;
@@ -110,13 +110,15 @@ test('Stock Web ignores only an absent platform-disabled optional CUA binding', 
   assert.ok((await problems()).includes(conflict));
   delete f.host.get;
   for (const [webVersion, driverVersion] of [
-    ['0.4.1-alpha.1', '0.3.0-rc.1'],
-    ['0.4.1-alpha.1', '0.4.0-alpha.1'],
-    ['0.4.0-alpha.1', '0.4.1-alpha.1'],
-    ['0.4.1-alpha.1', '0.4.0-alpha.2'],
-    ['0.4.0-alpha.2', '0.4.1-alpha.1'],
-    ['0.4.0-rc.1', '0.4.1-alpha.1'],
-    ['0.4.1-alpha.1', '0.4.0-rc.1'],
+    ['0.4.1-alpha.2', '0.3.0-rc.1'],
+    ['0.4.1-alpha.2', '0.4.0-alpha.1'],
+    ['0.4.0-alpha.1', '0.4.1-alpha.2'],
+    ['0.4.1-alpha.2', '0.4.0-alpha.2'],
+    ['0.4.0-alpha.2', '0.4.1-alpha.2'],
+    ['0.4.0-rc.1', '0.4.1-alpha.2'],
+    ['0.4.1-alpha.2', '0.4.0-rc.1'],
+    ['0.4.1-alpha.1', '0.4.1-alpha.2'],
+    ['0.4.1-alpha.2', '0.4.1-alpha.1'],
   ] as const) {
     await f.pkg(web, webVersion, [{ insert: [group] }], { installation: true,
       declares: { optionalDependencies: { [name]: driverVersion } } });
@@ -130,8 +132,8 @@ test('a profile-local Web lookalike cannot waive optional row identity', async t
   const name = `@deepseek-ai/dsh-${id}`;
   const group = { id: 'cua-runtime', name: '@deepseek-ai/dsh-cua/runtime-group', group: true,
     config: [{ id, name, disabled: { __jsExpr: `process.platform !== '${platform}'` } }] };
-  await f.pkg('@deepseek-ai/dsh-web-app', '0.4.1-alpha.1', [{ insert: [group] }], { selected: true,
-    declares: { optionalDependencies: { [name]: '0.4.1-alpha.1' } } });
+  await f.pkg('@deepseek-ai/dsh-web-app', '0.4.1-alpha.2', [{ insert: [group] }], { selected: true,
+    declares: { optionalDependencies: { [name]: '0.4.1-alpha.2' } } });
   assert.ok((await inspectMigration(f.host, target)).problems.includes('cannot verify package identity for profile row: ' + id));
 });
 test('new model-policy peer is off by omission and explicit enable creates a conflict', async t => {
@@ -321,14 +323,14 @@ test('verified npm aliases retain actual bundle/module identities and startup su
 
 const nativeBoot = () => import(pathToFileURL(createRequire(import.meta.url).resolve('@deepseek-ai/dsh-app-boot')).href);
 
-for (const [priorExtras, priorHost] of [['0.10.1', '0.3.0-rc.1'], ['0.15.0', '0.4.0-alpha.1'], ['0.16.0', '0.4.0-alpha.2'], ['0.16.1', '0.4.0-rc.1']] as const)
+for (const [priorExtras, priorHost] of [['0.10.1', '0.3.0-rc.1'], ['0.15.0', '0.4.0-alpha.1'], ['0.16.0', '0.4.0-alpha.2'], ['0.16.1', '0.4.0-rc.1'], ['0.16.2', '0.4.1-alpha.1']] as const)
 test(`prior exact-version split ${priorExtras} cannot mount on the new host, but a live prior owner still blocks handover`, async t => {
   const f = await fixture(t);
   f.host.profileContext.installAnchor = process.env.DSH_TEST_INSTALL_ANCHOR ?? createRequire(import.meta.url).resolve('@deepseek-ai/dsh/package.json');
   delete f.host.nativeMigration;
   const retryTarget: Distribution = {...target, moduleIds: ['retry']};
   const split = { id: 'old-split-row', name: 'dsh-extras-retry' };
-  await f.pkg('dsh-extras', '0.16.2', [], {declares:{engines:{dsh:'0.4.1-alpha.1'}}});
+  await f.pkg('dsh-extras', '0.16.3', [], {declares:{engines:{dsh:'0.4.1-alpha.2'}}});
   await f.pkg(split.name, priorExtras, [], {declares:{engines:{dsh:priorHost}}});
   await f.patch([{insert:[targetRow, split]}]);
   const before = await snapshot(f.root);
@@ -571,7 +573,7 @@ test('running native packageOf must agree with the disk package route before han
   const ctx = new Context();
   const running = ctx.plugin(native.PluginPackages,{resolution});
   t.after(() => running.ctx.fiber.dispose());
-  await running.await();
+  await running;
   f.host.get = name => name === 'pluginPackages' ? ctx.get('pluginPackages') : undefined;
   const active = await inspectMigration(f.host,target);
   assert.equal(active.sources.find(source => source.moduleId === 'retry')?.resolvedPackageDir,activeDir);

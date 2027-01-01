@@ -75,12 +75,12 @@ test('preparation rejects unknown IDs, versions, bytes and unavailable or non-IA
     '0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4',
     '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.2', '0.3.0-rc.3', '0.3.0-rc.4',
     '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-alpha.3', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.2.3', '0.3.0', '0.3.0-alpha.2',
-    '0.4.1-alpha.1-custom', '0.4.1-alpha.2', '0.4.1',
+    '0.4.1-alpha.1', '0.4.1-alpha.1-custom', '0.4.1-alpha.2-custom', '0.4.1-alpha.3', '0.4.1',
     '0.4.0-rc.1-custom', '0.4.0-alpha.2-custom', '0.4.0-alpha.1-custom', '0.2.3-alpha.4-custom', '',
   ];
   for (const id of HOST_TIMEZONE_TARGET_IDS) {
     const { version, source } = native(id);
-    assert.equal(version, '0.4.1-alpha.1');
+    assert.equal(version, '0.4.1-alpha.2');
     for (const other of unsupported) {
       assert.throws(() => prepareArtifact(id, source, other, 'UTC', 'epoch-a'), /host-timezone: unsupported native version/);
     }
@@ -136,7 +136,7 @@ test('real native combo preserves a third plugin with the same generic exports s
   const session = native(sessionId); const schedule = native(scheduleId);
   const third = native('@deepseek-ai/dsh-client-ui-cordis');
   const generic = 'exports.apply=apply;exports.inject=inject;return module.exports';
-  assert.ok(schedule.source.includes(generic) && third.source.includes(generic), 'real audited 0.4.1-alpha.1 plugins share the short suffix');
+  assert.ok(schedule.source.includes(generic) && third.source.includes(generic), 'real audited 0.4.1-alpha.2 plugins share the short suffix');
   const a = prepareArtifact(sessionId, session.source, session.version, 'UTC', 'epoch-a');
   const b = prepareArtifact(scheduleId, schedule.source, schedule.version, 'UTC', 'epoch-a');
   const full = session.source + '\n' + schedule.source + '\n' + third.source;

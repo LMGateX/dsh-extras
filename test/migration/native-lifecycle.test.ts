@@ -227,6 +227,6 @@ test('real native host B remains the rollback owner while its async Extras dispo
   const manifest=JSON.parse(await readFile(join(f.dir,'package.json'),'utf8'));
   assert.ok(!manifest.dsh.profile.bundles.includes('dsh-stream-retry'));
   assert.equal(f.proof.oldActive,0,'old source is not restored while B still owns its pending new effect');
-  f.proof.targetAllowStop.resolve();await entry.fiber.await();
+  f.proof.targetAllowStop.resolve();await entry.fiber.settle();
   assert.equal(f.proof.targetActive,0);
 });

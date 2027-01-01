@@ -25,8 +25,8 @@ async function nativeProofFixture(t: TestContext, loaderProof?: {version?: strin
   const runtime = await createRuntime({product:false,retry:false});
   t.after(() => runtime.dispose());
   const {ctx} = runtime;
-  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default).await();
-  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default, {baseUrl:pathToFileURL(anchor).href}).await();
+  await ctx.plugin((await load('@deepseek-ai/dsh-goal')).default);
+  await ctx.plugin((await load('@deepseek-ai/cordis-plugin-loader')).default, {baseUrl:pathToFileURL(anchor).href});
   await ctx.loader.create({id:'goal-round-driver',name:'@deepseek-ai/dsh-goal-round-driver'}); await ctx.loader.await();
   const stock = ctx.loader.resolve('goal-round-driver');
   assert.equal(stock.fiber.state, 2);
@@ -51,7 +51,7 @@ async function nativeProofFixture(t: TestContext, loaderProof?: {version?: strin
   return {root,ctx,stock,host,inspect,fakeAnchor,scope,driverDir,patchPath};
 }
 
-for (const version of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '99.0.0']) test('public inspection refuses historical or unknown anchored driver '+version+' despite an exact live native Loader tuple', async t => {
+for (const version of ['0.2.2-rc.1', '0.2.2-rc.2', '0.2.2-rc.3', '0.2.2-rc.4', '0.2.3-alpha.1', '0.2.3-alpha.2', '0.2.3-alpha.3', '0.2.3-alpha.4', '0.3.0-alpha.1', '0.3.0-rc.1', '0.3.0-rc.4', '0.4.0-alpha.1', '0.4.0-alpha.2', '0.4.0-rc.1', '0.4.0-rc.2', '0.4.0', '0.4.1-alpha.1', '99.0.0']) test('public inspection refuses historical or unknown anchored driver '+version+' despite an exact live native Loader tuple', async t => {
   const f = await nativeProofFixture(t);
   await writeFile(join(f.driverDir,'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version,type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
   await writeFile(join(f.driverDir,'index.js'), 'export * from '+JSON.stringify(pathToFileURL(hostRequire.resolve('@deepseek-ai/dsh-goal-round-driver')).href)+';');
@@ -71,21 +71,22 @@ test('stock disposal is not proof of completed retirement until native cleanup d
   const raw = f.stock.fiber.ctx.fiber;
   const release = Promise.withResolvers<void>();
   raw.ctx.effect(() => () => release.promise);
-  f.ctx.registry.delete(raw.runtime.callback);
+  const {Context} = await load('@deepseek-ai/cordis');
+  f.ctx[Context.components].delete(raw.runtime.callback);
   try {
     assert.equal(raw.isDisposed, true);
     assert.ok(raw.inertia);
     const draining = (await f.inspect()).goalOwner;
     assert.equal(draining?.verified, false);
     assert.equal(draining?.stockActive, false);
-  } finally { release.resolve(); await raw.await(); }
+  } finally { release.resolve(); await raw.settle(); }
   assert.deepEqual((await f.inspect()).goalOwner, {verified:true,stockActive:false});
   assert.equal(f.stock.options.disabled, undefined);
 });
 
-test('public inspection rejects changed 0.4.1-alpha.1 driver bytes before evaluating an identity-preserving replacement module', async t => {
+test('public inspection rejects changed 0.4.1-alpha.2 driver bytes before evaluating an identity-preserving replacement module', async t => {
   const f = await nativeProofFixture(t);
-  await writeFile(join(f.driverDir,'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:'0.4.1-alpha.1',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
+  await writeFile(join(f.driverDir,'package.json'), JSON.stringify({name:'@deepseek-ai/dsh-goal-round-driver',version:'0.4.1-alpha.2',type:'module',exports:{'.':'./index.js','./package.json':'./package.json'}}));
   const marker = Symbol.for('dsh-extras.test.unverified-driver-evaluated');
   const globals = globalThis as unknown as Record<symbol, unknown>;
   delete globals[marker]; t.after(() => {delete globals[marker];});
@@ -99,7 +100,7 @@ test('public inspection rejects changed 0.4.1-alpha.1 driver bytes before evalua
 });
 
 test('public inspection refuses missing, historical or foreign anchored Loader proof despite an exact native tuple', async t => {
-  for (const proof of [{}, {version:'1.1.0'}, {version:'1.2.0-alpha.1'}, {version:'1.2.0-alpha.2'}, {version:'1.2.0-alpha.3'}, {version:'99.0.0'}, {version:'1.2.0-alpha.4'}, {version:'1.2.1'}, {version:'1.2.2-alpha.3'}, {version:'1.2.2-alpha.4'}, {version:'1.3.0'}, {version:'1.3.1-alpha.1',foreignClass:true}]) await t.test(JSON.stringify(proof), async t => {
+  for (const proof of [{}, {version:'1.1.0'}, {version:'1.2.0-alpha.1'}, {version:'1.2.0-alpha.2'}, {version:'1.2.0-alpha.3'}, {version:'99.0.0'}, {version:'1.2.0-alpha.4'}, {version:'1.2.1'}, {version:'1.2.2-alpha.3'}, {version:'1.2.2-alpha.4'}, {version:'1.3.0'}, {version:'1.3.1-alpha.1'}, {version:'1.3.1-alpha.3',foreignClass:true}]) await t.test(JSON.stringify(proof), async t => {
     const f = await nativeProofFixture(t,proof);
     f.host.profileContext.installAnchor = f.fakeAnchor;
     const denied = (await f.inspect()).goalOwner;
@@ -110,8 +111,8 @@ test('public inspection refuses missing, historical or foreign anchored Loader p
 });
 
 test('public inspection accepts the exact target Cordis root and refuses historical or unknown anchored versions', async t => {
-  assert.equal(hostRequire('@deepseek-ai/dsh/package.json').version, '0.4.1-alpha.1');
-  assert.equal(hostRequire('@deepseek-ai/cordis/package.json').version, '4.3.1-alpha.1');
+  assert.equal(hostRequire('@deepseek-ai/dsh/package.json').version, '0.4.1-alpha.2');
+  assert.equal(hostRequire('@deepseek-ai/cordis/package.json').version, '4.3.1-alpha.3');
   const root = await mkdtemp(join(tmpdir(), 'ex-owner-rc-'));
   t.after(async () => { assert.ok(root.startsWith(join(tmpdir(), 'ex-owner-rc-'))); await rm(root, {recursive:true,force:true}); });
   const dir = join(root, 'profile'), home = join(root, 'home');
@@ -126,7 +127,7 @@ test('public inspection accepts the exact target Cordis root and refuses histori
     nativeMigration:await load('@deepseek-ai/dsh-app-boot'),
   };
   assert.deepEqual((await inspectMigration(host, {...target,moduleIds:[...target.moduleIds]})).goalOwner, {verified:true,stockActive:false}, 'a genuine empty root is verified absence, not an active stock grant');
-  for (const version of ['4.1.0', '4.2.0-alpha.1', '4.2.0-alpha.2', '4.2.0-alpha.3', '4.2.0-alpha.4', '4.2.1', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.3.0', '99.0.0']) {
+  for (const version of ['4.1.0', '4.2.0-alpha.1', '4.2.0-alpha.2', '4.2.0-alpha.3', '4.2.0-alpha.4', '4.2.1', '4.2.2-alpha.3', '4.2.2-alpha.4', '4.3.0', '4.3.1-alpha.1', '99.0.0']) {
     const shadow = join(root, version, 'package.json');
     const cordisDir = join(dirname(shadow), 'node_modules', '@deepseek-ai', 'cordis');
     await mkdir(cordisDir, {recursive:true});

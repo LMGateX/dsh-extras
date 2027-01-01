@@ -1,4 +1,4 @@
-/** Native 0.4.1-alpha.1 entry acceptance; synthetic data and offline adapters only. */
+/** Native 0.4.1-alpha.2 entry acceptance; synthetic data and offline adapters only. */
 import test, { type TestContext } from 'node:test';
 import assert from 'node:assert/strict';
 import * as compactContext from '../../src/modules/compact-context/index.ts';
@@ -9,9 +9,9 @@ import { mkdtemp } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 async function mountCanonicalStorage(ctx: any): Promise<void> {
-  if (!ctx.get('storage')) await ctx.plugin((await loadHost('dsh-storage')).default).await();
-  await ctx.plugin(await loadHost('dsh-storage-json'), { root: await mkdtemp(join(tmpdir(), 'native-reasoning-policy-')) }).await();
-  await ctx.plugin(await loadHost('dsh-storage-domain'), { backend: 'json' }).await();
+  if (!ctx.get('storage')) await ctx.plugin((await loadHost('dsh-storage')).default);
+  await ctx.plugin(await loadHost('dsh-storage-json'), { root: await mkdtemp(join(tmpdir(), 'native-reasoning-policy-')) });
+  await ctx.plugin(await loadHost('dsh-storage-domain'), { backend: 'json' });
 }
 
 const signal = () => new AbortController().signal;
@@ -64,7 +64,7 @@ class CaptureAdapter extends llm.LlmAdapter {
 }
 
 async function fixture(t: TestContext, options: Record<string, any> = {}) {
-  assert.equal(runtimeVersion, '0.4.1-alpha.1');
+  assert.equal(runtimeVersion, '0.4.1-alpha.2');
   const runtime = await createRuntime({ product: false, retry: false, persistent: true });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
@@ -78,20 +78,20 @@ async function fixture(t: TestContext, options: Record<string, any> = {}) {
       return unit.apply(state, event);
     } }]);
   }) : undefined;
-  try { await ctx.plugin((await loadHost('dsh-token-meter')).default).await(); }
+  try { await ctx.plugin((await loadHost('dsh-token-meter')).default); }
   finally { fault?.mock.restore(); }
-  if (options.pruner) await ctx.plugin((await loadHost('dsh-compaction-tool-result-pruner')).default).await();
+  if (options.pruner) await ctx.plugin((await loadHost('dsh-compaction-tool-result-pruner')).default);
   const defaults = options.useNativeDefaults ? {} : nativePolicy;
-  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { ...defaults, ...options.native }).await();
-  await ctx.plugin((await loadHost('dsh-commands')).default).await();
-  await ctx.plugin(await loadHost('dsh-command-compact')).await();
+  await ctx.plugin((await loadHost('dsh-compaction-basic')).default, { ...defaults, ...options.native });
+  await ctx.plugin((await loadHost('dsh-commands')).default);
+  await ctx.plugin(await loadHost('dsh-command-compact'));
   const rowConfig = { compactTool: false, compactionReasoning: inherit, ...options.plugin };
   const initial = { modules: { 'compact-context': { enabled: true, ...rowConfig } }, migration: { auto: false } };
   const distribution: Distribution = { name: 'dsh-extras-compact-context', moduleIds: ['compact-context'], modulePlugins: { 'compact-context': compactContext } };
   if (options.loader) await mountCanonicalStorage(ctx);
   const loader = options.loader ? await loaderFixture(t, distribution, initial, ctx) : undefined;
   const plugin = loader?.fiber ?? ctx.plugin(compactContext, rowConfig);
-  if (loader) { await loader.ready(); await until(() => loader.status().modules['compact-context'].capabilities?.compactionReasoning.phase, phase => phase === 'active', 'canonical compaction seed admission'); } else await plugin.await();
+  if (loader) { await loader.ready(); await until(() => loader.status().modules['compact-context'].capabilities?.compactionReasoning.phase, phase => phase === 'active', 'canonical compaction seed admission'); } else await plugin;
   const adapter = new CaptureAdapter();
   Object.assign(adapter.windows, options.windows);
   adapter.defaultEffort = options.defaultEffort;
@@ -608,14 +608,14 @@ test('retained native preset engines compact exact independent sessions across p
   const runtime = await createRuntime({ product: false, retry: false });
   t.after(() => runtime.dispose());
   const ctx = runtime.ctx;
-  await ctx.plugin((await loadHost('dsh-token-meter')).default).await();
+  await ctx.plugin((await loadHost('dsh-token-meter')).default);
   const distribution: Distribution = { name: 'dsh-extras-compact-context', moduleIds: ['compact-context'], modulePlugins: { 'compact-context': compactContext } };
   await mountCanonicalStorage(ctx);
   const loader = await loaderFixture(t, distribution, { modules: { 'compact-context': { enabled: true, compactTool: false, compactionReasoning: inherit } }, migration: { auto: false } }, ctx);
   await loader.ready();
   await until(() => loader.status().modules['compact-context'].capabilities?.compactionReasoning.phase, phase => phase === 'active', 'canonical compaction seed admission');
   loader.importTable.set('@deepseek-ai/dsh-compaction-basic', (await loadHost('dsh-compaction-basic')).default);
-  await ctx.plugin((await loadHost('dsh-agent-preset-registry')).default, { default: 'one' }).await();
+  await ctx.plugin((await loadHost('dsh-agent-preset-registry')).default, { default: 'one' });
   const presets = ctx.get('agentPresets') as any;
   const register = async (id: string, retainTokens: number) => {
     const remove = await presets.register({ id, plugins: [{ id: 'compaction', name: 'cordis:group', group: true, isolate: { compaction: true },
@@ -677,7 +677,7 @@ test('native no-op compaction and below-pressure turns issue no reasoning reques
 
 test('native pruner-only surface replacement issues no summary reasoning request', async t => {
   const f = await fixture(t);
-  await f.ctx.plugin((await loadHost('dsh-compaction-tool-result-pruner')).default, { thresholdChars: 512, headChars: 64, tailChars: 32 }).await();
+  await f.ctx.plugin((await loadHost('dsh-compaction-tool-result-pruner')).default, { thresholdChars: 512, headChars: 64, tailChars: 32 });
   f.ctx.tools.register({ name: 'synthetic_long_result', description: 'Return synthetic text for native pruning.',
     parameters: { type: 'object', properties: {}, additionalProperties: false },
     output: { schema: { type: 'string' }, render: (_args: unknown, value: unknown) => [{ type: 'text', text: String(value) }] },
